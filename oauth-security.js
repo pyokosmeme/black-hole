@@ -22,8 +22,9 @@ export function oauthUrl(value, { originOnly = false } = {}) {
 export async function oauthFetch(url, init = {}) {
   // Workers native fetch owns DNS/network routing and TLS verification. Never
   // follow a redirect with a code verifier, refresh token or DPoP proof.
+  // Workers rejects redirect: 'error'; 'manual' plus the 3xx check is equivalent.
   const response = await fetch(oauthUrl(url), {
-    ...init, redirect: 'error', signal: AbortSignal.timeout(15_000),
+    ...init, redirect: 'manual', signal: AbortSignal.timeout(15_000),
   });
   if (response.status >= 300 && response.status < 400) throw new Error('OAuth redirect refused');
   return response;

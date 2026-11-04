@@ -317,7 +317,7 @@ test('delete proxy permits only the signed-in account and site collections', asy
     assert.equal(calls.length, 0);
     assert.equal((await send('at://did:plc:owner/agency.lastnpcalex.comment/abc')).status, 200);
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].init.redirect, 'error');
+    assert.equal(calls[0].init.redirect, 'manual');
     assert.deepEqual(JSON.parse(calls[0].init.body), { repo: state.did, collection: 'agency.lastnpcalex.comment', rkey: 'abc' });
   } finally { globalThis.fetch = original; }
 });
@@ -338,7 +338,7 @@ test('OAuth endpoints reject unsafe URLs before any network request', async () =
 test('OAuth fetch refuses redirects and bounds untrusted discovery response sizes', async () => {
   const original = globalThis.fetch;
   globalThis.fetch = async (_url, init) => {
-    assert.equal(init.redirect, 'error');
+    assert.equal(init.redirect, 'manual');
     return new Response('', { status: 302, headers: { Location: 'http://localhost/' } });
   };
   try {
@@ -384,7 +384,7 @@ test('PAR uses the discovered endpoint, login hint and a fresh DPoP proof for no
     const url = new URL(String(input));
     if (url.pathname !== '/par') return discoveryReply(url);
     assert.equal(url.href, 'https://auth.example/par');
-    assert.equal(init.redirect, 'error');
+    assert.equal(init.redirect, 'manual');
     assert.equal(new URLSearchParams(init.body).get('login_hint'), 'lastnpcalex.agency');
     const proof = JSON.parse(Buffer.from(init.headers.DPoP.split('.')[1], 'base64url'));
     proofs.push(proof);
@@ -411,7 +411,7 @@ for (const valid of [true, false]) {
     const original = globalThis.fetch;
     let pdsCalls = 0;
     globalThis.fetch = async (input, init) => {
-      assert.equal(init.redirect, 'error');
+      assert.equal(init.redirect, 'manual');
       if (String(input) === 'https://auth.example/oauth/token') return Response.json(tokenReply({ access_token: 'new-access', refresh_token: 'new-refresh', sub: valid ? 'did:plc:owner' : 'did:plc:attacker' }));
       pdsCalls++;
       if (pdsCalls === 1) return Response.json({ error: 'invalid_token' }, { status: 401 });
