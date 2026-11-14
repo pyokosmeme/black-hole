@@ -8,7 +8,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 SHOT_DIR = Path(
-    r"C:\Users\exast\.gemini\antigravity-cli\brain\d23bab37-5664-48f3-9f87-6051ef34cefb\scratch"
+    r"C:\Users\exast\.gemini\antigravity-cli\brain\fdc5fbff-0af6-48f9-b9b2-ef0a044dc3f0\scratch"
 )
 SHOT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -68,7 +68,7 @@ def check_geometry(page, label):
             }
             hud.querySelectorAll('button, select, a').forEach((ctrl) => {
                 const cst = getComputedStyle(ctrl);
-                if (cst.display === 'none' || cst.visibility === 'hidden') return;
+                if (cst.display === 'none' || cst.visibility === 'hidden' || ctrl.closest('[hidden]')) return;
                 const cr = ctrl.getBoundingClientRect();
                 if (cr.width < 39.5 || cr.height < 39.5) {
                     errors.push(`${label}: HUD control "${ctrl.textContent.trim()}" too small ${Math.round(cr.width)}x${Math.round(cr.height)}`);
@@ -216,33 +216,28 @@ def main():
             assert font_info["canvasCount"] == 1, f"Expected 1 canvas in #stage, got {font_info['canvasCount']}"
             assert font_info["errHidden"], "WebGL fallback banner unexpectedly visible"
 
-            # Screenshot VIS + IR + MAG + Forge + Vault and verify visual color changes
-            vis_shot = SHOT_DIR / "xeno-vis.png"
+            # Check tank stats & initial Studio ('creator') state
+            init_stats = page.evaluate("() => window.XenoRockDebug.getStats()")
+            print("Initial stats:", init_stats)
+            assert init_stats["playmode"] == "creator", f"Expected creator startup mode, got {init_stats['playmode']}"
+            assert init_stats["tankRadius"] == 68, f"Expected 68m tank radius, got {init_stats['tankRadius']}"
+            assert init_stats["jelliesCount"] >= 300, f"Expected >=300 sulfur jellies, got {init_stats['jelliesCount']}"
+            assert init_stats["fieldLoopsCount"] >= 190, f"Expected full 7x4 B-field loops, got {init_stats['fieldLoopsCount']}"
+            assert init_stats["portholesCount"] == 12, f"Expected 12 portholes, got {init_stats['portholesCount']}"
+
+            # Screenshot Studio (Morph), Tripod Cutaway, IR, MAG, Hunt, Attack
+            creator_shot = SHOT_DIR / "xeno-creator.png"
+            hunt_shot = SHOT_DIR / "xeno-hunt.png"
             ir_shot = SHOT_DIR / "xeno-ir.png"
             mag_shot = SHOT_DIR / "xeno-mag.png"
-            forge_shot = SHOT_DIR / "xeno-forge.png"
+            atk_shot = SHOT_DIR / "xeno-attack.png"
             cut_shot = SHOT_DIR / "xeno-cutaway.png"
 
-            page.screenshot(path=str(vis_shot))
-            page.click('[data-spec="ir"]')
-            page.wait_for_timeout(500)
-            page.screenshot(path=str(ir_shot))
-            page.click('[data-spec="mag"]')
-            page.wait_for_timeout(500)
-            page.screenshot(path=str(mag_shot))
+            page.screenshot(path=str(creator_shot))
 
-            assert vis_shot.read_bytes() != ir_shot.read_bytes(), "IR toggle produced identical screenshot to VIS"
-            assert ir_shot.read_bytes() != mag_shot.read_bytes(), "MAG toggle produced identical screenshot to IR"
-            page.click('[data-spec="vis"]')
-            page.wait_for_timeout(300)
-
-            # Creator interactions: Open Forge, click Tripod plan, enable cutaway, move Ornate dial, reseed
-            forge_btn = page.locator('[data-pane-toggle="pane-forge"]')
-            forge_btn.click()
-            page.wait_for_timeout(250)
-            page.screenshot(path=str(forge_shot))
-            before_stats = page.evaluate("() => window.XenoRockDebug.getStats()")
-
+            # Morph & Cutaway & New character inside Studio
+            assert not page.locator("#pane-creator").is_hidden(), "#pane-creator should open by default in Studio"
+            before_stats = init_stats
             page.click('[data-arch="tripod"]')
             page.click("#chk-cutaway")
             page.locator("#rng-orn").fill("88")
@@ -251,23 +246,37 @@ def main():
             page.screenshot(path=str(cut_shot))
             page.click("#chk-cutaway")
 
+            # Test Classic jelly/specimen toggle
+            page.click("#chk-classic")
+            page.wait_for_timeout(200)
+            page.click("#chk-classic")
+            page.wait_for_timeout(150)
+
             page.click("#btn-reseed-self")
             page.wait_for_timeout(250)
             after_stats = page.evaluate("() => window.XenoRockDebug.getStats()")
             assert before_stats["code"] != after_stats["code"], "Genome code did not change after editing creator"
             assert after_stats["code"].startswith("XP1."), f"Expected XP1. code, got {after_stats['code']}"
 
-            # Close Forge -> Open Vault -> Test save, list load, delete, and XP1 code round-trip
-            page.keyboard.press("Escape")
-            page.wait_for_timeout(150)
-            assert page.locator("#pane-forge").is_hidden(), "Escape did not close Forge pane"
+            # Pose toggles in Studio Morph tab
+            for pose in ("crawl", "upright", "dead", "swim"):
+                page.locator(f"#panel-morph button[data-pose='{pose}']").click()
+                page.wait_for_timeout(80)
+                active_pose = page.locator(f"#panel-morph button[data-pose='{pose}'].is-active").count()
+                assert active_pose == 1, f"Pose button {pose} did not activate"
 
-            page.click('[data-pane-toggle="pane-vault"]')
-            page.wait_for_timeout(200)
+            # Switch to ROSTER tab -> Save, XP1 code round-trip, + NEW character, Load, Import JSON, Delete
+            page.click("#tab-vault")
+            page.wait_for_timeout(180)
             page.locator("#g-name").fill("Alpha Tripod")
             page.click("#g-save")
             page.wait_for_timeout(150)
-            assert page.locator("#g-list .xr-vault-row").count() >= 1, "Saved individual not shown in vault list"
+            assert page.locator("#g-list .xr-vault-row").count() >= 1, "Saved individual not shown in roster list"
+
+            page.click("#btn-new-char")
+            page.wait_for_timeout(180)
+            new_char_stats = page.evaluate("() => window.XenoRockDebug.getStats()")
+            assert new_char_stats["seed"] != after_stats["seed"], "+ NEW character did not generate new specimen"
 
             page.locator("#g-code").fill(before_stats["code"])
             page.click("#g-load")
@@ -275,13 +284,12 @@ def main():
             restored = page.evaluate("() => window.XenoRockDebug.getStats()")
             assert restored["code"] == before_stats["code"], "XP1 code load did not restore genome"
 
-            # Load back from saved list ("Alpha Tripod" keeps same seed/arch/nChambers, updates n), then test import/delete
             page.locator("#g-list .xr-vault-load").first.click()
             page.wait_for_timeout(200)
             reloaded = page.evaluate("() => window.XenoRockDebug.getStats()")
-            assert reloaded["seed"] == after_stats["seed"], "Loading saved vault entry did not restore seed"
-            assert reloaded["arch"] == after_stats["arch"], "Loading saved vault entry did not restore archetype"
-            assert reloaded["nChambers"] == after_stats["nChambers"], "Loading saved vault entry did not restore chamber count"
+            assert reloaded["seed"] == after_stats["seed"], "Loading saved roster entry did not restore seed"
+            assert reloaded["arch"] == after_stats["arch"], "Loading saved roster entry did not restore archetype"
+            assert reloaded["nChambers"] == after_stats["nChambers"], "Loading saved roster entry did not restore chamber count"
 
             parsed_import = page.evaluate("""() => {
               const raw = JSON.stringify([window.XenoGenome.decode(window.XenoRockDebug.getStats().code)]);
@@ -291,72 +299,106 @@ def main():
 
             page.locator("#g-list .xr-vault-del").first.click()
             page.wait_for_timeout(150)
-            assert page.locator("#g-list .xr-vault-row").count() == 0, "Delete button did not remove vault entry"
+            assert page.locator("#g-list .xr-vault-row").count() == 0, "Delete button did not remove roster entry"
+            page.click("#tab-morph")
 
-            # Pose toggles in Forge
-            page.click("[data-pane-toggle='pane-forge']")
-            page.wait_for_timeout(150)
-            for pose in ("crawl", "upright", "dead", "swim"):
-                page.locator(f"#pane-forge button[data-pose='{pose}']").click()
-                page.wait_for_timeout(80)
-                active_pose = page.locator(f"#pane-forge button[data-pose='{pose}'].is-active").count()
-                assert active_pose == 1, f"Pose button {pose} did not activate"
-            page.click("[data-pane-toggle='pane-vault']")
-            page.wait_for_timeout(150)
+            # Enter HUNT mode from Studio button -> verify Hunt tank, optics, joystick, strike attack animation
+            page.click("#btn-enter-hunt")
+            page.wait_for_timeout(500)
+            hunt_mode = page.evaluate("() => window.XenoRockDebug.getGameMode()")
+            assert hunt_mode == "hunt", f"Expected hunt mode after clicking HUNT IN TANK, got {hunt_mode}"
+            assert page.locator("#pane-creator").is_hidden(), "Studio drawer should close when entering Hunt"
+            page.screenshot(path=str(hunt_shot))
 
-            # Escape closes pane, expand + second Escape collapses + restores focus
+            page.click('[data-spec="ir"]')
+            page.wait_for_timeout(500)
+            page.screenshot(path=str(ir_shot))
+            page.click('[data-spec="mag"]')
+            page.wait_for_timeout(500)
+            page.screenshot(path=str(mag_shot))
+
+            assert hunt_shot.read_bytes() != ir_shot.read_bytes(), "IR toggle produced identical screenshot to VIS"
+            assert ir_shot.read_bytes() != mag_shot.read_bytes(), "MAG toggle produced identical screenshot to IR"
+            page.click('[data-spec="vis"]')
+            page.wait_for_timeout(300)
+
+            # Escape closes pane, expand + Escape collapses cleanly
+            page.click('#btn-scan-toggle')
+            page.wait_for_timeout(150)
+            assert not page.locator("#pane-arena").is_hidden(), "Scanner toggle did not open #pane-arena"
             page.keyboard.press("Escape")
             page.wait_for_timeout(150)
-            assert page.locator("#pane-vault").is_hidden(), "Escape did not close Vault pane"
+            assert page.locator("#pane-arena").is_hidden(), "Escape did not close Scanner pane"
 
             exp_btn = page.locator("[data-window-expand]")
             exp_btn.focus()
             exp_btn.click()
             page.wait_for_timeout(250)
-            page.click('[data-pane-toggle="pane-forge"]')
+            page.click('#btn-scan-toggle')
             page.wait_for_timeout(200)
             page.keyboard.press("Escape")
             page.wait_for_timeout(150)
-            assert page.locator("#pane-forge").is_hidden(), "First Escape in expanded window should close pane"
+            assert page.locator("#pane-arena").is_hidden(), "First Escape in expanded window should close pane"
             assert exp_btn.get_attribute("aria-pressed") == "true", "First Escape should not collapse expanded window"
             page.keyboard.press("Escape")
             page.wait_for_timeout(200)
             assert exp_btn.get_attribute("aria-pressed") == "false", "Second Escape should collapse expanded window"
 
-            # Threat display, Hunt & Swim test
-            page.click("#btn-threat")
+            # Mobile virtual swim pad toggle + drag, RISE/DIVE hold, Threat, Burst, Strike Attack Animation
+            page.click("#btn-pad-toggle")
+            page.wait_for_timeout(150)
+            pad_box = page.locator("#swim-pad").bounding_box()
+            assert pad_box and pad_box["width"] >= 70, f"Swim pad not visible after PAD toggle: {pad_box}"
+            page.mouse.move(pad_box["x"] + pad_box["width"] / 2, pad_box["y"] + pad_box["height"] / 2)
+            page.mouse.down()
+            page.mouse.move(pad_box["x"] + pad_box["width"] * 0.78, pad_box["y"] + pad_box["height"] * 0.25, steps=4)
             page.wait_for_timeout(250)
+            page.mouse.up()
+            page.click("#btn-pad-toggle")
+
             page.click("#btn-threat")
-            page.keyboard.down("KeyW")
-            page.wait_for_timeout(350)
-            page.keyboard.up("KeyW")
-            page.click("#btn-burst")
             page.wait_for_timeout(200)
+            page.click("#btn-threat")
+            page.click("#btn-burst")
+            page.wait_for_timeout(180)
+            page.click("#btn-strike")
+            page.wait_for_timeout(160)
+            is_atk = page.evaluate("() => window.XenoRockDebug.isAttacking()")
+            atk_phase = page.evaluate("() => window.XenoRockDebug.getAttackPhase()")
+            print("Attack triggered:", is_atk, atk_phase)
+            assert is_atk, f"Expected full strike attack animation to start, got phase={atk_phase}"
+            page.wait_for_timeout(320)
+            page.screenshot(path=str(atk_shot))
+
             page.evaluate("() => window.XenoRockDebug.captureNearest()")
             page.wait_for_timeout(350)
             hunt_text = page.locator("#hud-hunt").text_content()
-            assert "01/06" in hunt_text, f"Expected hunt 01/06 after capture, got {hunt_text}"
+            assert any(tag in hunt_text for tag in ("01/06", "02/06", "03/06")), f"Expected >=1 hunted after capture, got {hunt_text}"
 
             fps_val = page.evaluate("() => window.XenoRockDebug.getStats().fps")
             print(f"Measured FPS under SwiftShader headless: {fps_val:.1f}")
 
-            # Geometry checks across all viewports (collapsed, pane open, expanded)
+            # Geometry checks across all viewports (Hunt mode, Studio pane open, Expanded + Scanner)
             print("2) Checking responsive geometry across 6 viewports...")
             for vname, vw, vh in VIEWPORTS:
                 page.set_viewport_size({"width": vw, "height": vh})
+                page.evaluate("() => window.XenoRockDebug.setGameMode('hunt')")
                 page.wait_for_timeout(250)
-                all_errors.extend(check_geometry(page, f"{vname}:collapsed"))
-
-                # Open forge pane
-                page.click('[data-pane-toggle="pane-forge"]')
-                page.wait_for_timeout(200)
-                all_errors.extend(check_geometry(page, f"{vname}:forge"))
+                all_errors.extend(check_geometry(page, f"{vname}:hunt"))
                 if vname in ("phone_portrait_320", "phone_landscape_568"):
-                    page.screenshot(path=str(SHOT_DIR / f"xeno-{vname}.png"))
-                page.click('#pane-forge [data-pane-close]')
+                    page.screenshot(path=str(SHOT_DIR / f"xeno-{vname}-hunt.png"))
+
+                # Open studio pane (switches into creator mode cleanly)
+                page.click('[data-pane-toggle="pane-creator"]')
+                page.wait_for_timeout(220)
+                all_errors.extend(check_geometry(page, f"{vname}:studio"))
+                if vname in ("phone_portrait_320", "phone_landscape_568"):
+                    page.screenshot(path=str(SHOT_DIR / f"xeno-{vname}-studio.png"))
+                page.click('#pane-creator [data-pane-close]')
                 page.wait_for_timeout(150)
 
-                # Expanded
+                # Expanded + Scanner
+                page.evaluate("() => window.XenoRockDebug.setGameMode('hunt')")
                 page.click("[data-window-expand]")
                 page.wait_for_timeout(250)
                 all_errors.extend(check_geometry(page, f"{vname}:expanded"))

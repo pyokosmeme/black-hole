@@ -13,7 +13,7 @@
 
   <link rel="stylesheet" href="css/acidburn.css">
   <link rel="stylesheet" href="css/map-window.css?v=10">
-  <link rel="stylesheet" href="css/xeno-rock.css?v=1">
+  <link rel="stylesheet" href="css/xeno-rock.css?v=2">
 
   <script defer src="js-libs/three.min.js"></script>
   <script defer src="js-libs/jquery-2.1.4.min.js"></script>
@@ -56,161 +56,181 @@
         </div>
       </div>
 
-      <div class="map-viewport" id="stage">
+      <div class="map-viewport" id="stage" data-playmode="creator">
         <div class="xr-err" id="err" hidden></div>
 
         <div class="map-hud map-hud-tl">
-          <div class="xr-hud-row" role="group" aria-label="Optics and tools">
+          <div class="xr-hud-row" role="group" aria-label="Optics and navigation">
             <button type="button" class="xr-hud-btn is-active" data-spec="vis" aria-pressed="true" title="Headlamp optical">LAMP</button>
             <button type="button" class="xr-hud-btn" data-spec="ir" aria-pressed="false" title="Infrared">IR</button>
             <button type="button" class="xr-hud-btn" data-spec="mag" aria-pressed="false" title="Magnetic sense">MAG</button>
-            <button type="button" class="xr-hud-btn" data-pane-toggle="pane-forge" aria-expanded="false" aria-controls="pane-forge">FORGE</button>
-            <button type="button" class="xr-hud-btn" data-pane-toggle="pane-vault" aria-expanded="false" aria-controls="pane-vault">VAULT</button>
-            <button type="button" class="xr-hud-btn" data-pane-toggle="pane-arena" aria-expanded="false" aria-controls="pane-arena">SCAN</button>
+            <button type="button" class="xr-hud-btn is-active" id="btn-mode-creator" data-pane-toggle="pane-creator" aria-expanded="true" aria-controls="pane-creator" aria-pressed="true">STUDIO</button>
+            <button type="button" class="xr-hud-btn xr-cta-btn" id="btn-mode-hunt" aria-pressed="false">HUNT</button>
+            <button type="button" class="xr-hud-btn" id="btn-scan-toggle" data-pane-toggle="pane-arena" aria-expanded="false" aria-controls="pane-arena">SCAN</button>
           </div>
         </div>
 
+        <div class="xr-reticle" id="hunt-reticle" aria-hidden="true" hidden></div>
+
         <div class="map-hud map-hud-bl">
+          <div class="xr-swim-pad" id="swim-pad" role="application" aria-label="Swim joystick">
+            <div class="xr-pad-ring"></div>
+            <div class="xr-pad-knob" id="swim-knob"></div>
+            <span class="xr-pad-tag">SWIM</span>
+          </div>
           <div class="xr-telemetry" aria-live="polite">
-            <span class="xr-stat" id="hud-hunt">HUNT 00/06</span>
+            <span class="xr-stat" id="hud-hunt">STUDIO BAY</span>
             <span class="xr-stat" id="hud-trg">TRG --</span>
-            <span class="xr-stat" id="hud-speed">VEL 0.0</span>
+            <span class="xr-stat" id="hud-speed">0.0 M/S</span>
           </div>
         </div>
 
         <div class="map-hud map-hud-br">
-          <div class="xr-hud-row" role="group" aria-label="Swim controls">
-            <button type="button" class="xr-hud-btn" id="btn-cruise" aria-pressed="false">CRUISE</button>
-            <button type="button" class="xr-hud-btn" id="btn-threat" aria-pressed="false">THREAT</button>
-            <button type="button" class="xr-hud-btn" id="btn-burst">BURST</button>
-            <button type="button" class="xr-hud-btn" id="btn-strike">STRIKE</button>
+          <div class="xr-creator-bar" id="bar-creator">
+            <button type="button" class="xr-hud-btn" id="btn-threat-studio" aria-pressed="false">THREAT</button>
+            <button type="button" class="xr-hud-btn xr-cta-btn" id="btn-enter-hunt">▶ HUNT IN TANK</button>
+          </div>
+          <div class="xr-hunt-bar" id="bar-hunt" hidden>
+            <div class="xr-hud-row" role="group" aria-label="Depth and swim toggles">
+              <button type="button" class="xr-hud-btn xr-hold-btn" id="btn-rise" title="Pitch up / Rise (E)">RISE</button>
+              <button type="button" class="xr-hud-btn xr-hold-btn" id="btn-dive" title="Pitch down / Dive (Q)">DIVE</button>
+              <button type="button" class="xr-hud-btn" id="btn-cruise" aria-pressed="false" title="Auto swim">CRUISE</button>
+              <button type="button" class="xr-hud-btn" id="btn-pad-toggle" aria-pressed="false" title="Toggle touch stick">PAD</button>
+            </div>
+            <div class="xr-hud-row" role="group" aria-label="Combat and propulsion">
+              <button type="button" class="xr-hud-btn" id="btn-threat" aria-pressed="false" title="Threat flare (C)">THREAT</button>
+              <button type="button" class="xr-hud-btn" id="btn-burst" title="Jet burst (Space)">BURST</button>
+              <button type="button" class="xr-hud-btn xr-strike-btn" id="btn-strike" title="Lunge &amp; digest prey (F)">STRIKE</button>
+            </div>
           </div>
         </div>
 
-        <aside class="author-card map-pane xr-pane" id="pane-forge" data-map-pane aria-label="Morphology forge" hidden>
+        <aside class="author-card map-pane xr-pane" id="pane-creator" data-map-pane aria-label="Specimen creator and saved roster">
           <div class="section-header window-toolbar">
-            <h2>FORGE · <span id="seed-val">#442</span></h2>
+            <h2>STUDIO · <span id="seed-val">#442</span></h2>
             <div class="window-actions">
-              <button type="button" class="acidburn-button" data-pane-close aria-label="Close forge">✕</button>
+              <button type="button" class="acidburn-button" data-pane-close aria-label="Close studio">✕</button>
             </div>
           </div>
           <div class="map-pane-body">
-            <div class="xr-sec-label">
-              <span id="plan-readout">BEAD CHAIN · 3CH</span>
-              <span class="xr-chip-row">
-                <button type="button" class="xr-chip" id="btn-reseed-self">NEW</button>
-                <button type="button" class="xr-chip" id="btn-reset-self">DEF</button>
-              </span>
+            <div class="xr-tab-row" role="tablist" aria-label="Studio sections">
+              <button type="button" class="xr-chip is-active" id="tab-morph" role="tab" aria-selected="true" aria-controls="panel-morph">MORPH</button>
+              <button type="button" class="xr-chip" id="tab-vault" role="tab" aria-selected="false" aria-controls="panel-vault">ROSTER</button>
+              <button type="button" class="xr-chip xr-cta-chip" id="btn-panel-hunt">▶ HUNT</button>
             </div>
 
-            <div class="xr-chip-row" role="group" aria-label="Options">
-              <button type="button" class="xr-chip" id="chk-cutaway" aria-pressed="false">CUTAWAY</button>
-              <button type="button" class="xr-chip" id="chk-classic" aria-pressed="false">CLASSIC</button>
+            <div id="panel-morph" role="tabpanel" aria-labelledby="tab-morph">
+              <div class="xr-sec-label">
+                <span id="plan-readout">BEAD CHAIN · 2CH</span>
+                <span class="xr-chip-row">
+                  <button type="button" class="xr-chip" id="btn-reseed-self">+ NEW</button>
+                  <button type="button" class="xr-chip" id="btn-reset-self">DEF</button>
+                </span>
+              </div>
+
+              <div class="xr-chip-row" role="group" aria-label="View options">
+                <button type="button" class="xr-chip" id="chk-cutaway" aria-pressed="false">CUTAWAY</button>
+                <button type="button" class="xr-chip" id="chk-classic" aria-pressed="false">CLASSIC</button>
+              </div>
+
+              <div class="xr-sec-label"><span>PLAN</span></div>
+              <div class="xr-chip-grid xr-plan-grid" role="group" aria-label="Body plans">
+                <button type="button" class="xr-chip is-active" data-arch="" aria-pressed="true">RANDOM</button>
+                <button type="button" class="xr-chip" data-arch="spumellarian" aria-pressed="false">BEAD</button>
+                <button type="button" class="xr-chip" data-arch="concentric" aria-pressed="false">SPHERES</button>
+                <button type="button" class="xr-chip" data-arch="tripod" aria-pressed="false">TRIPOD</button>
+                <button type="button" class="xr-chip" data-arch="cyrtoid" aria-pressed="false">HELMET</button>
+                <button type="button" class="xr-chip" data-arch="spindle" aria-pressed="false">SPINDLE</button>
+                <button type="button" class="xr-chip" data-arch="stout" aria-pressed="false">BARREL</button>
+              </div>
+
+              <div class="xr-sec-label"><span>POSE</span></div>
+              <div class="xr-chip-row" id="f-poses" role="group" aria-label="Pose">
+                <button type="button" class="xr-chip is-active" data-pose="swim" aria-pressed="true">SWIM</button>
+                <button type="button" class="xr-chip" data-pose="crawl" aria-pressed="false">CRAWL</button>
+                <button type="button" class="xr-chip" data-pose="upright" aria-pressed="false">UPRIGHT</button>
+                <button type="button" class="xr-chip" data-pose="dead" aria-pressed="false">DEAD</button>
+              </div>
+
+              <div class="xr-sliders">
+                <label class="xr-field" for="rng-orn">
+                  <span class="xr-field-head"><span>ORNATE</span><span id="val-orn">50</span></span>
+                  <input id="rng-orn" type="range" min="0" max="100" value="50">
+                </label>
+                <label class="xr-field" for="rng-geo">
+                  <span class="xr-field-head"><span>GEOM</span><span id="val-geo">50</span></span>
+                  <input id="rng-geo" type="range" min="0" max="100" value="50">
+                </label>
+                <label class="xr-field" for="rng-scl">
+                  <span class="xr-field-head"><span>SCALES</span><span id="val-scl">40</span></span>
+                  <input id="rng-scl" type="range" min="0" max="100" value="40">
+                </label>
+                <label class="xr-field" for="rng-fins">
+                  <span class="xr-field-head"><span>VANES</span><span id="val-fins">15</span></span>
+                  <input id="rng-fins" type="range" min="0" max="100" value="15">
+                </label>
+                <label class="xr-field" for="rng-len">
+                  <span class="xr-field-head"><span>LENGTH</span><span id="val-len">50</span></span>
+                  <input id="rng-len" type="range" min="0" max="100" value="50">
+                </label>
+                <label class="xr-field" for="rng-neck">
+                  <span class="xr-field-head"><span>NECKS</span><span id="val-neck">50</span></span>
+                  <input id="rng-neck" type="range" min="0" max="100" value="50">
+                </label>
+                <label class="xr-field" for="rng-flare">
+                  <span class="xr-field-head"><span>FLARE</span><span id="val-flare">50</span></span>
+                  <input id="rng-flare" type="range" min="0" max="100" value="50">
+                </label>
+                <label class="xr-field" for="rng-taper">
+                  <span class="xr-field-head"><span>TAPER</span><span id="val-taper">50</span></span>
+                  <input id="rng-taper" type="range" min="0" max="100" value="50">
+                </label>
+              </div>
             </div>
 
-            <div class="xr-sec-label"><span>PLAN</span></div>
-            <div class="xr-chip-grid xr-plan-grid" role="group" aria-label="Body plans">
-              <button type="button" class="xr-chip is-active" data-arch="" aria-pressed="true">RANDOM</button>
-              <button type="button" class="xr-chip" data-arch="spumellarian" aria-pressed="false">BEAD</button>
-              <button type="button" class="xr-chip" data-arch="concentric" aria-pressed="false">SPHERES</button>
-              <button type="button" class="xr-chip" data-arch="tripod" aria-pressed="false">TRIPOD</button>
-              <button type="button" class="xr-chip" data-arch="cyrtoid" aria-pressed="false">HELMET</button>
-              <button type="button" class="xr-chip" data-arch="spindle" aria-pressed="false">SPINDLE</button>
-              <button type="button" class="xr-chip" data-arch="stout" aria-pressed="false">BARREL</button>
-            </div>
+            <div id="panel-vault" role="tabpanel" aria-labelledby="tab-vault" hidden>
+              <div class="xr-vault-bar">
+                <input id="g-name" class="xr-input" type="text" maxlength="40" placeholder="Specimen name" aria-label="Specimen name">
+                <button type="button" class="xr-chip" id="g-save">SAVE</button>
+                <button type="button" class="xr-chip" id="btn-new-char">+ NEW</button>
+              </div>
 
-            <div class="xr-sec-label"><span>POSE</span></div>
-            <div class="xr-chip-row" role="group" aria-label="Pose">
-              <button type="button" class="xr-chip is-active" data-pose="swim" aria-pressed="true">SWIM</button>
-              <button type="button" class="xr-chip" data-pose="crawl" aria-pressed="false">CRAWL</button>
-              <button type="button" class="xr-chip" data-pose="upright" aria-pressed="false">UPRIGHT</button>
-              <button type="button" class="xr-chip" data-pose="dead" aria-pressed="false">DEAD</button>
-            </div>
+              <div class="xr-sec-label"><span>SAVED INDIVIDUALS</span></div>
+              <ul class="xr-vault-list" id="g-list"></ul>
 
-            <div class="xr-sliders">
-              <label class="xr-field" for="rng-orn">
-                <span class="xr-field-head"><span>ORNATE</span><span id="val-orn">50</span></span>
-                <input id="rng-orn" type="range" min="0" max="100" value="50">
-              </label>
-              <label class="xr-field" for="rng-geo">
-                <span class="xr-field-head"><span>GEOM</span><span id="val-geo">50</span></span>
-                <input id="rng-geo" type="range" min="0" max="100" value="50">
-              </label>
-              <label class="xr-field" for="rng-scl">
-                <span class="xr-field-head"><span>SCALES</span><span id="val-scl">40</span></span>
-                <input id="rng-scl" type="range" min="0" max="100" value="40">
-              </label>
-              <label class="xr-field" for="rng-fins">
-                <span class="xr-field-head"><span>VANES</span><span id="val-fins">15</span></span>
-                <input id="rng-fins" type="range" min="0" max="100" value="15">
-              </label>
-              <label class="xr-field" for="rng-len">
-                <span class="xr-field-head"><span>LENGTH</span><span id="val-len">50</span></span>
-                <input id="rng-len" type="range" min="0" max="100" value="50">
-              </label>
-              <label class="xr-field" for="rng-neck">
-                <span class="xr-field-head"><span>NECKS</span><span id="val-neck">50</span></span>
-                <input id="rng-neck" type="range" min="0" max="100" value="50">
-              </label>
-              <label class="xr-field" for="rng-flare">
-                <span class="xr-field-head"><span>FLARE</span><span id="val-flare">50</span></span>
-                <input id="rng-flare" type="range" min="0" max="100" value="50">
-              </label>
-              <label class="xr-field" for="rng-taper">
-                <span class="xr-field-head"><span>TAPER</span><span id="val-taper">50</span></span>
-                <input id="rng-taper" type="range" min="0" max="100" value="50">
-              </label>
+              <div class="xr-chip-row">
+                <button type="button" class="xr-chip" id="g-exp">EXPORT</button>
+                <button type="button" class="xr-chip" id="g-expall">EXPORT ALL</button>
+                <button type="button" class="xr-chip" id="g-imp">IMPORT</button>
+                <input id="g-file" type="file" accept=".json,application/json" hidden>
+              </div>
+
+              <div class="xr-sec-label"><span>SHARE CODE</span></div>
+              <div class="xr-vault-bar">
+                <input id="g-code" class="xr-input" type="text" placeholder="XP1...." aria-label="Share code">
+                <button type="button" class="xr-chip" id="g-copy">COPY</button>
+                <button type="button" class="xr-chip" id="g-load">LOAD</button>
+              </div>
+              <div class="xr-vault-msg" id="g-msg" aria-live="polite"></div>
             </div>
           </div>
         </aside>
 
-        <aside class="author-card map-pane xr-pane" id="pane-vault" data-map-pane aria-label="Individuals vault" hidden>
+        <aside class="author-card map-pane xr-pane" id="pane-arena" data-map-pane aria-label="Tank scanner" hidden>
           <div class="section-header window-toolbar">
-            <h2>VAULT</h2>
-            <div class="window-actions">
-              <button type="button" class="acidburn-button" data-pane-close aria-label="Close vault">✕</button>
-            </div>
-          </div>
-          <div class="map-pane-body">
-            <div class="xr-code-row">
-              <input id="g-name" class="xr-code-input" type="text" maxlength="60" placeholder="Name individual" aria-label="Individual name">
-              <button type="button" class="xr-chip" id="g-save">SAVE</button>
-            </div>
-
-            <ul class="xr-vault-list" id="g-list" aria-label="Saved individuals"></ul>
-
-            <div class="xr-chip-row">
-              <button type="button" class="xr-chip" id="g-exp">EXPORT</button>
-              <button type="button" class="xr-chip" id="g-expall">EXPORT ALL</button>
-              <button type="button" class="xr-chip" id="g-imp">IMPORT</button>
-              <input type="file" id="g-file" accept=".json,application/json" hidden>
-            </div>
-
-            <div class="xr-sec-label"><span>SHARE CODE</span></div>
-            <div class="xr-code-row">
-              <input id="g-code" class="xr-code-input" type="text" spellcheck="false" placeholder="XP1..." aria-label="Share code">
-              <button type="button" class="xr-chip" id="g-copy">COPY</button>
-              <button type="button" class="xr-chip" id="g-load">LOAD</button>
-            </div>
-            <div class="xr-vault-msg" id="g-msg" aria-live="polite"></div>
-          </div>
-        </aside>
-
-        <aside class="author-card map-pane xr-pane" id="pane-arena" data-map-pane aria-label="Quarry scanner" hidden>
-          <div class="section-header window-toolbar">
-            <h2>SCANNER</h2>
+            <h2>SCANNER · RIN 68M</h2>
             <div class="window-actions">
               <button type="button" class="acidburn-button" data-pane-close aria-label="Close scanner">✕</button>
             </div>
           </div>
           <div class="map-pane-body">
             <div class="xr-sec-label">
-              <span>SIGNATURES</span>
+              <span>QUARRY SIGNATURES</span>
               <button type="button" class="xr-chip" id="btn-reseed-quarry">RESPAWN</button>
             </div>
             <div class="xr-quarry-list" id="quarry-list"></div>
             <div class="xr-keys-hint">
-              WASD / ARROWS · SWIM · Q/E PITCH · SPACE BURST · F STRIKE · C THREAT · 1/2/3 OPTICS
+              WASD / PAD SWIM · Q/E DIVE/RISE · SPACE BURST · F STRIKE · C THREAT · 1/2/3 OPTICS
             </div>
           </div>
         </aside>
