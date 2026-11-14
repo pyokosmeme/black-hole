@@ -8,7 +8,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 SHOT_DIR = Path(
-    r"C:\Users\exast\.gemini\antigravity-cli\brain\42e57e65-d049-4771-8991-32dac78167fc\scratch"
+    r"C:\Users\exast\.gemini\antigravity-cli\brain\d23bab37-5664-48f3-9f87-6051ef34cefb\scratch"
 )
 SHOT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -216,50 +216,98 @@ def main():
             assert font_info["canvasCount"] == 1, f"Expected 1 canvas in #stage, got {font_info['canvasCount']}"
             assert font_info["errHidden"], "WebGL fallback banner unexpectedly visible"
 
-            # Screenshot VIS + IR + MAG + Forge and verify visual color changes
+            # Screenshot VIS + IR + MAG + Forge + Vault and verify visual color changes
             vis_shot = SHOT_DIR / "xeno-vis.png"
             ir_shot = SHOT_DIR / "xeno-ir.png"
             mag_shot = SHOT_DIR / "xeno-mag.png"
             forge_shot = SHOT_DIR / "xeno-forge.png"
+            cut_shot = SHOT_DIR / "xeno-cutaway.png"
 
             page.screenshot(path=str(vis_shot))
             page.click('[data-spec="ir"]')
-            page.wait_for_timeout(450)
+            page.wait_for_timeout(500)
             page.screenshot(path=str(ir_shot))
             page.click('[data-spec="mag"]')
-            page.wait_for_timeout(450)
+            page.wait_for_timeout(500)
             page.screenshot(path=str(mag_shot))
 
             assert vis_shot.read_bytes() != ir_shot.read_bytes(), "IR toggle produced identical screenshot to VIS"
             assert ir_shot.read_bytes() != mag_shot.read_bytes(), "MAG toggle produced identical screenshot to IR"
             page.click('[data-spec="vis"]')
-            page.wait_for_timeout(200)
+            page.wait_for_timeout(300)
 
-            # Creator interactions: Open Forge, click plan, move slider, reseed, share code copy/load
+            # Creator interactions: Open Forge, click Tripod plan, enable cutaway, move Ornate dial, reseed
             forge_btn = page.locator('[data-pane-toggle="pane-forge"]')
             forge_btn.click()
             page.wait_for_timeout(250)
             page.screenshot(path=str(forge_shot))
             before_stats = page.evaluate("() => window.XenoRockDebug.getStats()")
-            page.click('[data-plan="3"]')
-            page.locator("#rng-ornate").fill("88")
-            page.locator("#rng-ornate").dispatch_event("input")
+
+            page.click('[data-arch="tripod"]')
+            page.click("#chk-cutaway")
+            page.locator("#rng-orn").fill("88")
+            page.locator("#rng-orn").dispatch_event("change")
+            page.wait_for_timeout(300)
+            page.screenshot(path=str(cut_shot))
+            page.click("#chk-cutaway")
+
             page.click("#btn-reseed-self")
-            page.wait_for_timeout(200)
+            page.wait_for_timeout(250)
             after_stats = page.evaluate("() => window.XenoRockDebug.getStats()")
             assert before_stats["code"] != after_stats["code"], "Genome code did not change after editing creator"
+            assert after_stats["code"].startswith("XP1."), f"Expected XP1. code, got {after_stats['code']}"
 
-            # Test code load round-trip
-            page.locator("#inp-code").fill(before_stats["code"])
-            page.click("#btn-load-code")
+            # Close Forge -> Open Vault -> Test save, list load, delete, and XP1 code round-trip
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(150)
+            assert page.locator("#pane-forge").is_hidden(), "Escape did not close Forge pane"
+
+            page.click('[data-pane-toggle="pane-vault"]')
+            page.wait_for_timeout(200)
+            page.locator("#g-name").fill("Alpha Tripod")
+            page.click("#g-save")
+            page.wait_for_timeout(150)
+            assert page.locator("#g-list .xr-vault-row").count() >= 1, "Saved individual not shown in vault list"
+
+            page.locator("#g-code").fill(before_stats["code"])
+            page.click("#g-load")
             page.wait_for_timeout(200)
             restored = page.evaluate("() => window.XenoRockDebug.getStats()")
             assert restored["code"] == before_stats["code"], "XP1 code load did not restore genome"
 
+            # Load back from saved list ("Alpha Tripod" keeps same seed/arch/nChambers, updates n), then test import/delete
+            page.locator("#g-list .xr-vault-load").first.click()
+            page.wait_for_timeout(200)
+            reloaded = page.evaluate("() => window.XenoRockDebug.getStats()")
+            assert reloaded["seed"] == after_stats["seed"], "Loading saved vault entry did not restore seed"
+            assert reloaded["arch"] == after_stats["arch"], "Loading saved vault entry did not restore archetype"
+            assert reloaded["nChambers"] == after_stats["nChambers"], "Loading saved vault entry did not restore chamber count"
+
+            parsed_import = page.evaluate("""() => {
+              const raw = JSON.stringify([window.XenoGenome.decode(window.XenoRockDebug.getStats().code)]);
+              return window.XenoGenome.parseImportJson(raw).items.length;
+            }""")
+            assert parsed_import == 1, f"Expected JSON import parser to recover 1 specimen, got {parsed_import}"
+
+            page.locator("#g-list .xr-vault-del").first.click()
+            page.wait_for_timeout(150)
+            assert page.locator("#g-list .xr-vault-row").count() == 0, "Delete button did not remove vault entry"
+
+            # Pose toggles in Forge
+            page.click("[data-pane-toggle='pane-forge']")
+            page.wait_for_timeout(150)
+            for pose in ("crawl", "upright", "dead", "swim"):
+                page.locator(f"#pane-forge button[data-pose='{pose}']").click()
+                page.wait_for_timeout(80)
+                active_pose = page.locator(f"#pane-forge button[data-pose='{pose}'].is-active").count()
+                assert active_pose == 1, f"Pose button {pose} did not activate"
+            page.click("[data-pane-toggle='pane-vault']")
+            page.wait_for_timeout(150)
+
             # Escape closes pane, expand + second Escape collapses + restores focus
             page.keyboard.press("Escape")
             page.wait_for_timeout(150)
-            assert page.locator("#pane-forge").is_hidden(), "Escape did not close Forge pane"
+            assert page.locator("#pane-vault").is_hidden(), "Escape did not close Vault pane"
 
             exp_btn = page.locator("[data-window-expand]")
             exp_btn.focus()
@@ -275,7 +323,10 @@ def main():
             page.wait_for_timeout(200)
             assert exp_btn.get_attribute("aria-pressed") == "false", "Second Escape should collapse expanded window"
 
-            # Hunt & Swim test
+            # Threat display, Hunt & Swim test
+            page.click("#btn-threat")
+            page.wait_for_timeout(250)
+            page.click("#btn-threat")
             page.keyboard.down("KeyW")
             page.wait_for_timeout(350)
             page.keyboard.up("KeyW")
@@ -362,6 +413,18 @@ def main():
             err_txt = fb_page.locator("#err").text_content()
             fb_ctx.close()
             assert err_visible and "WEBGL" in (err_txt or ""), f"WebGL fallback did not render properly: {err_visible} {err_txt}"
+
+            context.close()
+
+            # Shared-style inheritance probe via intercepted css/acidburn.css (no disk mutation)
+            acidburn_body = (ROOT / "css" / "acidburn.css").read_text(encoding="utf-8") + "\n.section-header h2 { color: rgb(12, 34, 56); }\n"
+            probe_ctx = browser.new_context(viewport={"width": 1280, "height": 720})
+            probe_page = probe_ctx.new_page()
+            probe_page.route("**/css/acidburn.css", lambda route: route.fulfill(status=200, content_type="text/css", body=acidburn_body))
+            probe_page.goto(f"{base_url}/xeno-rock.html", wait_until="domcontentloaded", timeout=30000)
+            probe_color = probe_page.evaluate("() => getComputedStyle(document.querySelector('.section-header h2')).color")
+            probe_ctx.close()
+            assert probe_color == "rgb(12, 34, 56)", f"Shared stylesheet probe failed: {probe_color}"
 
             browser.close()
 

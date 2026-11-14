@@ -83,6 +83,12 @@
   box-shadow: 0 0 12px rgba(255, 0, 255, 0.28);
 }
 
+#btn-threat.is-active {
+  border-color: #ff5232;
+  background: rgba(255, 82, 50, 0.22);
+  color: #ffb899;
+}
+
 .xr-telemetry {
   display: flex;
   flex-wrap: wrap;
@@ -211,6 +217,45 @@
   font-size: 0.72rem;
 }
 
+.xr-vault-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 140px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.xr-vault-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px;
+}
+
+.xr-vault-load {
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xr-vault-del {
+  min-width: 34px;
+  border-color: rgba(255, 80, 120, 0.48);
+  color: #ff9bb3;
+}
+
+.xr-vault-empty,
+.xr-vault-msg {
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 0.7rem;
+  letter-spacing: 0.06em;
+  color: rgba(190, 224, 242, 0.72);
+  min-height: 1.2em;
+}
+
 .xr-quarry-list {
   display: flex;
   flex-direction: column;
@@ -271,7 +316,9 @@ body.light-mode .xr-code-input {
 }
 
 body.light-mode .xr-field-head,
-body.light-mode .xr-keys-hint {
+body.light-mode .xr-keys-hint,
+body.light-mode .xr-vault-empty,
+body.light-mode .xr-vault-msg {
   color: #1b2f42;
 }
 
@@ -279,13 +326,13 @@ body.light-mode .xr-keys-hint {
 @media (max-width: 600px) and (min-height: 501px) {
   .xr-hud-btn {
     min-width: 40px;
-    padding: 0 8px;
+    padding: 0 7px;
     font-size: 0.62rem;
   }
 
   .xr-pane {
     width: auto;
-    max-height: 46%;
+    max-height: 44%;
   }
 
   .xr-sliders {
@@ -295,7 +342,13 @@ body.light-mode .xr-keys-hint {
 
 /* Short landscape phones */
 @media (max-height: 500px) {
+  .xr-hud-btn {
+    min-width: 40px;
+    padding: 0 7px;
+    font-size: 0.62rem;
+  }
+
   .xr-pane {
-    max-height: calc(100% - 64px);
+    max-height: calc(100% - 68px);
   }
 }
