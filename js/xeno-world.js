@@ -8,10 +8,10 @@
   'use strict';
 
   var TWO_PI = Math.PI * 2;
-  var RIN = 68;
-  var ROUT = 84;
-  var FLOOR_Y = -28;
-  var QUARRY_COUNT = 6;
+  var RIN = 160;
+  var ROUT = 196;
+  var FLOOR_Y = -58;
+  var QUARRY_COUNT = 10;
 
   var GLSL_WORLD_SENSE = [
     'vec3 w_heatCol(float h){h=clamp(h,0.0,1.0);',
@@ -24,10 +24,11 @@
 
   var GLSL_VORONOI_JELLY = [
     'vec3 xr_h3(vec3 p){p=vec3(dot(p,vec3(127.1,311.7,74.7)),dot(p,vec3(269.5,183.3,246.1)),dot(p,vec3(113.5,271.9,124.6)));return fract(sin(p)*43758.5453);}',
-    'float xr_vorj(vec3 x){vec3 n=floor(x),f=fract(x);float d=8.0;',
+    'vec2 xr_vorj(vec3 x){vec3 n=floor(x),f=fract(x);float d1=8.0,d2=8.0;',
     '  for(int k=-1;k<=1;k++)for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){',
-    '    vec3 g=vec3(float(i),float(j),float(k));vec3 o=xr_h3(n+g);vec3 r=g+0.5+0.42*sin(6.2831*o)-f;d=min(d,dot(r,r));',
-    '  }return sqrt(d);}'
+    '    vec3 b=vec3(float(i),float(j),float(k));vec3 r=b-f+xr_h3(n+b)*0.85;float d=dot(r,r);',
+    '    if(d<d1){d2=d1;d1=d;}else if(d<d2){d2=d;}',
+    '  }return vec2(sqrt(d1),sqrt(d2));}'
   ].join('\n');
 
   function patchWorldMaterial(mat, shared, opts) {
@@ -40,8 +41,9 @@
     var isTendril = !!opts.isTendril;
     var isJelly = !!opts.isJelly;
     var isVoronoi = !!opts.isVoronoi;
-    var poreScale = opts.poreScale || 6.4;
-    var poreCut = opts.poreCut || 0.34;
+    var isClassicBell = !!opts.isClassicBell;
+    var isWorm = !!opts.isWorm;
+    var defaultJ = opts.poreScale || 4.2;
 
     mat.onBeforeCompile = function (sh) {
       sh.uniforms.uIR = shared.uIR;
@@ -51,12 +53,18 @@
       sh.uniforms.uPulse = shared.uPulse;
 
       if (sh.vertexShader.indexOf('vXrWorldP;') === -1) {
+        var vCommon = '#include <common>\nvarying vec3 vXrWorldP;\nvarying vec3 vXrLocalP;\n' +
+          (isVoronoi ? 'attribute float aJ;\nvarying float vXrJellyJ;\n' : '');
+        var vProj = '#include <project_vertex>\nvec4 _wp=vec4(transformed,1.0);\nvXrLocalP=position;\n' +
+          (isVoronoi ? 'vXrJellyJ=aJ>0.1?aJ:' + defaultJ.toFixed(2) + ';\n' : '') +
+          '#ifdef USE_INSTANCING\n_wp=instanceMatrix*_wp;\n#endif\nvXrWorldP=(modelMatrix*_wp).xyz;';
         sh.vertexShader = sh.vertexShader
-          .replace('#include <common>', '#include <common>\nvarying vec3 vXrWorldP;\nvarying vec3 vXrLocalP;')
-          .replace('#include <project_vertex>', '#include <project_vertex>\nvec4 _wp=vec4(transformed,1.0);\nvXrLocalP=position;\n#ifdef USE_INSTANCING\n_wp=instanceMatrix*_wp;\n#endif\nvXrWorldP=(modelMatrix*_wp).xyz;');
+          .replace('#include <common>', vCommon)
+          .replace('#include <project_vertex>', vProj);
       }
 
       var fragHead = '#include <common>\nuniform float uIR;\nuniform float uMag;\nuniform float uTime;\nuniform vec3 uSens;\nuniform float uPulse;\nvarying vec3 vXrWorldP;\nvarying vec3 vXrLocalP;\n' +
+        (isVoronoi ? 'varying float vXrJellyJ;\n' : '') +
         GLSL_WORLD_SENSE + (isVoronoi ? '\n' + GLSL_VORONOI_JELLY : '');
 
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', fragHead);
@@ -64,29 +72,48 @@
       if (isVoronoi) {
         sh.fragmentShader = sh.fragmentShader.replace(
           '#include <clipping_planes_fragment>',
-          '#include <clipping_planes_fragment>\nif(xr_vorj(vXrLocalP*' + poreScale.toFixed(2) + ')<' + poreCut.toFixed(2) + ')discard;'
+          '#include <clipping_planes_fragment>\nvec2 _vv=xr_vorj(normalize(vXrLocalP)*vXrJellyJ);\nfloat _ve=_vv.y-_vv.x;\nif(_ve>0.17)discard;'
+        );
+        sh.fragmentShader = sh.fragmentShader.replace(
+          '#include <color_fragment>',
+          '#include <color_fragment>\ndiffuseColor.rgb*=0.75+0.5*smoothstep(0.0,0.17,_ve);'
+        );
+      } else if (isClassicBell) {
+        sh.fragmentShader = sh.fragmentShader.replace(
+          '#include <color_fragment>',
+          '#include <color_fragment>\ndiffuseColor.rgb*=mix(0.85,1.15,smoothstep(0.1,0.45,length(vXrLocalP.xz)));'
+        );
+      } else if (isWorm) {
+        sh.fragmentShader = sh.fragmentShader.replace(
+          '#include <color_fragment>',
+          '#include <color_fragment>\ndiffuseColor.rgb*=0.8+0.35*step(0.5,fract(vXrLocalP.y*60.0));'
+        );
+      } else if (isVent) {
+        sh.fragmentShader = sh.fragmentShader.replace(
+          '#include <color_fragment>',
+          '#include <color_fragment>\nfloat _band=fract(vXrLocalP.y*0.42+sin(vXrLocalP.x*0.9)*0.12);\nvec3 _vc=_band<0.34?vec3(0.78,0.68,0.22):(_band<0.68?vec3(0.42,0.34,0.20):vec3(0.15,0.16,0.18));\ndiffuseColor.rgb=mix(diffuseColor.rgb,_vc,0.62);'
         );
       }
 
       sh.fragmentShader = sh.fragmentShader.replace('#include <fog_fragment>', [
         'if(uIR>0.001||uMag>0.001){',
         '  float _md=distance(vXrWorldP,uSens);',
-        '  float _att=exp(-_md*0.048)/(1.0+_md*0.035);',
+        '  float _att=exp(-_md*0.020)/(1.0+_md*0.016);',
         '  vec3 _wc=vec3(0.0);',
         '  if(uIR>0.001){',
         '    float _h=' + baseHeat.toFixed(3) + ';',
-        isShell ? '_h+=0.08*smoothstep(-26.0,-29.0,vXrWorldP.y)+0.05*sin(vXrWorldP.x*0.16+vXrWorldP.z*0.14);' : '',
-        isVent ? 'float _vh=smoothstep(-28.0,-14.0,vXrWorldP.y);_h=mix(0.30,0.88,_vh)+0.08*sin(uTime*3.0+vXrWorldP.y);' : '',
+        isShell ? '_h+=0.08*smoothstep(-54.0,-60.0,vXrWorldP.y)+0.05*sin(vXrWorldP.x*0.09+vXrWorldP.z*0.08);' : '',
+        isVent ? 'float _vh=smoothstep(-58.0,-26.0,vXrWorldP.y);_h=mix(0.30,0.88,_vh)+0.08*sin(uTime*3.0+vXrWorldP.y);' : '',
         isPort ? '_h=0.78+0.06*sin(uTime*1.8);' : '',
-        isIce ? '_h=0.04+0.03*cos(vXrWorldP.x*0.15)*sin(vXrWorldP.z*0.15);' : '',
-        isTendril ? '_h=0.22+0.12*sin(vXrWorldP.y*0.4-uTime*2.0);' : '',
+        isIce ? '_h=0.04+0.03*cos(vXrWorldP.x*0.09)*sin(vXrWorldP.z*0.09);' : '',
+        isTendril ? '_h=0.22+0.12*sin(vXrWorldP.y*0.28-uTime*2.0);' : '',
         isJelly ? '_h=' + baseHeat.toFixed(3) + '+0.08*sin(vXrWorldP.y*1.4+uTime*2.5);' : '',
         '    _wc=mix(_wc,w_heatCol(_h),uIR);',
         '  }',
         '  if(uMag>0.001){',
         '    float _m=' + baseMag.toFixed(3) + '*_att;',
-        isShell ? 'float _vein=smoothstep(0.92,0.99,abs(sin(vXrWorldP.x*0.085+vXrWorldP.y*0.065)*cos(vXrWorldP.z*0.085)));_m=max(_m,_vein*(0.52+0.34*uPulse)*_att);' : '',
-        isTendril ? '_m=(0.62+0.44*sin(vXrWorldP.y*0.75-uTime*4.2+uPulse*2.4))*max(0.22,_att*1.8);' : '',
+        isShell ? 'float _vein=smoothstep(0.92,0.99,abs(sin(vXrWorldP.x*0.055+vXrWorldP.y*0.045)*cos(vXrWorldP.z*0.055)));_m=max(_m,_vein*(0.52+0.34*uPulse)*_att);' : '',
+        isTendril ? '_m=(0.62+0.44*sin(vXrWorldP.y*0.48-uTime*4.2+uPulse*2.4))*max(0.22,_att*1.8);' : '',
         isPort ? '_m=0.46*_att;' : '',
         isJelly ? '_m=' + baseMag.toFixed(3) + '*(0.65+0.45*uPulse)*_att;' : '',
         '    _wc=mix(_wc,w_magCol(_m),uMag);',
@@ -98,10 +125,11 @@
     };
 
     mat.customProgramCacheKey = function () {
-      return 'xr_w2_' + baseHeat + '_' + baseMag +
+      return 'xr_w3_' + baseHeat + '_' + baseMag +
         (isVent ? 'v' : '') + (isShell ? 's' : '') + (isPort ? 'p' : '') +
         (isIce ? 'i' : '') + (isTendril ? 't' : '') + (isJelly ? 'j' : '') +
-        (isVoronoi ? ('r' + poreScale + '_' + poreCut) : '');
+        (isClassicBell ? 'c' : '') + (isWorm ? 'w' : '') +
+        (isVoronoi ? ('r' + defaultJ) : '');
     };
     return mat;
   }
@@ -253,7 +281,7 @@
       for (var k2 = 0; k2 < 5; k2++) pushEdge(p[k2], p[(k2 + 1) % 5]);
     }
 
-    // Build wall geometry (hexagons solid + pentagons annular with 6m porthole cutouts)
+    // Build wall geometry (hexagons solid + pentagons annular with 14m porthole cutouts)
     var pos = [];
     var triIdx = [];
     function addV(v) {
@@ -266,7 +294,7 @@
       var hx = hexagons[hi2];
       var hCenter = new THREE.Vector3();
       for (var j = 0; j < 6; j++) hCenter.add(truncVerts[hx[j]]);
-      hCenter.multiplyScalar(1 / 6).normalize().multiplyScalar(rin + 0.8);
+      hCenter.multiplyScalar(1 / 6).normalize().multiplyScalar(rin + 1.6);
       var cId = addV(hCenter);
       var vIds = hx.map(function (vid) { return addV(truncVerts[vid]); });
       for (var s = 0; s < 6; s++) {
@@ -275,7 +303,7 @@
       }
     }
 
-    var portR = 6.0;
+    var portR = 14.0;
     for (var pi2 = 0; pi2 < pentagons.length; pi2++) {
       var pt = pentagons[pi2];
       var outerIds = pt.ring.map(function (vid) { return addV(truncVerts[vid]); });
@@ -381,9 +409,9 @@
     var fogColorIR = new THREE.Color(0.13, 0.012, 0.20);
     var fogColorMag = new THREE.Color(0.0, 0.0, 0.025);
     scene.background = fogColorVis.clone();
-    scene.fog = new THREE.FogExp2(fogColorVis.getHex(), 0.018);
+    scene.fog = new THREE.FogExp2(fogColorVis.getHex(), 0.0078);
 
-    var camera = new THREE.PerspectiveCamera(50, 1, 0.15, 240);
+    var camera = new THREE.PerspectiveCamera(50, 1, 0.15, 520);
     camera.position.set(3.8, 1.25, 2.9);
 
     var controls = new OrbitControls(camera, renderer.domElement);
@@ -404,13 +432,13 @@
     rimLight.position.set(3, 2.5, -6);
     scene.add(rimLight);
 
-    var headlamp = new THREE.SpotLight(0xfff2dc, 42, 95, Math.PI * 0.36, 0.65, 0.9);
+    var headlamp = new THREE.SpotLight(0xfff2dc, 48, 165, Math.PI * 0.36, 0.65, 0.75);
     headlamp.position.copy(camera.position);
     scene.add(headlamp);
     scene.add(headlamp.target);
 
-    var portLight = new THREE.PointLight(0xff3510, 5.2, 65, 1.3);
-    portLight.position.set(0, 8, -RIN + 10);
+    var portLight = new THREE.PointLight(0xff3510, 8.5, 145, 1.15);
+    portLight.position.set(0, 18, -RIN + 18);
     scene.add(portLight);
 
     var env = buildEnvironment(THREE, scene, shared);
@@ -496,11 +524,11 @@
       for (var q = 0; q < QUARRY_COUNT; q++) {
         var g = Genome.random(Date.now() + q * 4999 + waveNumber * 131);
         var cr = Creature.build(g, shared, { lod: 'npc' });
-        var angle = (q / QUARRY_COUNT) * TWO_PI + (Math.random() - 0.5) * 0.55;
-        var dist = 16 + Math.random() * 34;
+        var angle = (q / QUARRY_COUNT) * TWO_PI + (Math.random() - 0.5) * 0.5;
+        var dist = q < 3 ? (20 + Math.random() * 22) : (46 + Math.random() * 72);
         var pos = new THREE.Vector3(
           Math.cos(angle) * dist,
-          FLOOR_Y + 8 + Math.random() * 24,
+          FLOOR_Y + 12 + Math.random() * 62,
           Math.sin(angle) * dist
         );
         cr.group.position.copy(pos);
@@ -744,6 +772,7 @@
     var btnCruise = document.getElementById('btn-cruise');
     var btnThreat = document.getElementById('btn-threat');
     var btnThreatStudio = document.getElementById('btn-threat-studio');
+    var btnThreatChip = document.getElementById('btn-threat-chip');
     var btnPadToggle = document.getElementById('btn-pad-toggle');
     var btnRise = document.getElementById('btn-rise');
     var btnDive = document.getElementById('btn-dive');
@@ -1134,7 +1163,7 @@
 
     function toggleThreat() {
       threatToggle = !threatToggle;
-      [btnThreat, btnThreatStudio].forEach(function (b) {
+      [btnThreat, btnThreatStudio, btnThreatChip].forEach(function (b) {
         if (!b) return;
         b.classList.toggle('is-active', threatToggle);
         b.setAttribute('aria-pressed', threatToggle ? 'true' : 'false');
@@ -1142,6 +1171,7 @@
     }
     if (btnThreat) btnThreat.addEventListener('click', toggleThreat);
     if (btnThreatStudio) btnThreatStudio.addEventListener('click', toggleThreat);
+    if (btnThreatChip) btnThreatChip.addEventListener('click', toggleThreat);
 
     if (btnCruise) {
       btnCruise.addEventListener('click', function () {
@@ -1181,13 +1211,13 @@
 
       scene.background.copy(baseVis).lerp(fogColorIR, irW).lerp(fogColorMag, magW);
       scene.fog.color.copy(scene.background);
-      scene.fog.density = 0.017 * fv + 0.042 * irW + 0.022 * magW;
+      scene.fog.density = 0.0078 * fv + 0.024 * irW + 0.013 * magW;
 
-      headlamp.intensity = 42 * fv;
+      headlamp.intensity = 48 * fv;
       keyLight.intensity = 2.0 * fv + 0.3 * (1 - fv);
       rimLight.intensity = 2.2 * fv + 0.2 * (1 - fv);
       hemi.intensity = 0.55 * fv + 0.12;
-      portLight.intensity = 5.2 * fv;
+      portLight.intensity = 8.5 * fv;
 
       env.fieldMat.opacity = (0.52 + 0.24 * shared.uPulse.value) * magW;
       env.plumeMat.opacity = 0.26 * fv + 0.72 * irW;
@@ -1326,13 +1356,13 @@
         }
 
         var r = playerPos.length();
-        if (r > RIN - 6) {
+        if (r > RIN - 10) {
           tmpVec.copy(playerPos).multiplyScalar(1 / r);
-          playerPos.copy(tmpVec).multiplyScalar(RIN - 6);
+          playerPos.copy(tmpVec).multiplyScalar(RIN - 10);
           playerVel.addScaledVector(tmpVec, -20 * dt);
         }
-        if (playerPos.y < FLOOR_Y + 1.4) {
-          playerPos.y = FLOOR_Y + 1.4;
+        if (playerPos.y < FLOOR_Y + 2.0) {
+          playerPos.y = FLOOR_Y + 2.0;
         }
         camera.position.add(camDelta);
       } else {
@@ -1340,7 +1370,13 @@
         eulerTmp.set(-playerPitch, playerYaw, 0, 'YXZ');
       }
 
-      controls.target.copy(playerPos);
+      var portraitStudio = playmode === 'creator' && paneCreator && !paneCreator.hidden &&
+        stage.clientWidth <= 600 && stage.clientHeight > 500;
+      controls.target.set(
+        playerPos.x,
+        playerPos.y - (portraitStudio ? 0.85 : 0),
+        playerPos.z
+      );
       controls.update();
 
       headlamp.position.copy(camera.position);
@@ -1397,11 +1433,11 @@
         q.pos.addScaledVector(q.vel, dt);
 
         var qr = q.pos.length();
-        if (qr > RIN - 9) {
-          q.pos.multiplyScalar((RIN - 9) / qr);
+        if (qr > RIN - 14) {
+          q.pos.multiplyScalar((RIN - 14) / qr);
           q.yaw += Math.PI * 0.65;
         }
-        if (q.pos.y < FLOOR_Y + 2) q.pos.y = FLOOR_Y + 2;
+        if (q.pos.y < FLOOR_Y + 2.5) q.pos.y = FLOOR_Y + 2.5;
 
         q.creature.group.position.copy(q.pos);
         q.creature.group.lookAt(q.pos.x + q.vel.x, q.pos.y + q.vel.y, q.pos.z + q.vel.z);
@@ -1584,7 +1620,7 @@
     var pv = new THREE.Vector3();
     var UPV = new THREE.Vector3(0, 1, 0);
 
-    // 1. Truncated Icosahedron Tank (RIN = 68m) + Greigite Edge Beams + Outer Cryo-Ice Shell (ROUT = 84m)
+    // 1. Truncated Icosahedron Tank (RIN = 160m) + Greigite Edge Beams + Outer Cryo-Ice Shell (ROUT = 196m)
     var ico = buildTruncatedIcosahedron(THREE, RIN);
     var rockMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
       color: 0x101519,
@@ -1600,7 +1636,7 @@
       roughness: 0.32,
       metalness: 0.88
     }), shared, { heat: 0.16, mag: 0.42, isShell: true });
-    var beamGeo = new THREE.CylinderGeometry(0.38, 0.38, 1, 6);
+    var beamGeo = new THREE.CylinderGeometry(0.85, 0.85, 1, 6);
     var beamMesh = new THREE.InstancedMesh(beamGeo, beamMat, ico.edges.length);
     for (var ei = 0; ei < ico.edges.length; ei++) {
       var eA = ico.edges[ei][0];
@@ -1615,14 +1651,14 @@
     beamMesh.instanceMatrix.needsUpdate = true;
     scene.add(beamMesh);
 
-    // 84m Outer Ice Wall visible through the 12 porthole openings
+    // 196m Outer Ice Wall visible through the 12 porthole openings
     var iceShellGeo = new THREE.IcosahedronGeometry(ROUT, 2);
     var ip = iceShellGeo.attributes.position;
     for (var ii = 0; ii < ip.count; ii++) {
       var ix = ip.getX(ii);
       var iy = ip.getY(ii);
       var iz = ip.getZ(ii);
-      var bump = 1 + 0.03 * Math.sin(ix * 0.14) * Math.cos(iy * 0.14) * Math.sin(iz * 0.14);
+      var bump = 1 + 0.035 * Math.sin(ix * 0.075) * Math.cos(iy * 0.075) * Math.sin(iz * 0.075);
       ip.setXYZ(ii, ix * bump, iy * bump, iz * bump);
     }
     iceShellGeo.computeVertexNormals();
@@ -1636,7 +1672,7 @@
     }), shared, { heat: 0.04, mag: 0.05, isIce: true });
     scene.add(new THREE.Mesh(iceShellGeo, iceMat));
 
-    // All 12 Crimson Moss Portholes (radius 6m) with torus collars + 5 radial spokes + pentagon hubs
+    // All 12 Crimson Moss Portholes (radius 14m) with torus collars + 5 radial spokes + pentagon hubs
     var mossMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
       color: 0xa81c0c,
       emissive: 0x4a0b04,
@@ -1646,10 +1682,10 @@
       opacity: 0.72,
       side: THREE.DoubleSide
     }), shared, { heat: 0.78, mag: 0.45, isPort: true });
-    var portRimGeo = new THREE.TorusGeometry(6.05, 0.36, 7, 24);
-    var portDiscGeo = new THREE.CircleGeometry(5.85, 20);
-    var portHubGeo = new THREE.CircleGeometry(1.15, 5);
-    var spokeGeo = new THREE.BoxGeometry(0.26, 5.95, 0.26);
+    var portRimGeo = new THREE.TorusGeometry(14.1, 0.72, 7, 24);
+    var portDiscGeo = new THREE.CircleGeometry(13.7, 20);
+    var portHubGeo = new THREE.CircleGeometry(2.5, 5);
+    var spokeGeo = new THREE.BoxGeometry(0.55, 13.9, 0.55);
 
     for (var pi = 0; pi < ico.pentagons.length; pi++) {
       var pg = new THREE.Group();
@@ -1659,32 +1695,32 @@
       var rim = new THREE.Mesh(portRimGeo, beamMat);
       pg.add(rim);
       var hub = new THREE.Mesh(portHubGeo, beamMat);
-      hub.position.z = 0.06;
+      hub.position.z = 0.12;
       pg.add(hub);
       for (var spk = 0; spk < 5; spk++) {
         var ang = (spk / 5) * TWO_PI;
         var spMesh = new THREE.Mesh(spokeGeo, beamMat);
-        spMesh.position.set(Math.cos(ang) * 3.0, Math.sin(ang) * 3.0, 0.04);
+        spMesh.position.set(Math.cos(ang) * 7.0, Math.sin(ang) * 7.0, 0.08);
         spMesh.rotation.z = ang - Math.PI * 0.5;
         pg.add(spMesh);
       }
       var moss = new THREE.Mesh(portDiscGeo, mossMat);
-      moss.position.z = -0.18;
+      moss.position.z = -0.35;
       pg.add(moss);
       scene.add(pg);
     }
 
-    // 2. Sculpted Sulfur / Greigite Seabed Floor
-    var floorGeo = new THREE.CircleGeometry(65, 48);
+    // 2. Sculpted Sulfur / Greigite Seabed Floor (152m basin)
+    var floorGeo = new THREE.CircleGeometry(152, 64);
     floorGeo.rotateX(-Math.PI / 2);
     var fp = floorGeo.attributes.position;
     for (var fi = 0; fi < fp.count; fi++) {
       var fx = fp.getX(fi);
       var fz = fp.getZ(fi);
       var hr = Math.hypot(fx, fz);
-      var hill = Math.sin(fx * 0.09) * Math.cos(fz * 0.1) * 1.4 +
-        Math.cos(fx * 0.21 + fz * 0.17) * 0.55 +
-        Math.max(0, hr - 34) * 0.16;
+      var hill = Math.sin(fx * 0.05) * Math.cos(fz * 0.055) * 2.4 +
+        Math.cos(fx * 0.13 + fz * 0.11) * 0.95 +
+        Math.max(0, hr - 84) * 0.18;
       fp.setY(fi, FLOOR_Y + hill);
     }
     floorGeo.computeVertexNormals();
@@ -1698,41 +1734,41 @@
 
     function floorHeight(x, z) {
       var hr = Math.hypot(x, z);
-      return FLOOR_Y + Math.sin(x * 0.09) * Math.cos(z * 0.1) * 1.4 +
-        Math.cos(x * 0.21 + z * 0.17) * 0.55 + Math.max(0, hr - 34) * 0.16;
+      return FLOOR_Y + Math.sin(x * 0.05) * Math.cos(z * 0.055) * 2.4 +
+        Math.cos(x * 0.13 + z * 0.11) * 0.95 + Math.max(0, hr - 84) * 0.18;
     }
 
-    // 3. Multi-Chimney Sulfur Hydrothermal Vents + Rising Plumes
+    // 3. 9 Stratified Sulfur Hydrothermal Vents + Rising Plumes
     var ventMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
-      color: 0x1e1d18,
+      color: 0x48402e,
       roughness: 0.85,
-      metalness: 0.35,
+      metalness: 0.32,
       flatShading: true
     }), shared, { heat: 0.58, mag: 0.36, isVent: true });
 
     var ventProfile = [
-      new THREE.Vector2(3.6, 0),
-      new THREE.Vector2(2.6, 3.2),
-      new THREE.Vector2(2.2, 6.4),
-      new THREE.Vector2(1.4, 9.8),
-      new THREE.Vector2(1.65, 11.4),
-      new THREE.Vector2(1.1, 13.0),
-      new THREE.Vector2(0.75, 13.0),
-      new THREE.Vector2(0.95, 10.6)
+      new THREE.Vector2(4.2, 0),
+      new THREE.Vector2(3.1, 4.2),
+      new THREE.Vector2(2.6, 8.6),
+      new THREE.Vector2(1.7, 13.0),
+      new THREE.Vector2(2.05, 15.2),
+      new THREE.Vector2(1.35, 17.5),
+      new THREE.Vector2(0.92, 17.5),
+      new THREE.Vector2(1.15, 14.2)
     ];
     var mainVentGeo = new THREE.LatheGeometry(ventProfile, 8);
-    var subVentGeo = new THREE.ConeGeometry(1.45, 7.2, 6);
-    subVentGeo.translate(0, 3.6, 0);
+    var subVentGeo = new THREE.ConeGeometry(1.75, 9.2, 6);
+    subVentGeo.translate(0, 4.6, 0);
 
     var vents = [];
     var plumePts = [];
-    for (var v = 0; v < 5; v++) {
-      var va = (v / 5) * TWO_PI + 0.38;
-      var vr = 14 + (v % 2) * 16 + rng() * 8;
+    for (var v = 0; v < 9; v++) {
+      var va = (v / 9) * TWO_PI + 0.32;
+      var vr = v < 3 ? (24 + rng() * 20) : (52 + (v % 3) * 18 + rng() * 14);
       var vx = Math.cos(va) * vr;
       var vz = Math.sin(va) * vr;
-      var vy = floorHeight(vx, vz) - 0.5;
-      var vScale = 0.85 + rng() * 0.4;
+      var vy = floorHeight(vx, vz) - 0.6;
+      var vScale = 0.95 + rng() * 0.55;
 
       var vg = new THREE.Group();
       vg.position.set(vx, vy, vz);
@@ -1743,17 +1779,17 @@
 
       for (var sub = 0; sub < 4; sub++) {
         var sa = (sub / 4) * TWO_PI + rng() * 0.5;
-        var sr = 2.0 + rng() * 1.4;
+        var sr = 2.4 + rng() * 1.8;
         var sm = new THREE.Mesh(subVentGeo, ventMat);
         sm.position.set(Math.cos(sa) * sr, 0, Math.sin(sa) * sr);
-        sm.scale.setScalar((0.55 + rng() * 0.5) * vScale);
+        sm.scale.setScalar((0.55 + rng() * 0.55) * vScale);
         vg.add(sm);
       }
       scene.add(vg);
-      vents.push({ x: vx, y: vy + 12.5 * vScale, z: vz });
+      vents.push({ x: vx, y: vy + 16.5 * vScale, z: vz });
 
       for (var p = 0; p < 120; p++) {
-        plumePts.push(vx + (rng() - 0.5) * 3.4, vy + 12 + rng() * 34, vz + (rng() - 0.5) * 3.4);
+        plumePts.push(vx + (rng() - 0.5) * 4.2, vy + 16 + rng() * 72, vz + (rng() - 0.5) * 4.2);
       }
     }
 
@@ -1778,7 +1814,7 @@
     plumeGeo.setAttribute('position', new THREE.Float32BufferAttribute(plumePts, 3));
     var plumeMat = new THREE.PointsMaterial({
       color: 0xff6b2b,
-      size: 2.2,
+      size: 2.6,
       map: dotTex,
       alphaTest: 0.02,
       transparent: true,
@@ -1790,18 +1826,18 @@
       shader.vertexShader = 'uniform float uTime;\n' +
         shader.vertexShader.replace(
           '#include <begin_vertex>',
-          '#include <begin_vertex>\ntransformed.y = -18.0 + mod(transformed.y + 18.0 + uTime * 2.8, 38.0);\ntransformed.x += sin(uTime * 1.4 + position.z * 0.2) * 0.85;\n'
+          '#include <begin_vertex>\ntransformed.y = -40.0 + mod(transformed.y + 40.0 + uTime * 3.2, 82.0);\ntransformed.x += sin(uTime * 1.4 + position.z * 0.2) * 1.1;\n'
         );
     };
     scene.add(new THREE.Points(plumeGeo, plumeMat));
 
-    // 4. GPU-Swaying Sulfur Kelp Forest (1800 tapered ribbons with per-blade aK)
-    var kelpCount = 1800;
-    var kelpGeo = new THREE.PlaneGeometry(0.36, 8.6, 1, 5);
+    // 4. GPU-Swaying Sulfur Kelp Forest (2600 tapered ribbons across 152m basin)
+    var kelpCount = 2600;
+    var kelpGeo = new THREE.PlaneGeometry(0.42, 10.5, 1, 5);
     var kp = kelpGeo.attributes.position;
     for (var ki0 = 0; ki0 < kp.count; ki0++) {
-      var ky = kp.getY(ki0) + 4.3;
-      var frac = ky / 8.6;
+      var ky = kp.getY(ki0) + 5.25;
+      var frac = ky / 10.5;
       kp.setY(ki0, ky);
       kp.setX(ki0, kp.getX(ki0) * (1.0 - frac * 0.72));
     }
@@ -1820,102 +1856,149 @@
       origKelpCompile(sh);
       sh.vertexShader = 'uniform float uTime;\nattribute vec3 aK;\n' + sh.vertexShader.replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nfloat hFrac=clamp(position.y/8.6,0.0,1.0);\nvec3 iPos=vec3(0.0);\n#ifdef USE_INSTANCING\niPos=vec3(instanceMatrix[3][0],instanceMatrix[3][1],instanceMatrix[3][2]);\n#endif\ntransformed.x+=sin(uTime*aK.y+aK.x+iPos.x*0.14+hFrac*2.6)*hFrac*aK.z;\ntransformed.z+=cos(uTime*aK.y*0.85+aK.x+iPos.z*0.14+hFrac*2.2)*hFrac*aK.z*0.85;\n'
+        '#include <begin_vertex>\nfloat hFrac=clamp(position.y/10.5,0.0,1.0);\nvec3 iPos=vec3(0.0);\n#ifdef USE_INSTANCING\niPos=vec3(instanceMatrix[3][0],instanceMatrix[3][1],instanceMatrix[3][2]);\n#endif\ntransformed.x+=sin(uTime*aK.y+aK.x+iPos.x*0.09+hFrac*2.6)*hFrac*aK.z;\ntransformed.z+=cos(uTime*aK.y*0.85+aK.x+iPos.z*0.09+hFrac*2.2)*hFrac*aK.z*0.85;\n'
       );
     };
-    kelpMat.customProgramCacheKey = function () { return 'xr_w2_kelp'; };
+    kelpMat.customProgramCacheKey = function () { return 'xr_w3_kelp'; };
     var kelpMesh = new THREE.InstancedMesh(kelpGeo, kelpMat, kelpCount);
     var kd = new THREE.Object3D();
     for (var ki = 0; ki < kelpCount; ki++) {
       var ka = rng() * TWO_PI;
-      var kr = 6 + Math.sqrt(rng()) * 48;
+      var kr = 8 + Math.sqrt(rng()) * 124;
       var kx = Math.cos(ka) * kr;
       var kz = Math.sin(ka) * kr;
-      kd.position.set(kx, floorHeight(kx, kz) - 0.35, kz);
+      kd.position.set(kx, floorHeight(kx, kz) - 0.4, kz);
       kd.rotation.set(0, rng() * TWO_PI, 0);
-      var ks = 0.55 + rng() * 1.15;
-      kd.scale.set(ks, ks * (0.7 + rng() * 0.9), ks);
+      var ks = 0.65 + rng() * 1.45;
+      kd.scale.set(ks, ks * (0.75 + rng() * 0.95), ks);
       kd.updateMatrix();
       kelpMesh.setMatrixAt(ki, kd.matrix);
       kelpAK[ki * 3] = rng() * TWO_PI;
       kelpAK[ki * 3 + 1] = 1.1 + rng() * 0.9;
-      kelpAK[ki * 3 + 2] = 0.7 + rng() * 0.85;
+      kelpAK[ki * 3 + 2] = 0.8 + rng() * 1.05;
     }
     scene.add(kelpMesh);
 
-    // 5. Spiral Thiosulfate Crystal Gardens
-    var cryGeo = new THREE.ConeGeometry(0.36, 4.4, 5);
-    cryGeo.translate(0, 2.2, 0);
+    // 5. Recursive Spiral Thiosulfate Crystal Twigs (1 instanced draw call)
+    var twigParts = [];
+    function addTwigBranch(origin, dir, len, rad, depth) {
+      var g = new THREE.ConeGeometry(rad, len, 5);
+      g.translate(0, len * 0.5, 0);
+      g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(UPV, dir));
+      g.translate(origin.x, origin.y, origin.z);
+      twigParts.push(g);
+      if (depth <= 0) return;
+      var tip = origin.clone().addScaledVector(dir, len * 0.86);
+      var orthoA = new THREE.Vector3(1, 0, 0);
+      if (Math.abs(dir.x) > 0.8) orthoA.set(0, 0, 1);
+      var t1 = new THREE.Vector3().crossVectors(dir, orthoA).normalize();
+      var t2 = new THREE.Vector3().crossVectors(dir, t1).normalize();
+      for (var b = 0; b < 3; b++) {
+        var ba = (b / 3) * TWO_PI + depth * 0.65;
+        var bDir = dir.clone()
+          .addScaledVector(t1, Math.cos(ba) * 0.68)
+          .addScaledVector(t2, Math.sin(ba) * 0.68)
+          .normalize();
+        addTwigBranch(tip, bDir, len * 0.64, rad * 0.68, depth - 1);
+      }
+    }
+    addTwigBranch(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 1, 0), 2.1, 0.24, 3);
+    var cryGeo = mergeStaticGeometries(THREE, twigParts);
     var cryMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
       color: 0x3b6375,
       emissive: 0x06131c,
-      roughness: 0.2,
+      roughness: 0.22,
       metalness: 0.45,
       flatShading: true
     }), shared, { heat: 0.12, mag: 0.28 });
-    var cryCount = 96;
+    var cryCount = 162;
     var cryMesh = new THREE.InstancedMesh(cryGeo, cryMat, cryCount);
     for (var ci = 0; ci < cryCount; ci++) {
       var vAnchor = vents[ci % vents.length];
-      var ca = (ci / cryCount) * TWO_PI * 3.0 + rng() * 0.4;
-      var cr = 5.5 + (ci % 10) * 1.1 + rng() * 1.4;
+      var ca = (ci / cryCount) * TWO_PI * 5.0 + rng() * 0.4;
+      var cr = 6.5 + (ci % 9) * 1.4 + rng() * 2.2;
       var cx = vAnchor.x + Math.cos(ca) * cr;
       var cz = vAnchor.z + Math.sin(ca) * cr;
       kd.position.set(cx, floorHeight(cx, cz) - 0.2, cz);
-      kd.rotation.set(Math.sin(ca) * 0.42, ca, -Math.cos(ca) * 0.42);
-      var cs = 0.45 + rng() * 1.1;
+      kd.rotation.set(Math.sin(ca) * 0.34, ca, -Math.cos(ca) * 0.34);
+      var cs = 0.65 + rng() * 1.15;
       kd.scale.set(cs, cs, cs);
       kd.updateMatrix();
       cryMesh.setMatrixAt(ci, kd.matrix);
     }
     scene.add(cryMesh);
 
-    // 6. 22 Drifting Worm Balls with Sulfur Spore Bags
-    var wormCoilGeo = new THREE.TorusKnotGeometry(0.42, 0.085, 24, 5, 2, 3);
-    var sporeGeo = new THREE.SphereGeometry(0.16, 7, 5);
-    var wormCoilMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
-      color: 0x4b4228,
+    // 6. 28 Drifting Biological Segmented Worm Balls with Sulfur Spore Bags (2 instanced draw calls total)
+    var wormParts = [];
+    for (var ws = 0; ws < 92; ws++) {
+      var wrTheta = rng() * TWO_PI;
+      var wrPhi = Math.acos(2 * rng() - 1);
+      var wrRad = 0.12 + rng() * 0.34;
+      var wc = new THREE.CylinderGeometry(0.014, 0.014, 0.16, 6);
+      q.setFromEuler(new THREE.Euler(rng() * Math.PI, rng() * TWO_PI, rng() * Math.PI));
+      wc.applyQuaternion(q);
+      wc.translate(
+        Math.sin(wrPhi) * Math.cos(wrTheta) * wrRad,
+        Math.cos(wrPhi) * wrRad,
+        Math.sin(wrPhi) * Math.sin(wrTheta) * wrRad
+      );
+      wormParts.push(wc);
+    }
+    var clusterWormsGeo = mergeStaticGeometries(THREE, wormParts);
+    var sporeParts = [];
+    for (var sb = 0; sb < 4; sb++) {
+      var sba = (sb / 4) * TWO_PI + 0.4;
+      var sg = new THREE.SphereGeometry(0.11, 8, 6);
+      sg.translate(Math.cos(sba) * 0.24, (sb % 2 === 0 ? 0.14 : -0.14), Math.sin(sba) * 0.24);
+      sporeParts.push(sg);
+    }
+    var clusterSporesGeo = mergeStaticGeometries(THREE, sporeParts);
+
+    var wormMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
+      color: 0x6b5a46,
       emissive: 0x100c05,
       roughness: 0.72
-    }), shared, { heat: 0.42, mag: 0.36 });
+    }), shared, { heat: 0.44, mag: 0.36, isWorm: true });
     var sporeMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
-      color: 0xe6ad3e,
-      emissive: 0x452a06,
-      roughness: 0.35
+      color: 0x8c7a3c,
+      emissive: 0x2a2006,
+      roughness: 0.38,
+      transparent: true,
+      opacity: 0.72
     }), shared, { heat: 0.54, mag: 0.42 });
 
+    var WORM_COUNT = 28;
+    var wormBodiesMesh = new THREE.InstancedMesh(clusterWormsGeo, wormMat, WORM_COUNT);
+    var wormSporesMesh = new THREE.InstancedMesh(clusterSporesGeo, sporeMat, WORM_COUNT);
+    scene.add(wormBodiesMesh);
+    scene.add(wormSporesMesh);
+
     var worms = [];
-    for (var wi = 0; wi < 22; wi++) {
-      var wg = new THREE.Group();
-      wg.add(new THREE.Mesh(wormCoilGeo, wormCoilMat));
-      for (var si = 0; si < 5; si++) {
-        var sa2 = (si / 5) * TWO_PI;
-        var spM = new THREE.Mesh(sporeGeo, sporeMat);
-        spM.position.set(Math.cos(sa2) * 0.34, Math.sin(sa2 * 2) * 0.22, Math.sin(sa2) * 0.34);
-        wg.add(spM);
-      }
+    for (var wi = 0; wi < WORM_COUNT; wi++) {
       var wa = rng() * TWO_PI;
-      var wr = 8 + rng() * 44;
-      wg.position.set(Math.cos(wa) * wr, FLOOR_Y + 5 + rng() * 28, Math.sin(wa) * wr);
-      wg.userData = {
+      var wr = wi < 8 ? (14 + rng() * 34) : (42 + rng() * 88);
+      var wPos = new THREE.Vector3(Math.cos(wa) * wr, FLOOR_Y + 8 + rng() * 68, Math.sin(wa) * wr);
+      worms.push({
+        pos: wPos,
+        quat: new THREE.Quaternion().setFromEuler(new THREE.Euler(rng() * TWO_PI, rng() * TWO_PI, rng() * TWO_PI)),
         axis: new THREE.Vector3(rng() - 0.5, rng() - 0.5, rng() - 0.5).normalize(),
-        spin: 0.25 + rng() * 0.55
-      };
-      scene.add(wg);
-      worms.push(wg);
+        spin: 0.25 + rng() * 0.55,
+        scale: 1.05 + rng() * 0.7
+      });
     }
 
-    // 7. 7 Beaded Ferro-Plasma Tendrils + FULL 7x4 Magnetic B-Field Loops
+    // 7. 10 Intertwined 3-Strand Plasma Tendrils + Oblong Ferrofluid Beads + FULL 7x4 B-Field Loops (280 loops)
     var tendrilMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
       color: 0x161c22,
       roughness: 0.32,
       metalness: 0.82
     }), shared, { heat: 0.28, mag: 0.78, isTendril: true });
 
-    var beadGeo = new THREE.SphereGeometry(0.46, 8, 6);
-    var anchorGeo = new THREE.SphereGeometry(2.1, 10, 6, 0, TWO_PI, 0, Math.PI * 0.5);
-    var BEADS_PER_TENDRIL = 18;
-    var TENDRIL_N = 7;
+    var beadGeo = new THREE.SphereGeometry(0.52, 8, 6);
+    beadGeo.scale(0.82, 1.55, 0.82);
+    var anchorGeo = new THREE.SphereGeometry(3.6, 10, 6, 0, TWO_PI, 0, Math.PI * 0.5);
+    var BEADS_PER_TENDRIL = 22;
+    var TENDRIL_N = 10;
     var beadMesh = new THREE.InstancedMesh(beadGeo, tendrilMat, TENDRIL_N * BEADS_PER_TENDRIL);
     var beadIdx = 0;
 
@@ -1930,37 +2013,59 @@
     var SHELL_KS = [0.35, 0.6, 0.9, 1.3, 1.8, 2.5, 3.3];
     var LAT_OFFS = [-1, -0.4, 0.4, 1];
     var fieldLoopsCount = 0;
+    var tanVec = new THREE.Vector3();
 
     for (var ti = 0; ti < TENDRIL_N; ti++) {
       var ta = (ti / TENDRIL_N) * TWO_PI + 0.18;
-      var tr = 20 + (ti % 2) * 14;
+      var tr = ti < 4 ? (34 + (ti % 2) * 18) : (64 + (ti % 3) * 18);
       var tx = Math.cos(ta) * tr;
       var tz = Math.sin(ta) * tr;
-      var baseY = floorHeight(tx, tz) - 0.2;
+      var baseY = floorHeight(tx, tz) - 0.3;
 
       var anc = new THREE.Mesh(anchorGeo, tendrilMat);
       anc.position.set(tx, baseY, tz);
       scene.add(anc);
 
-      var tendrilH = 21 + (ti % 3) * 4;
-      var tPts = [];
-      for (var ts = 0; ts <= 8; ts++) {
-        var u = ts / 8;
-        tPts.push(new THREE.Vector3(
-          tx + Math.sin(u * Math.PI) * 3.6 * Math.cos(ta),
+      var tendrilH = 34 + (ti % 3) * 6;
+      var cPts = [];
+      for (var ts = 0; ts <= 10; ts++) {
+        var u = ts / 10;
+        cPts.push(new THREE.Vector3(
+          tx + Math.sin(u * Math.PI) * 5.8 * Math.cos(ta),
           baseY + u * tendrilH,
-          tz + Math.sin(u * Math.PI) * 3.6 * Math.sin(ta)
+          tz + Math.sin(u * Math.PI) * 5.8 * Math.sin(ta)
         ));
       }
-      var crvT = new THREE.CatmullRomCurve3(tPts);
-      scene.add(new THREE.Mesh(new THREE.TubeGeometry(crvT, 20, 0.24, 6, false), tendrilMat));
+      var crvMain = new THREE.CatmullRomCurve3(cPts);
+
+      // 3 intertwined helical strands per plasma tendril, merged into 1 draw call per tendril
+      var strandGeos = [];
+      for (var stIdx = 0; stIdx < 3; stIdx++) {
+        var phOff = (stIdx / 3) * TWO_PI;
+        var stPts = [];
+        for (var ssIdx = 0; ssIdx <= 14; ssIdx++) {
+          var su = ssIdx / 14;
+          var cp = crvMain.getPoint(su);
+          var twist = su * Math.PI * 5.0 + phOff;
+          var rHelix = 0.65 * Math.sin(su * Math.PI);
+          stPts.push(new THREE.Vector3(
+            cp.x + Math.cos(twist) * rHelix,
+            cp.y,
+            cp.z + Math.sin(twist) * rHelix
+          ));
+        }
+        strandGeos.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(stPts), 22, 0.24, 5, false));
+      }
+      scene.add(new THREE.Mesh(mergeStaticGeometries(THREE, strandGeos), tendrilMat));
 
       for (var bi = 0; bi < BEADS_PER_TENDRIL; bi++) {
         var bu = (bi + 0.5) / BEADS_PER_TENDRIL;
-        var bp = crvT.getPoint(bu);
+        var bp = crvMain.getPoint(bu);
+        crvMain.getTangent(bu, tanVec).normalize();
         kd.position.copy(bp);
-        kd.rotation.set(0, 0, 0);
-        kd.scale.setScalar(0.6 + 0.5 * Math.sin(bu * Math.PI));
+        kd.quaternion.setFromUnitVectors(UPV, tanVec);
+        var bs = 0.7 + 0.55 * Math.sin(bu * Math.PI);
+        kd.scale.set(bs, bs, bs);
         kd.updateMatrix();
         beadMesh.setMatrixAt(beadIdx++, kd.matrix);
       }
@@ -1975,15 +2080,15 @@
       var tanDirZ = Math.cos(ta);
 
       for (var sk = 0; sk < SHELL_KS.length; sk++) {
-        var kShell = SHELL_KS[sk] * 2.4;
+        var kShell = SHELL_KS[sk] * 4.2;
         for (var lo = 0; lo < LAT_OFFS.length; lo++) {
-          var lat = LAT_OFFS[lo] * 2.6;
+          var lat = LAT_OFFS[lo] * 4.4;
           var fPts = [];
           for (var s = 0; s <= 32; s++) {
             var th = (s / 32) * TWO_PI;
             var sinT = Math.sin(th);
             var cosT = Math.cos(th);
-            var rx = kShell * Math.sin(th);
+            var rx = kShell * sinT;
             var px = tx + rx * radDirX + lat * sinT * tanDirX;
             var pz = tz + rx * radDirZ + lat * sinT * tanDirZ;
             var py = midY + halfH * cosT * (1.0 + 0.08 * SHELL_KS[sk]);
@@ -1999,136 +2104,172 @@
     beadMesh.instanceMatrix.needsUpdate = true;
     scene.add(beadMesh);
 
-    // 8. 320 Instanced Sulfur Jellies (4 Voronoi Radiolarian Orders + Classic Bells w/ Oral Fringe)
-    var JEL_N = 320;
-    var JEL_PER_ORDER = JEL_N / 4; // 80
-    var JEL_NF = 8;
+    // 8. 520 Instanced Sulfur Jellies (Exact 4 Voronoi Trabecular Radiolarian Orders + Hollow-Bell Classic w/ 10 Fringe Tentacles)
+    var JEL_N = 520;
+    var ORDER_COUNTS = [198, 140, 104, 78]; // 38% / 27% / 20% / 15%
+    var JEL_NF = 10;
 
     var orderSpecs = [
-      { poreScale: 6.2, poreCut: 0.34, thrust: 1.0, gel: [0.58, 0.58, 0.58] },  // 0: Spined Sphere
-      { poreScale: 5.8, poreCut: 0.32, thrust: 1.35, gel: [0.46, 0.66, 0.46] }, // 1: Helmet + Apical Horn + 7 mouth spines
-      { poreScale: 6.8, poreCut: 0.34, thrust: 0.85, gel: [0.74, 0.36, 0.74] }, // 2: Discoid
-      { poreScale: 5.6, poreCut: 0.32, thrust: 1.4, gel: [0.42, 0.78, 0.42] }   // 3: Polar Spindle
+      { thrust: 1.0, gel: [1.0, 1.0, 1.0] },      // 0: Spined Sphere
+      { thrust: 1.25, gel: [0.72, 0.85, 0.72] },  // 1: Segmented Multi-Chambered Bell
+      { thrust: 0.55, gel: [1.0, 0.28, 1.0] },    // 2: Discoid Spumellarian
+      { thrust: 1.45, gel: [0.48, 1.25, 0.48] }   // 3: Polar Spindle
     ];
 
-    function makeOrderGeos(orderIdx) {
+    function makeNozzleGeo(yPos) {
+      var ng = new THREE.CylinderGeometry(0.13, 0.15, 0.14, 12, 1, true);
+      ng.translate(0, yPos, 0);
+      return ng;
+    }
+
+    function addOrientedSpine(spkList, originVec, dirVec, baseRad, len) {
+      var sg = new THREE.ConeGeometry(baseRad, len, 5);
+      sg.translate(0, len * 0.5, 0);
+      sg.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(UPV, dirVec.clone().normalize()));
+      sg.translate(originVec.x, originVec.y, originVec.z);
+      spkList.push(sg);
+    }
+
+    function makeOrderGeos(orderIdx, instCount) {
       var shGeo;
       var spkList = [];
       if (orderIdx === 0) {
-        shGeo = new THREE.IcosahedronGeometry(0.42, 1);
-        for (var i = 0; i < 12; i++) {
-          var phiA = Math.acos(1 - 2 * (i + 0.5) / 12);
-          var thA = Math.PI * (1 + Math.sqrt(5)) * i;
-          var dir = new THREE.Vector3(Math.sin(phiA) * Math.cos(thA), Math.cos(phiA), Math.sin(phiA) * Math.sin(thA));
-          var sp = new THREE.ConeGeometry(0.025, 0.34, 4);
-          sp.translate(0, 0.54, 0);
-          sp.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(UPV, dir));
-          spkList.push(sp);
+        shGeo = new THREE.SphereGeometry(0.5, 22, 16);
+        var spVecs = [
+          [0, 1, 0, 0.55],
+          [1, 0, 0, 0.4], [-1, 0, 0, 0.4], [0, 0, 1, 0.4], [0, 0, -1, 0.4],
+          [1, 1, 1, 0.4], [-1, 1, 1, 0.4], [1, 1, -1, 0.4], [-1, 1, -1, 0.4],
+          [1, -1, 1, 0.4], [-1, -1, 1, 0.4], [1, -1, -1, 0.4], [-1, -1, -1, 0.4]
+        ];
+        for (var i = 0; i < spVecs.length; i++) {
+          var v = spVecs[i];
+          var d0 = new THREE.Vector3(v[0], v[1], v[2]).normalize();
+          addOrientedSpine(spkList, d0.clone().multiplyScalar(0.47), d0, 0.018, v[3]);
         }
+        spkList.push(makeNozzleGeo(-0.53));
       } else if (orderIdx === 1) {
-        var hPts = [];
-        for (var hi = 0; hi <= 10; hi++) {
-          var t = hi / 10;
-          hPts.push(new THREE.Vector2(Math.sin(t * Math.PI * 0.82) * 0.36 + 0.04 * t, (0.5 - t) * 0.74));
-        }
-        shGeo = new THREE.LatheGeometry(hPts, 12);
-        var horn = new THREE.ConeGeometry(0.036, 0.45, 5);
-        horn.translate(0, 0.58, 0);
-        spkList.push(horn);
+        var latheRaw = [
+          [0, -0.5], [0.44, -0.46], [0.4, -0.3], [0.33, -0.12],
+          [0.25, 0], [0.27, 0.1], [0.22, 0.22], [0.14, 0.33],
+          [0.07, 0.4], [0, 0.42]
+        ];
+        shGeo = new THREE.LatheGeometry(latheRaw.map(function (pt) {
+          return new THREE.Vector2(pt[0], pt[1]);
+        }), 22);
+        addOrientedSpine(spkList, new THREE.Vector3(0, 0.4, 0), new THREE.Vector3(0, 1, 0), 0.016, 0.6);
         for (var ms = 0; ms < 7; ms++) {
           var ma = (ms / 7) * TWO_PI;
-          var msp = new THREE.ConeGeometry(0.024, 0.38, 4);
-          msp.rotateX(Math.PI * 0.78);
-          msp.rotateY(ma);
-          msp.translate(Math.cos(ma) * 0.28, -0.36, Math.sin(ma) * 0.28);
-          spkList.push(msp);
+          addOrientedSpine(
+            spkList,
+            new THREE.Vector3(Math.cos(ma) * 0.42, -0.46, Math.sin(ma) * 0.42),
+            new THREE.Vector3(Math.cos(ma), -0.7, Math.sin(ma)),
+            0.016,
+            0.44
+          );
         }
+        spkList.push(makeNozzleGeo(-0.5));
       } else if (orderIdx === 2) {
-        shGeo = new THREE.SphereGeometry(0.48, 12, 8);
-        shGeo.scale(1, 0.42, 1);
+        shGeo = new THREE.SphereGeometry(0.5, 24, 12);
+        shGeo.scale(1.1, 0.3, 1.1);
         for (var es = 0; es < 10; es++) {
           var ea = (es / 10) * TWO_PI;
-          var esp = new THREE.ConeGeometry(0.022, 0.28, 4);
-          esp.rotateZ(-Math.PI * 0.5);
-          esp.rotateY(ea);
-          esp.translate(Math.cos(ea) * 0.52, 0, Math.sin(ea) * 0.52);
-          spkList.push(esp);
+          var d2 = new THREE.Vector3(Math.cos(ea), 0, Math.sin(ea));
+          addOrientedSpine(spkList, d2.clone().multiplyScalar(0.53), d2, 0.015, 0.38);
         }
+        spkList.push(makeNozzleGeo(-0.18));
       } else {
-        var sPts = [];
-        for (var si = 0; si <= 10; si++) {
-          var u = si / 10;
-          sPts.push(new THREE.Vector2(Math.sin(u * Math.PI) * 0.28, (u - 0.5) * 0.86));
+        shGeo = new THREE.SphereGeometry(0.5, 20, 18);
+        shGeo.scale(0.5, 1.35, 0.5);
+        addOrientedSpine(spkList, new THREE.Vector3(0, 0.64, 0), new THREE.Vector3(0, 1, 0), 0.015, 0.5);
+        var shDirs = [[1, 0.2, 1], [-1, 0.2, 1], [1, 0.2, -1], [-1, 0.2, -1]];
+        for (var sd = 0; sd < 4; sd++) {
+          var d3 = new THREE.Vector3(shDirs[sd][0], shDirs[sd][1], shDirs[sd][2]).normalize();
+          addOrientedSpine(
+            spkList,
+            new THREE.Vector3(d3.x * 0.24, 0.24 + d3.y * 0.3, d3.z * 0.24),
+            d3,
+            0.015,
+            0.34
+          );
         }
-        shGeo = new THREE.LatheGeometry(sPts, 10);
-        var topS = new THREE.ConeGeometry(0.028, 0.42, 5);
-        topS.translate(0, 0.62, 0);
-        var botS = new THREE.ConeGeometry(0.028, 0.42, 5);
-        botS.rotateX(Math.PI);
-        botS.translate(0, -0.62, 0);
-        spkList.push(topS, botS);
+        spkList.push(makeNozzleGeo(-0.71));
       }
+      var aJ = new Float32Array(instCount);
+      for (var ai = 0; ai < instCount; ai++) {
+        aJ[ai] = 3.2 + rng() * 2.0;
+      }
+      shGeo.setAttribute('aJ', new THREE.InstancedBufferAttribute(aJ, 1));
       return { shellGeo: shGeo, spkGeo: mergeStaticGeometries(THREE, spkList) };
     }
 
     var spkMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
-      color: 0xdcebf4,
-      roughness: 0.22,
-      metalness: 0.38
+      color: 0xd8cda4,
+      emissive: 0x0c0a04,
+      roughness: 0.24,
+      metalness: 0.32,
+      side: THREE.DoubleSide
     }), shared, { heat: 0.26, mag: 0.32, isJelly: true });
 
     var rGelMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
-      color: 0x9fd066,
-      emissive: 0x264412,
-      roughness: 0.25,
+      color: 0xd9cc7a,
+      emissive: 0x38320a,
+      roughness: 0.22,
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.35,
       depthWrite: false
     }), shared, { heat: 0.46, mag: 0.28, isJelly: true });
 
     var gutMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
-      color: 0xff7722,
-      emissive: 0x6b2205,
+      color: 0x9a3d0c,
+      emissive: 0x451604,
       roughness: 0.38
     }), shared, { heat: 0.56, mag: 0.36, isJelly: true });
+
+    var radMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
+      color: 0xcfc49a,
+      emissive: 0x100d07,
+      roughness: 0.30,
+      metalness: 0.22,
+      side: THREE.DoubleSide
+    }), shared, {
+      heat: 0.32,
+      mag: 0.24,
+      isJelly: true,
+      isVoronoi: true,
+      poreScale: 4.2
+    });
 
     var radOrders = [];
     for (var o = 0; o < 4; o++) {
       var os = orderSpecs[o];
-      var og = makeOrderGeos(o);
-      var shMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
-        color: 0xdfece6,
-        emissive: 0x0b1512,
-        roughness: 0.28,
-        metalness: 0.25,
-        side: THREE.DoubleSide
-      }), shared, {
-        heat: 0.32,
-        mag: 0.24,
-        isJelly: true,
-        isVoronoi: true,
-        poreScale: os.poreScale,
-        poreCut: os.poreCut
-      });
-      var shMesh = new THREE.InstancedMesh(og.shellGeo, shMat, JEL_PER_ORDER);
-      var spkMesh = new THREE.InstancedMesh(og.spkGeo, spkMat, JEL_PER_ORDER);
+      var cnt = ORDER_COUNTS[o];
+      var og = makeOrderGeos(o, cnt);
+      var shMesh = new THREE.InstancedMesh(og.shellGeo, radMat, cnt);
+      var spkMesh = new THREE.InstancedMesh(og.spkGeo, spkMat, cnt);
       scene.add(shMesh);
       scene.add(spkMesh);
-      radOrders.push({ shell: shMesh, spk: spkMesh, spec: os });
+      radOrders.push({ shell: shMesh, spk: spkMesh, spec: os, count: cnt });
     }
 
-    var rGelMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.42, 1), rGelMat, JEL_N);
-    var gutMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.11, 7, 5), gutMat, JEL_N);
+    var rGelMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.4, 14, 10), rGelMat, JEL_N);
+    var gutMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.17, 1), gutMat, JEL_N);
     scene.add(rGelMesh);
     scene.add(gutMesh);
 
-    // Classic jellies (hidden until Classic toggled ON)
+    // Classic jellies (hidden until Classic toggled ON): hollow double-walled bell + SO2 sac + 10 thin tentacles
     var bellPts = [];
-    for (var bi2 = 0; bi2 <= 10; bi2++) {
-      var bt = bi2 / 10;
-      bellPts.push(new THREE.Vector2(Math.sin(bt * Math.PI * 0.55) * 0.48, Math.cos(bt * Math.PI * 0.55) * 0.38 - 0.08));
+    for (var bo = 0; bo <= 15; bo++) {
+      var btOut = bo / 15;
+      var angOut = btOut * Math.PI * 0.56;
+      bellPts.push(new THREE.Vector2(Math.sin(angOut) * 0.48, Math.cos(angOut) * 0.44 - 0.10));
     }
-    var bellGeo = new THREE.LatheGeometry(bellPts, 14);
+    bellPts.push(new THREE.Vector2(0.44, -0.15));
+    for (var bin = 15; bin >= 0; bin--) {
+      var btIn = bin / 15;
+      var angIn = btIn * Math.PI * 0.54;
+      bellPts.push(new THREE.Vector2(Math.sin(angIn) * 0.39, Math.cos(angIn) * 0.34 - 0.08));
+    }
+    var bellGeo = new THREE.LatheGeometry(bellPts, 22);
     var bellMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
       color: 0xd8d6b2,
       emissive: 0x161408,
@@ -2136,17 +2277,17 @@
       transparent: true,
       opacity: 0.58,
       side: THREE.DoubleSide
-    }), shared, { heat: 0.34, mag: 0.24, isJelly: true });
+    }), shared, { heat: 0.34, mag: 0.24, isJelly: true, isClassicBell: true });
     var sacMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
-      color: 0xd8f0ff,
+      color: 0x8d969c,
       roughness: 0.14,
-      metalness: 0.85
+      metalness: 0.88
     }), shared, { heat: 0.28, mag: 0.42, isJelly: true });
-    var frGeo = new THREE.PlaneGeometry(0.032, 0.52);
-    frGeo.translate(0, -0.26, 0);
+    var frGeo = new THREE.CylinderGeometry(0.006, 0.002, 1, 4, 1);
+    frGeo.translate(0, -0.5, 0);
 
     var classicBellMesh = new THREE.InstancedMesh(bellGeo, bellMat, JEL_N);
-    var classicSacMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.09, 7, 5), sacMat, JEL_N);
+    var classicSacMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.1, 10, 8), sacMat, JEL_N);
     var classicFringeMesh = new THREE.InstancedMesh(frGeo, bellMat, JEL_N * JEL_NF);
     classicBellMesh.visible = false;
     classicSacMesh.visible = false;
@@ -2156,32 +2297,38 @@
     scene.add(classicFringeMesh);
 
     var jelData = [];
+    var orderIdx = 0;
+    var orderLocalK = 0;
     for (var ji = 0; ji < JEL_N; ji++) {
+      if (orderLocalK >= ORDER_COUNTS[orderIdx]) {
+        orderIdx += 1;
+        orderLocalK = 0;
+      }
       var ja = rng() * TWO_PI;
-      var jr = 6 + Math.sqrt(rng()) * 52;
+      var jr = ji < 120 ? (12 + Math.sqrt(rng()) * 42) : (36 + Math.sqrt(rng()) * 102);
       jelData.push({
-        order: ji % 4,
-        k: Math.floor(ji / 4),
-        p: new THREE.Vector3(Math.cos(ja) * jr, FLOOR_Y + 4 + rng() * 34, Math.sin(ja) * jr),
+        order: orderIdx,
+        k: orderLocalK++,
+        p: new THREE.Vector3(Math.cos(ja) * jr, FLOOR_Y + 6 + rng() * 112, Math.sin(ja) * jr),
         v: new THREE.Vector3(),
         dir: new THREE.Vector3(rng() - 0.5, rng() * 0.4 + 0.15, rng() - 0.5).normalize(),
         ph: rng(),
         f: 0.55 + rng() * 0.55,
-        s: 0.65 + rng() * 0.75,
+        s: 0.72 + rng() * 0.85,
         eatenTimer: 0
       });
     }
 
-    // 9. Suspended Sulfur Motes
+    // 9. Suspended Sulfur Motes across 160m basin
     var motePts = [];
-    for (var mp = 0; mp < 650; mp++) {
-      motePts.push((rng() - 0.5) * 110, FLOOR_Y + 2 + rng() * 48, (rng() - 0.5) * 110);
+    for (var mp = 0; mp < 1100; mp++) {
+      motePts.push((rng() - 0.5) * 260, FLOOR_Y + 4 + rng() * 124, (rng() - 0.5) * 260);
     }
     var moteGeo = new THREE.BufferGeometry();
     moteGeo.setAttribute('position', new THREE.Float32BufferAttribute(motePts, 3));
     var moteMat = new THREE.PointsMaterial({
       color: 0xaab49e,
-      size: 0.36,
+      size: 0.42,
       map: dotTex,
       alphaTest: 0.02,
       transparent: true,
@@ -2193,7 +2340,7 @@
       shader.vertexShader = 'uniform float uTime;\n' +
         shader.vertexShader.replace(
           '#include <begin_vertex>',
-          '#include <begin_vertex>\ntransformed.y += sin(uTime * 0.45 + position.x * 0.15) * 1.8;\ntransformed.x += cos(uTime * 0.35 + position.z * 0.15) * 1.4;\n'
+          '#include <begin_vertex>\ntransformed.y += sin(uTime * 0.45 + position.x * 0.08) * 2.2;\ntransformed.x += cos(uTime * 0.35 + position.z * 0.08) * 1.8;\n'
         );
     };
     scene.add(new THREE.Points(moteGeo, moteMat));
@@ -2244,15 +2391,21 @@
         return null;
       },
       update: function (dt, t) {
-        // Update tumbling drifting worm balls
+        // Update tumbling drifting biological worm balls via 2 instanced meshes
         for (var wi = 0; wi < worms.length; wi++) {
-          var wg = worms[wi];
-          wg.rotateOnAxis(wg.userData.axis, dt * wg.userData.spin);
-          wg.position.x += Math.sin(t * 0.25 + wi) * dt * 0.45;
-          wg.position.z += Math.cos(t * 0.22 + wi) * dt * 0.45;
+          var wb = worms[wi];
+          qa.setFromAxisAngle(wb.axis, dt * wb.spin);
+          wb.quat.premultiply(qa);
+          wb.pos.x += Math.sin(t * 0.25 + wi) * dt * 0.55;
+          wb.pos.z += Math.cos(t * 0.22 + wi) * dt * 0.55;
+          M4.compose(wb.pos, wb.quat, sv.setScalar(wb.scale));
+          wormBodiesMesh.setMatrixAt(wi, M4);
+          wormSporesMesh.setMatrixAt(wi, M4);
         }
+        wormBodiesMesh.instanceMatrix.needsUpdate = true;
+        wormSporesMesh.instanceMatrix.needsUpdate = true;
 
-        // Update 320 pulsing sulfur jellies
+        // Update 520 pulsing sulfur jellies
         for (var i = 0; i < JEL_N; i++) {
           var j = jelData[i];
           if (j.eatenTimer > 0) {
@@ -2271,7 +2424,7 @@
             gutMesh.setMatrixAt(i, M4);
             if (j.eatenTimer === 0) {
               var vSpawn = vents[i % vents.length];
-              j.p.set(vSpawn.x + (rng() - 0.5) * 6, vSpawn.y + 3 + rng() * 8, vSpawn.z + (rng() - 0.5) * 6);
+              j.p.set(vSpawn.x + (rng() - 0.5) * 9, vSpawn.y + 4 + rng() * 14, vSpawn.z + (rng() - 0.5) * 9);
             }
             continue;
           }
@@ -2283,9 +2436,9 @@
           j.v.addScaledVector(j.dir, contract * 0.9 * dt * thrustScale);
 
           // Gently swirl around center of tank & damp
-          var flX = -j.p.z * 0.025 + Math.sin(t * 0.3 + i * 0.2) * 0.2;
+          var flX = -j.p.z * 0.015 + Math.sin(t * 0.3 + i * 0.2) * 0.22;
           var flY = 0.08 * Math.sin(t * 0.4 + i);
-          var flZ = j.p.x * 0.025 + Math.cos(t * 0.28 + i * 0.2) * 0.2;
+          var flZ = j.p.x * 0.015 + Math.cos(t * 0.28 + i * 0.2) * 0.22;
           j.v.x += (flX - j.v.x) * 0.6 * dt;
           j.v.y += (flY - j.v.y) * 0.6 * dt;
           j.v.z += (flZ - j.v.z) * 0.6 * dt;
@@ -2294,12 +2447,12 @@
           sv.set(Math.sin(i * 1.3 + t * 0.1), Math.cos(i * 0.7), Math.sin(i * 2.1 - t * 0.07)).normalize();
           j.dir.applyAxisAngle(sv, dt * 0.05);
 
-          if (j.p.y < FLOOR_Y + 2.5) { j.dir.y = Math.abs(j.dir.y) + 0.25; j.dir.normalize(); }
-          if (j.p.y > 26) { j.dir.y = -Math.abs(j.dir.y) - 0.25; j.dir.normalize(); }
+          if (j.p.y < FLOOR_Y + 3.5) { j.dir.y = Math.abs(j.dir.y) + 0.25; j.dir.normalize(); }
+          if (j.p.y > 72) { j.dir.y = -Math.abs(j.dir.y) - 0.25; j.dir.normalize(); }
           var hr = Math.hypot(j.p.x, j.p.z);
-          if (hr > RIN - 10) {
-            j.p.x *= (RIN - 10) / hr;
-            j.p.z *= (RIN - 10) / hr;
+          if (hr > RIN - 14) {
+            j.p.x *= (RIN - 14) / hr;
+            j.p.z *= (RIN - 14) / hr;
             j.dir.x = -j.p.x / hr;
             j.dir.z = -j.p.z / hr;
             j.dir.normalize();

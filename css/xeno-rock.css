@@ -84,7 +84,8 @@
 }
 
 #btn-threat.is-active,
-#btn-threat-studio.is-active {
+#btn-threat-studio.is-active,
+#btn-threat-chip.is-active {
   border-color: #ff5232;
   background: rgba(255, 82, 50, 0.22);
   color: #ffb899;
@@ -507,7 +508,7 @@ body.light-mode .xr-vault-msg {
   color: #1b2f42;
 }
 
-/* Compact phones portrait: keep drawers short and clear of top HUD; expose thumb controls cleanly */
+/* Compact phones portrait: keep drawers sleek and clear; anchor HUD to corners cleanly */
 @media (max-width: 600px) and (min-height: 501px) {
   .xr-hud-btn {
     min-width: 40px;
@@ -518,11 +519,29 @@ body.light-mode .xr-vault-msg {
 
   .author-card.map-pane.xr-pane {
     width: auto;
-    max-height: 44%;
+    max-height: 46%;
+  }
+
+  .xr-pane .map-pane-body {
+    gap: 5px;
+    padding: 0 8px 8px;
   }
 
   .xr-sliders {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px 10px;
+  }
+
+  .map-viewport[data-playmode="creator"].has-pane .map-hud-br {
+    display: none;
+  }
+
+  .map-viewport:not(.has-pane) .map-hud-br {
+    top: auto;
+    bottom: var(--hud-inset);
+    left: auto;
+    right: var(--hud-inset);
+    justify-content: flex-end;
   }
 
   .map-viewport[data-playmode="hunt"]:not(.has-pane) .map-hud-bl {
@@ -530,14 +549,6 @@ body.light-mode .xr-vault-msg {
     flex-direction: column;
     align-items: flex-start;
     gap: 4px;
-  }
-
-  .map-viewport[data-playmode="hunt"]:not(.has-pane) .map-hud-br {
-    top: auto;
-    bottom: var(--hud-inset);
-    left: auto;
-    right: var(--hud-inset);
-    justify-content: flex-end;
   }
 
   .map-viewport[data-playmode="hunt"]:not(.has-pane) .xr-telemetry {

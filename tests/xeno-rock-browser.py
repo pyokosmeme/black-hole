@@ -220,9 +220,9 @@ def main():
             init_stats = page.evaluate("() => window.XenoRockDebug.getStats()")
             print("Initial stats:", init_stats)
             assert init_stats["playmode"] == "creator", f"Expected creator startup mode, got {init_stats['playmode']}"
-            assert init_stats["tankRadius"] == 68, f"Expected 68m tank radius, got {init_stats['tankRadius']}"
-            assert init_stats["jelliesCount"] >= 300, f"Expected >=300 sulfur jellies, got {init_stats['jelliesCount']}"
-            assert init_stats["fieldLoopsCount"] >= 190, f"Expected full 7x4 B-field loops, got {init_stats['fieldLoopsCount']}"
+            assert init_stats["tankRadius"] == 160, f"Expected 160m tank radius, got {init_stats['tankRadius']}"
+            assert init_stats["jelliesCount"] >= 500, f"Expected >=500 sulfur jellies, got {init_stats['jelliesCount']}"
+            assert init_stats["fieldLoopsCount"] >= 280, f"Expected full 7x4 B-field loops, got {init_stats['fieldLoopsCount']}"
             assert init_stats["portholesCount"] == 12, f"Expected 12 portholes, got {init_stats['portholesCount']}"
 
             # Screenshot Studio (Morph), Tripod Cutaway, IR, MAG, Hunt, Attack
@@ -373,7 +373,7 @@ def main():
             page.evaluate("() => window.XenoRockDebug.captureNearest()")
             page.wait_for_timeout(350)
             hunt_text = page.locator("#hud-hunt").text_content()
-            assert any(tag in hunt_text for tag in ("01/06", "02/06", "03/06")), f"Expected >=1 hunted after capture, got {hunt_text}"
+            assert any(tag in hunt_text for tag in ("01/10", "02/10", "03/10")), f"Expected >=1 hunted after capture, got {hunt_text}"
 
             fps_val = page.evaluate("() => window.XenoRockDebug.getStats().fps")
             print(f"Measured FPS under SwiftShader headless: {fps_val:.1f}")
