@@ -755,6 +755,10 @@ body.light-mode .xr-vault-msg {
     max-height: calc(100% - 68px);
   }
 
+  .map-viewport[data-playmode="creator"].has-pane .map-hud-br {
+    display: none;
+  }
+
   .map-viewport[data-playmode="hunt"]:not(.has-pane) .map-hud-bl {
     display: flex;
     flex-direction: column;

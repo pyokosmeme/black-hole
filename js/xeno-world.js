@@ -582,6 +582,13 @@
     var eulerTmp = new THREE.Euler(0, 0, 0, 'YXZ');
     var invPlayerQuat = new THREE.Quaternion();
     var UPV = new THREE.Vector3(0, 1, 0);
+    var studioTargetOffset = new THREE.Vector3();
+    var studioCamDirTmp = new THREE.Vector3();
+    var studioRightTmp = new THREE.Vector3();
+    var studioUpTmp = new THREE.Vector3();
+    var huntSavedPos = new THREE.Vector3(0, 12, 0);
+    var hasSavedHuntPos = false;
+    var prevPlaymode = 'creator';
     var keys = Object.create(null);
 
     function applyCreatureFlags() {
@@ -589,6 +596,185 @@
       playerCreature.setPose(currentPose);
       playerCreature.setCutaway(cutawayOn);
       playerCreature.setVanes(finsVal);
+    }
+
+    function getStudioClearRect() {
+      var stageRect = stage.getBoundingClientRect();
+      var w = Math.max(1, stageRect.width);
+      var h = Math.max(1, stageRect.height);
+      var pad = Math.max(10, Math.min(24, Math.min(w, h) * 0.03));
+      var left = pad;
+      var right = w - pad;
+      var top = pad;
+      var bottom = h - pad;
+
+      var hudTl = document.querySelector('.map-hud-tl');
+      if (hudTl) {
+        var rHud = hudTl.getBoundingClientRect();
+        if (rHud.width > 0 && rHud.height > 0 && rHud.bottom > stageRect.top && rHud.bottom < stageRect.bottom) {
+          top = Math.max(top, (rHud.bottom - stageRect.top) + 10);
+        }
+      }
+      if (barCreator && barCreator.offsetParent !== null) {
+        var rBar = barCreator.getBoundingClientRect();
+        if (rBar.width > 0 && rBar.height > 0) {
+          if ((rBar.bottom - stageRect.top) < h * 0.45) {
+            top = Math.max(top, (rBar.bottom - stageRect.top) + 8);
+          } else if ((rBar.top - stageRect.top) > h * 0.55) {
+            bottom = Math.min(bottom, (rBar.top - stageRect.top) - 8);
+          }
+        }
+      }
+      if (paneCreator && !paneCreator.hidden) {
+        var rPane = paneCreator.getBoundingClientRect();
+        if (rPane.width > 0 && rPane.height > 0) {
+          var relLeft = rPane.left - stageRect.left;
+          var relRight = rPane.right - stageRect.left;
+          var relTop = rPane.top - stageRect.top;
+          if (rPane.width >= w * 0.6 && relTop >= h * 0.25) {
+            bottom = Math.min(bottom, relTop - 10);
+          } else if (relLeft >= w * 0.3) {
+            right = Math.min(right, relLeft - 14);
+          } else if (relRight <= w * 0.7) {
+            left = Math.max(left, relRight + 14);
+          }
+        }
+      }
+      if (right - left < 80) {
+        left = pad;
+        right = w - pad;
+      }
+      if (bottom - top < 80) {
+        top = pad;
+        bottom = h - pad;
+      }
+      return {
+        left: left,
+        right: right,
+        top: top,
+        bottom: bottom,
+        width: right - left,
+        height: bottom - top,
+        stageWidth: w,
+        stageHeight: h
+      };
+    }
+
+    function frameStudioCamera(keepOrbitAngles) {
+      if (playmode !== 'creator' || !playerCreature) return;
+      var b = playerCreature.traits && playerCreature.traits.boundsOuter;
+      var xMin = b ? b.xMin : -1.4;
+      var xMax = b ? b.xMax : 1.4;
+      var yMin = b ? b.yMin : -0.9;
+      var yMax = b ? b.yMax : 0.9;
+      var zMin = b ? b.zMin : -1.7;
+      var zMax = b ? b.zMax : 1.7;
+      var cxLocal = (xMin + xMax) * 0.5;
+      var cyLocal = (yMin + yMax) * 0.5;
+      var czLocal = (zMin + zMax) * 0.5;
+
+      var clear = getStudioClearRect();
+      var w = clear.stageWidth;
+      var h = clear.stageHeight;
+      var clearCx = (clear.left + clear.right) * 0.5;
+      var clearCy = (clear.top + clear.bottom) * 0.5;
+      camera.aspect = w / h;
+      camera.setViewOffset(w, h, w * 0.5 - clearCx, h * 0.5 - clearCy, w, h);
+
+      if (keepOrbitAngles) {
+        studioCamDirTmp.subVectors(camera.position, controls.target);
+        if (studioCamDirTmp.lengthSq() < 0.0001) {
+          studioCamDirTmp.set(3.6, 1.25, 2.8);
+        }
+        studioCamDirTmp.normalize();
+      } else {
+        studioCamDirTmp.set(3.6, 1.25, 2.8).normalize();
+      }
+
+      studioRightTmp.crossVectors(UPV, studioCamDirTmp);
+      if (studioRightTmp.lengthSq() < 0.0001) {
+        studioRightTmp.set(1, 0, 0);
+      } else {
+        studioRightTmp.normalize();
+      }
+      studioUpTmp.crossVectors(studioCamDirTmp, studioRightTmp).normalize();
+
+      var halfExtentX = 0.6;
+      var halfExtentY = 0.5;
+      var frontZ = 0.6;
+      var xs = [xMin - cxLocal, xMax - cxLocal];
+      var ys = [yMin - cyLocal, yMax - cyLocal];
+      var zs = [zMin - czLocal, zMax - czLocal];
+      for (var ix = 0; ix < 2; ix++) {
+        for (var iy = 0; iy < 2; iy++) {
+          for (var iz = 0; iz < 2; iz++) {
+            tmpVec.set(xs[ix], ys[iy], zs[iz]).applyQuaternion(playerCreature.group.quaternion);
+            halfExtentX = Math.max(halfExtentX, Math.abs(tmpVec.dot(studioRightTmp)));
+            halfExtentY = Math.max(halfExtentY, Math.abs(tmpVec.dot(studioUpTmp)));
+            frontZ = Math.max(frontZ, tmpVec.dot(studioCamDirTmp));
+          }
+        }
+      }
+
+      var vFov = (camera.fov || 50) * Math.PI / 180;
+      var tanV = Math.tan(vFov * 0.5);
+      var tanH = tanV * camera.aspect;
+      var fracW = Math.max(0.28, clear.width / w);
+      var fracH = Math.max(0.26, clear.height / h);
+      var reqDistH = (halfExtentX * 1.24) / Math.max(0.08, tanH * fracW * 0.86) + frontZ;
+      var reqDistV = (halfExtentY * 1.24) / Math.max(0.08, tanV * fracH * 0.86) + frontZ;
+      var fitDist = Math.max(3.6, reqDistH, reqDistV);
+
+      studioTargetOffset.set(cxLocal, cyLocal, czLocal).applyQuaternion(playerCreature.group.quaternion);
+      controls.minDistance = Math.max(1.5, Math.max(halfExtentX, halfExtentY) * 0.85);
+      controls.maxDistance = Math.max(24, fitDist * 2.4);
+      controls.target.copy(playerPos).add(studioTargetOffset);
+      camera.position.copy(controls.target).addScaledVector(studioCamDirTmp, fitDist);
+      camera.lookAt(controls.target);
+      controls.update();
+    }
+
+    function getStudioScreenBounds() {
+      if (!playerCreature) return null;
+      camera.updateMatrixWorld(true);
+      playerCreature.group.updateMatrixWorld(true);
+      var stageRect = stage.getBoundingClientRect();
+      var w = Math.max(1, stageRect.width);
+      var h = Math.max(1, stageRect.height);
+      var b = (playerCreature.traits && playerCreature.traits.boundsOuter) || {
+        xMin: -1.4, xMax: 1.4, yMin: -0.9, yMax: 0.9, zMin: -1.7, zMax: 1.7
+      };
+      var minX = Infinity;
+      var maxX = -Infinity;
+      var minY = Infinity;
+      var maxY = -Infinity;
+      var corner = new THREE.Vector3();
+      var xs = [b.xMin, b.xMax];
+      var ys = [b.yMin, b.yMax];
+      var zs = [b.zMin, b.zMax];
+      for (var ix = 0; ix < 2; ix++) {
+        for (var iy = 0; iy < 2; iy++) {
+          for (var iz = 0; iz < 2; iz++) {
+            corner.set(xs[ix], ys[iy], zs[iz]).applyMatrix4(playerCreature.group.matrixWorld);
+            corner.project(camera);
+            var sx = (corner.x * 0.5 + 0.5) * w;
+            var sy = (-corner.y * 0.5 + 0.5) * h;
+            if (sx < minX) minX = sx;
+            if (sx > maxX) maxX = sx;
+            if (sy < minY) minY = sy;
+            if (sy > maxY) maxY = sy;
+          }
+        }
+      }
+      return {
+        minX: minX,
+        maxX: maxX,
+        minY: minY,
+        maxY: maxY,
+        clear: getStudioClearRect(),
+        stageWidth: w,
+        stageHeight: h
+      };
     }
 
     function rebuildPlayer(genome, keepNameInput) {
@@ -606,6 +792,9 @@
         studioScale.setVisible(playmode === 'creator');
       }
       syncCreatorInputs(keepNameInput);
+      if (playmode === 'creator') {
+        frameStudioCamera(true);
+      }
     }
 
     var TEMPERAMENTS = ['bold', 'curious', 'timid'];
@@ -929,6 +1118,11 @@
       if (panelMorph) panelMorph.hidden = !isMorph;
       if (panelVault) panelVault.hidden = isMorph;
       if (global.MapWindow) global.MapWindow.refresh();
+      if (playmode === 'creator') {
+        requestAnimationFrame(function () {
+          if (playmode === 'creator') frameStudioCamera(true);
+        });
+      }
     }
 
     function applyPoseState(poseName) {
@@ -1067,7 +1261,9 @@
     }
 
     function setGameMode(nextMode) {
+      var wasHunt = prevPlaymode === 'hunt';
       playmode = nextMode === 'hunt' ? 'hunt' : 'creator';
+      prevPlaymode = playmode;
       var isHunt = playmode === 'hunt';
       stage.setAttribute('data-playmode', playmode);
 
@@ -1086,11 +1282,16 @@
       }
 
       if (isHunt) {
+        if (!wasHunt && hasSavedHuntPos) {
+          playerPos.copy(huntSavedPos);
+        }
         if (global.MapWindow && paneCreator && !paneCreator.hidden) {
           global.MapWindow.closePane(paneCreator, { silent: true, returnFocus: false });
         } else if (paneCreator) {
           paneCreator.hidden = true;
         }
+        camera.clearViewOffset();
+        camera.updateProjectionMatrix();
         controls.minDistance = freeRoam ? 1.6 : 2.8;
         controls.maxDistance = freeRoam ? 54 : 30;
         controls.enableZoom = true;
@@ -1124,15 +1325,23 @@
           stage.setAttribute('data-roam', '0');
           applyPoseState(preRoamPose);
         }
+        if (wasHunt) {
+          huntSavedPos.copy(playerPos);
+          hasSavedHuntPos = true;
+        }
+        playerPos.set(0, 12, 0);
+        playerYaw = 0;
+        playerPitch = 0;
         playerVel.set(0, 0, 0);
+        if (playerCreature) {
+          playerCreature.group.position.copy(playerPos);
+          playerCreature.group.quaternion.identity();
+        }
         if (global.MapWindow && paneCreator && paneCreator.hidden) {
           global.MapWindow.openPane(paneCreator);
         } else if (paneCreator) {
           paneCreator.hidden = false;
         }
-        controls.minDistance = 1.5;
-        controls.maxDistance = 18;
-        camera.position.set(playerPos.x + 3.6, playerPos.y + 1.25, playerPos.z + 2.8);
       }
 
       if (studioScale) {
@@ -1143,6 +1352,12 @@
         }
       }
       if (global.MapWindow) global.MapWindow.refresh();
+      if (!isHunt) {
+        frameStudioCamera(false);
+        requestAnimationFrame(function () {
+          if (playmode === 'creator') frameStudioCamera(false);
+        });
+      }
       updateHudReadouts(playerVel.length(), smoothedFps || 60);
     }
 
@@ -1154,7 +1369,20 @@
     if (btnRoamStudio) btnRoamStudio.addEventListener('click', function () { setFreeRoam(true); });
     if (paneCreator) {
       paneCreator.addEventListener('pane:open', function () {
-        if (playmode !== 'creator') setGameMode('creator');
+        if (playmode !== 'creator') {
+          setGameMode('creator');
+        } else {
+          requestAnimationFrame(function () {
+            if (playmode === 'creator') frameStudioCamera(true);
+          });
+        }
+      });
+      paneCreator.addEventListener('pane:close', function () {
+        if (playmode === 'creator') {
+          requestAnimationFrame(function () {
+            if (playmode === 'creator') frameStudioCamera(true);
+          });
+        }
       });
     }
 
@@ -1165,6 +1393,9 @@
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h, false);
+      if (playmode === 'creator') {
+        frameStudioCamera(true);
+      }
     }
     resize();
     if (global.ResizeObserver) {
@@ -1192,6 +1423,8 @@
     var btnThreat = document.getElementById('btn-threat');
     var btnThreatStudio = document.getElementById('btn-threat-studio');
     var btnThreatChip = document.getElementById('btn-threat-chip');
+    var btnAttackStudio = document.getElementById('btn-attack-studio');
+    var btnAttackChip = document.getElementById('btn-attack-chip');
     var btnCoax = document.getElementById('btn-coax');
     var btnCoaxStudio = document.getElementById('btn-coax-studio');
     var btnCoaxChip = document.getElementById('btn-coax-chip');
@@ -1565,8 +1798,20 @@
     var btnBurst = document.getElementById('btn-burst');
     if (btnBurst) btnBurst.addEventListener('click', triggerBurst);
 
+    function triggerStudioAttack() {
+      if (!playerCreature) return;
+      if (currentPose === 'dead') {
+        applyPoseState('swim');
+      }
+      threatTimer = Math.max(threatTimer, 1.1);
+      burstTimer = Math.max(burstTimer, 0.45);
+      playerCreature.triggerAttack(null, true, false);
+    }
+
     var btnStrike = document.getElementById('btn-strike');
     if (btnStrike) btnStrike.addEventListener('click', triggerStrike);
+    if (btnAttackStudio) btnAttackStudio.addEventListener('click', triggerStudioAttack);
+    if (btnAttackChip) btnAttackChip.addEventListener('click', triggerStudioAttack);
 
     function syncDisplayButtons() {
       [btnThreat, btnThreatStudio, btnThreatChip].forEach(function (b) {
@@ -2113,19 +2358,19 @@
         eulerTmp.set(-playerPitch, playerYaw, 0, 'YXZ');
       }
 
-      var portraitStudio = playmode === 'creator' && paneCreator && !paneCreator.hidden &&
-        stage.clientWidth <= 600 && stage.clientHeight > 500;
       if (attackCam.timer > 0 && playmode === 'hunt' && !isOrbitDragging && !freeRoam) {
         controls.target.copy(playerPos).addScaledVector(fwdVec, 1.5).addScaledVector(UPV, 0.35);
+      } else if (playmode === 'creator') {
+        controls.target.copy(playerPos).add(studioTargetOffset);
       } else {
         controls.target.set(
           playerPos.x,
-          playerPos.y + (playmode === 'hunt' ? (freeRoam ? 0.75 : HUNT_TARGET_Y) : (portraitStudio ? -0.85 : 0)),
+          playerPos.y + (freeRoam ? 0.75 : HUNT_TARGET_Y),
           playerPos.z
         );
       }
       controls.update();
-      if (env && env.clampToDome) {
+      if (playmode === 'hunt' && env && env.clampToDome) {
         env.clampToDome(camera.position, 5.2);
       }
 
@@ -2315,6 +2560,9 @@
       getGameMode: function () { return playmode; },
       setFreeRoam: setFreeRoam,
       triggerStrike: triggerStrike,
+      triggerStudioAttack: triggerStudioAttack,
+      frameStudioCamera: frameStudioCamera,
+      getStudioScreenBounds: getStudioScreenBounds,
       isAttacking: function () { return playerCreature ? playerCreature.isAttacking() : false; },
       getAttackPhase: function () { return playerCreature ? playerCreature.getAttackPhase() : 'idle'; },
       teleportNearWall: function () {

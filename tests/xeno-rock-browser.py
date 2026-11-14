@@ -253,6 +253,16 @@ def main():
             hud_scale_txt = page.locator("#hud-scale").text_content() or ""
             assert "AXIAL" in hud_scale_txt and "DIA" in hud_scale_txt, f"Unexpected #hud-scale text: {hud_scale_txt}"
 
+            # Ensure xenolithodes loads cleanly framed inside clear unoccluded Studio viewport (not cropped or behind #pane-creator)
+            init_bounds = page.evaluate("() => window.XenoRockDebug.getStudioScreenBounds()")
+            assert init_bounds is not None, "Missing initial Studio screen bounds"
+            assert (
+                init_bounds["minX"] >= init_bounds["clear"]["left"] - 10
+                and init_bounds["maxX"] <= init_bounds["clear"]["right"] + 10
+                and init_bounds["minY"] >= init_bounds["clear"]["top"] - 10
+                and init_bounds["maxY"] <= init_bounds["clear"]["bottom"] + 10
+            ), f"Specimen not cleanly framed inside Studio clear region on load: {init_bounds}"
+
             # Screenshot Studio (Morph), Tripod Cutaway, IR, MAG, Hunt, Attack
             creator_shot = SHOT_DIR / "xeno-creator.png"
             hunt_shot = SHOT_DIR / "xeno-hunt.png"
@@ -262,6 +272,11 @@ def main():
             cut_shot = SHOT_DIR / "xeno-cutaway.png"
 
             page.screenshot(path=str(creator_shot))
+
+            # Verify Studio top-bar ATTACK preview button (#btn-attack-studio)
+            page.click("#btn-attack-studio")
+            page.wait_for_timeout(140)
+            assert page.evaluate("() => window.XenoRockDebug.isAttacking()") is True, "#btn-attack-studio did not start attack animation"
 
             # Morph & Cutaway & New character inside Studio
             assert not page.locator("#pane-creator").is_hidden(), "#pane-creator should open by default in Studio"
@@ -299,6 +314,11 @@ def main():
                 assert active_pose == 1, f"Pose button {pose} did not activate"
                 if pose == "dead":
                     page.screenshot(path=str(dead_shot))
+
+            assert page.evaluate("() => window.XenoRockDebug.isAttacking()") is False, "Reseed should leave creature idle before #btn-attack-chip check"
+            page.click("#btn-attack-chip")
+            page.wait_for_timeout(140)
+            assert page.evaluate("() => window.XenoRockDebug.isAttacking()") is True, "#btn-attack-chip did not start attack animation"
 
             # Switch to ROSTER tab -> Save, XP1 code round-trip, + NEW character, Load, Import JSON, Delete
             page.click("#tab-vault")
@@ -520,8 +540,16 @@ def main():
 
                 # Open studio pane (switches into creator mode cleanly)
                 page.click('[data-pane-toggle="pane-creator"]')
-                page.wait_for_timeout(220)
+                page.wait_for_timeout(260)
                 all_errors.extend(check_geometry(page, f"{vname}:studio"))
+                studio_bounds = page.evaluate("() => window.XenoRockDebug.getStudioScreenBounds()")
+                assert studio_bounds is not None, f"Missing Studio screen bounds at {vname}"
+                assert (
+                    studio_bounds["minX"] >= studio_bounds["clear"]["left"] - 10
+                    and studio_bounds["maxX"] <= studio_bounds["clear"]["right"] + 10
+                    and studio_bounds["minY"] >= studio_bounds["clear"]["top"] - 10
+                    and studio_bounds["maxY"] <= studio_bounds["clear"]["bottom"] + 10
+                ), f"Specimen clipped/occluded in Studio at {vname}: {studio_bounds}"
                 if vname in ("phone_portrait_320", "phone_landscape_568"):
                     page.screenshot(path=str(SHOT_DIR / f"xeno-{vname}-studio.png"))
                 page.click('#pane-creator [data-pane-close]')
