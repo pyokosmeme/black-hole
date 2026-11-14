@@ -2269,11 +2269,17 @@
     var hunt = {
       on: false,
       t: 0,
+      whiff: false,
       hasPrey: false,
       preyPos: nose.clone().add(new V3(2.2, 0, 0)),
       startPos: nose.clone().add(new V3(2.2, 0, 0))
     };
     function huntPhase(ht) {
+      if (hunt.whiff) {
+        if (ht < 0.28) return 'lunge';
+        if (ht < 0.56) return 'release';
+        return 'done';
+      }
       if (ht < 0.25) return 'lunge';
       if (ht < 0.50) return 'seize';
       if (ht < 1.75) return 'rip';
@@ -2822,11 +2828,13 @@
       }
     }
 
-    function triggerAttack(localDir, showPrey) {
+    function triggerAttack(localDir, showPrey, isWhiff) {
       if (deadFlag) return false;
+      var wasWhiff = hunt.on && hunt.whiff && hunt.t < 0.45;
       hunt.on = true;
-      hunt.t = 0;
-      hunt.hasPrey = showPrey !== false;
+      hunt.whiff = !!isWhiff;
+      hunt.t = (!hunt.whiff && wasWhiff) ? 0.25 : 0;
+      hunt.hasPrey = !hunt.whiff && (showPrey !== false);
       var d = localDir ? _a.copy(localDir).normalize() : _a.set(1, 0.08, 0.05).normalize();
       hunt.startPos.copy(nose).addScaledVector(d, 1.85);
       hunt.preyPos.copy(hunt.startPos);

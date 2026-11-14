@@ -520,6 +520,16 @@
     var threatToggle = false;
     var coaxToggle = false;
     var autoCruise = false;
+    var freeRoam = false;
+    var roam = {
+      mode: 'walk',
+      timer: 0,
+      goal: new THREE.Vector3(18, FLOOR_Y + 1.4, -12),
+      ventIdx: 0,
+      forageCooldown: 3.5,
+      cruiseThrust: 0.72
+    };
+    var preRoamPose = 'swim';
     var reducedMotion = !!(global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
     var playerCreature = null;
@@ -531,6 +541,7 @@
     var burstTimer = 0;
     var threatTimer = 0;
     var coaxTimer = 0;
+    var lungeCaptureTimer = 0;
     var strikeRing = createShockwaveRing(THREE, scene);
 
     var jetSystem = createJetExhaust(THREE, scene, shared);
@@ -545,6 +556,7 @@
     var dyingQuarries = [];
     var currentAimTarget = null;
     var attackCam = { timer: 0, dur: 2.55, side: 1 };
+    var HUNT_TARGET_Y = 1.05;
 
     var joyX = 0;
     var joyY = 0;
@@ -559,6 +571,8 @@
     var desiredCamOffset = new THREE.Vector3();
     var rayOrigin = new THREE.Vector3();
     var rayDir = new THREE.Vector3();
+    var clickRaycaster = new THREE.Raycaster();
+    var clickNdc = new THREE.Vector2();
     var toTargetVec = new THREE.Vector3();
     var closestPt = new THREE.Vector3();
     var tmpVec = new THREE.Vector3();
@@ -679,17 +693,17 @@
 
       toTargetVec.subVectors(pos, rayO);
       var tProj = toTargetVec.dot(rayD);
-      if (tProj < 1.0) return best;
+      if (tProj < 0.35) return best;
 
       closestPt.copy(rayO).addScaledVector(rayD, tProj);
       var perp = closestPt.distanceTo(pos);
-      var effectiveR = hitR + 0.68;
-      var closeForward = distFromPlayer <= hitR + 1.8 &&
-        tmpVec.subVectors(pos, playerPos).normalize().dot(rayD) > 0.42;
+      var effectiveR = hitR + 1.38;
+      var closeForward = distFromPlayer <= hitR + 2.6 &&
+        tmpVec.subVectors(pos, playerPos).normalize().dot(rayD) > 0.28;
 
       if (perp > effectiveR && !closeForward) return best;
 
-      var normScore = (closeForward ? (perp * 0.45) : perp) / effectiveR * weightBias;
+      var normScore = (closeForward ? (perp * 0.4) : perp) / effectiveR * weightBias;
       if (!best || normScore < best.score) {
         return {
           kind: kind,
@@ -703,16 +717,42 @@
       return best;
     }
 
-    function findAimedTarget(maxReach) {
-      var reach = maxReach || 16.5;
-      rayOrigin.copy(camera.position);
-      camera.getWorldDirection(rayDir).normalize();
+    function testMeleeTarget(kind, id, pos, hitR, weightBias, reachLim, aimD, best) {
+      var distFromPlayer = playerPos.distanceTo(pos);
+      if (distFromPlayer > reachLim + hitR) return best;
+      if (distFromPlayer > 0.001) {
+        tmpVec.subVectors(pos, playerPos).divideScalar(distFromPlayer);
+      } else {
+        tmpVec.copy(aimD);
+      }
+      var dot = tmpVec.dot(aimD);
+      var closeContact = distFromPlayer <= hitR + 3.0;
+      if (!closeContact && dot < 0.28) return best;
+      var angPenalty = (1.15 - Math.max(-0.5, dot)) * 2.2;
+      var score = (distFromPlayer / (reachLim + hitR) + angPenalty) * weightBias;
+      if (!best || score < best.score) {
+        return {
+          kind: kind,
+          id: id,
+          pos: pos,
+          hitR: hitR,
+          dist: distFromPlayer,
+          score: score
+        };
+      }
+      return best;
+    }
+
+    function findAimedTarget(maxReach, customOrigin, customDir, allowMeleeCone) {
+      var reach = maxReach || 20.0;
+      var rO = customOrigin || rayOrigin.copy(camera.position);
+      var rD = customDir || camera.getWorldDirection(rayDir).normalize();
       var best = null;
 
       for (var i = 0; i < quarryPool.length; i++) {
         var q = quarryPool[i];
         if (!q.alive) continue;
-        var res = testTargetHit('quarry', i, q.pos, q.hitRadius, 0.86, rayOrigin, rayDir, reach, best);
+        var res = testTargetHit('quarry', i, q.pos, q.hitRadius, 0.84, rO, rD, reach, best);
         if (res && res !== best) {
           res.quarry = q;
           res.label = q.code;
@@ -722,59 +762,40 @@
 
       if (env && env.forEachHitTarget) {
         env.forEachHitTarget(function (kind, idx, pos, hitR, label) {
-          var res2 = testTargetHit(kind, idx, pos, hitR, kind === 'jelly' ? 1.0 : 1.06, rayOrigin, rayDir, reach, best);
+          var res2 = testTargetHit(kind, idx, pos, hitR, kind === 'jelly' ? 1.0 : 1.06, rO, rD, reach, best);
           if (res2 && res2 !== best) {
             res2.label = label;
             best = res2;
           }
         });
       }
+
+      if (!best && allowMeleeCone !== false) {
+        var meleeLim = 9.5;
+        for (var j = 0; j < quarryPool.length; j++) {
+          var qm = quarryPool[j];
+          if (!qm.alive) continue;
+          var mRes = testMeleeTarget('quarry', j, qm.pos, qm.hitRadius, 0.82, meleeLim, rD, best);
+          if (mRes && mRes !== best) {
+            mRes.quarry = qm;
+            mRes.label = qm.code;
+            best = mRes;
+          }
+        }
+        if (env && env.forEachHitTarget) {
+          env.forEachHitTarget(function (kind, idx, pos, hitR, label) {
+            var mRes2 = testMeleeTarget(kind, idx, pos, hitR, kind === 'jelly' ? 1.0 : 1.08, meleeLim, rD, best);
+            if (mRes2 && mRes2 !== best) {
+              mRes2.label = label;
+              best = mRes2;
+            }
+          });
+        }
+      }
       return best;
     }
 
-    function triggerStrike() {
-      if (currentPose === 'dead' || !playerCreature) return;
-      threatTimer = Math.max(threatTimer, 1.1);
-      burstTimer = Math.max(burstTimer, 0.45);
-
-      var aimed = findAimedTarget(16.5);
-      var targetPos = null;
-      if (aimed) {
-        targetPos = aimed.pos.clone();
-        // Swing side-view cinematic camera toward the more open half of the dome
-        eulerTmp.set(-playerPitch, playerYaw, 0, 'YXZ');
-        fwdVec.set(0, 0, 1).applyEuler(eulerTmp).normalize();
-        rightVec.crossVectors(UPV, fwdVec).normalize();
-        attackCam.side = rightVec.dot(playerPos) > 0 ? -1 : 1;
-        attackCam.dur = 3.1;
-        attackCam.timer = 3.1;
-
-        var jawTarget = tmpVec.subVectors(targetPos, playerPos).normalize().multiplyScalar(2.05).add(playerPos).clone();
-        if (aimed.kind === 'quarry' && aimed.quarry) {
-          captureQuarry(aimed.quarry);
-        } else if (aimed.kind === 'jelly' && env && env.captureJellyByIndex) {
-          env.captureJellyByIndex(aimed.id, jawTarget);
-          if (debrisSystem) debrisSystem.emit(targetPos, 24, true);
-          huntedTotal += 1;
-          stage.setAttribute('data-hunted', String(huntedTotal));
-        } else if (aimed.kind === 'worm' && env && env.captureWormByIndex) {
-          env.captureWormByIndex(aimed.id, jawTarget);
-          if (debrisSystem) debrisSystem.emit(targetPos, 20, true);
-          huntedTotal += 1;
-          stage.setAttribute('data-hunted', String(huntedTotal));
-        }
-      } else {
-        // Missed lunge still startles nearby quarry creatures within acoustic shock radius
-        for (var j = 0; j < quarryPool.length; j++) {
-          var q2 = quarryPool[j];
-          if (q2.alive && q2.pos.distanceTo(playerPos) < 28) {
-            q2.threat = 1.0;
-            q2.state = q2.temperament === 'bold' ? 'threat' : 'flee';
-          }
-        }
-      }
-
-      // Steer player nose + local lunge direction toward exact aimed point (or reticle ray)
+    function steerAndLungeToward(targetPos, aimDir, isWhiff) {
       var localDir = new THREE.Vector3(1, 0, 0);
       if (targetPos) {
         tmpVec.subVectors(targetPos, playerPos);
@@ -785,13 +806,69 @@
           invPlayerQuat.copy(playerCreature.group.quaternion).multiply(CREATURE_FWD_Q).invert();
           localDir.copy(tmpVec).applyQuaternion(invPlayerQuat).normalize();
         }
-      } else {
-        camera.getWorldDirection(rayDir).normalize();
-        playerYaw = Math.atan2(rayDir.x, rayDir.z);
-        playerPitch = Math.max(-1.05, Math.min(1.05, Math.asin(Math.max(-1, Math.min(1, rayDir.y)))));
+      } else if (aimDir) {
+        playerYaw = Math.atan2(aimDir.x, aimDir.z);
+        playerPitch = Math.max(-1.05, Math.min(1.05, Math.asin(Math.max(-1, Math.min(1, aimDir.y)))));
       }
-      // When hitting real prey in Hunt mode, real quarry/jelly/worm dissolves in place rather than spawning a dummy sphere
-      playerCreature.triggerAttack(localDir, false);
+      playerCreature.triggerAttack(localDir, false, isWhiff);
+    }
+
+    function engageStrikeTarget(aimed, suppressSideCam) {
+      var targetPos = aimed.pos.clone();
+      lungeCaptureTimer = 0;
+      if (!suppressSideCam && !freeRoam) {
+        eulerTmp.set(-playerPitch, playerYaw, 0, 'YXZ');
+        fwdVec.set(0, 0, 1).applyEuler(eulerTmp).normalize();
+        rightVec.crossVectors(UPV, fwdVec).normalize();
+        attackCam.side = rightVec.dot(playerPos) > 0 ? -1 : 1;
+        attackCam.dur = 3.1;
+        attackCam.timer = 3.1;
+      }
+
+      var jawTarget = tmpVec.subVectors(targetPos, playerPos).normalize().multiplyScalar(2.05).add(playerPos).clone();
+      if (aimed.kind === 'quarry' && aimed.quarry) {
+        captureQuarry(aimed.quarry);
+      } else if (aimed.kind === 'jelly' && env && env.captureJellyByIndex) {
+        env.captureJellyByIndex(aimed.id, jawTarget);
+        if (debrisSystem) debrisSystem.emit(targetPos, 24, true);
+        huntedTotal += 1;
+        stage.setAttribute('data-hunted', String(huntedTotal));
+      } else if (aimed.kind === 'worm' && env && env.captureWormByIndex) {
+        env.captureWormByIndex(aimed.id, jawTarget);
+        if (debrisSystem) debrisSystem.emit(targetPos, 20, true);
+        huntedTotal += 1;
+        stage.setAttribute('data-hunted', String(huntedTotal));
+      }
+      if (strikeRing) strikeRing.trigger(targetPos);
+      steerAndLungeToward(targetPos, null, false);
+    }
+
+    function triggerStrike(opts) {
+      if (currentPose === 'dead' || !playerCreature) return;
+      var hasCustomRay = !!(opts && opts.rayDir && opts.rayOrigin);
+      var aimOrigin = hasCustomRay ? opts.rayOrigin : rayOrigin.copy(camera.position);
+      var aimDir = hasCustomRay ? opts.rayDir : camera.getWorldDirection(rayDir).normalize();
+      var allowMelee = !(opts && opts.strictRay);
+      var aimed = findAimedTarget(20.0, aimOrigin, aimDir, allowMelee);
+      if (!aimed && opts && opts.ignoreIfMiss) return;
+
+      threatTimer = Math.max(threatTimer, 1.1);
+      burstTimer = Math.max(burstTimer, 0.45);
+
+      if (aimed) {
+        engageStrikeTarget(aimed, !!(opts && opts.suppressSideCam));
+      } else {
+        // Missed lunge: crisp snap-lunge animation + brief mid-dash contact window & quarry startle
+        lungeCaptureTimer = 0.42;
+        for (var j = 0; j < quarryPool.length; j++) {
+          var q2 = quarryPool[j];
+          if (q2.alive && q2.pos.distanceTo(playerPos) < 28) {
+            q2.threat = 1.0;
+            q2.state = q2.temperament === 'bold' ? 'threat' : 'flee';
+          }
+        }
+        steerAndLungeToward(null, aimDir, true);
+      }
     }
 
     function captureQuarry(q) {
@@ -830,6 +907,7 @@
     var huntReticle = document.getElementById('hunt-reticle');
     var btnEnterHunt = document.getElementById('btn-enter-hunt');
     var btnPanelHunt = document.getElementById('btn-panel-hunt');
+    var btnRoamStudio = document.getElementById('btn-roam-studio');
 
     var tabMorph = document.getElementById('tab-morph');
     var tabVault = document.getElementById('tab-vault');
@@ -851,6 +929,112 @@
       if (global.MapWindow) global.MapWindow.refresh();
     }
 
+    function applyPoseState(poseName) {
+      currentPose = poseName || 'swim';
+      if (playerCreature) playerCreature.setPose(currentPose);
+      document.querySelectorAll('[data-pose]').forEach(function (b) {
+        var act = b.getAttribute('data-pose') === currentPose;
+        b.classList.toggle('is-active', act);
+        b.setAttribute('aria-pressed', act ? 'true' : 'false');
+      });
+    }
+
+    function pickNextRoamGoal(nextMode) {
+      roam.mode = nextMode;
+      var ventsList = env && env.getVents ? env.getVents() : null;
+      var gx = 0;
+      var gz = 0;
+      var gy = FLOOR_Y + 2.0;
+
+      if (nextMode === 'walk') {
+        roam.timer = 9 + Math.random() * 6;
+        if (ventsList && ventsList.length && Math.random() < 0.6) {
+          roam.ventIdx = (roam.ventIdx + 1 + Math.floor(Math.random() * 3)) % ventsList.length;
+          var v = ventsList[roam.ventIdx];
+          var va = Math.random() * TWO_PI;
+          var vr = 8 + Math.random() * 14;
+          gx = v.x + Math.cos(va) * vr;
+          gz = v.z + Math.sin(va) * vr;
+        } else {
+          var wa = Math.random() * TWO_PI;
+          var wr = 12 + Math.random() * 72;
+          gx = Math.cos(wa) * wr;
+          gz = Math.sin(wa) * wr;
+        }
+        gy = (env && env.getFloorHeight ? env.getFloorHeight(gx, gz) : FLOOR_Y) + 1.1;
+        applyPoseState('crawl');
+      } else if (nextMode === 'upright') {
+        roam.timer = 4.2 + Math.random() * 2.8;
+        gx = playerPos.x + (Math.random() - 0.5) * 3.0;
+        gz = playerPos.z + (Math.random() - 0.5) * 3.0;
+        gy = (env && env.getFloorHeight ? env.getFloorHeight(gx, gz) : FLOOR_Y) + 1.25;
+        coaxTimer = Math.max(coaxTimer, 3.0);
+        applyPoseState('upright');
+      } else {
+        roam.timer = 8.5 + Math.random() * 6.5;
+        var sa = Math.random() * TWO_PI;
+        var sr = 14 + Math.random() * 82;
+        gx = Math.cos(sa) * sr;
+        gz = Math.sin(sa) * sr;
+        gy = FLOOR_Y + 7 + Math.random() * 32;
+        applyPoseState('swim');
+        if (playerPos.y < FLOOR_Y + 5) burstTimer = Math.max(burstTimer, 0.55);
+      }
+
+      var r2 = Math.hypot(gx, gz);
+      if (r2 > RIN - 22) {
+        gx *= (RIN - 22) / r2;
+        gz *= (RIN - 22) / r2;
+      }
+      roam.goal.set(gx, gy, gz);
+    }
+
+    function setFreeRoam(on) {
+      var want = !!on;
+      if (want && playmode !== 'hunt') {
+        freeRoam = true;
+        autoCruise = true;
+        preRoamPose = currentPose === 'dead' ? 'swim' : currentPose;
+        setGameMode('hunt');
+        return;
+      }
+      if (want === freeRoam) {
+        if (btnCruise) {
+          btnCruise.classList.toggle('is-active', freeRoam);
+          btnCruise.setAttribute('aria-pressed', freeRoam ? 'true' : 'false');
+        }
+        if (btnRoamStudio) {
+          btnRoamStudio.classList.toggle('is-active', freeRoam);
+          btnRoamStudio.setAttribute('aria-pressed', freeRoam ? 'true' : 'false');
+        }
+        return;
+      }
+      freeRoam = want;
+      autoCruise = want;
+      if (btnCruise) {
+        btnCruise.classList.toggle('is-active', freeRoam);
+        btnCruise.setAttribute('aria-pressed', freeRoam ? 'true' : 'false');
+      }
+      if (btnRoamStudio) {
+        btnRoamStudio.classList.toggle('is-active', freeRoam);
+        btnRoamStudio.setAttribute('aria-pressed', freeRoam ? 'true' : 'false');
+      }
+      stage.setAttribute('data-roam', freeRoam ? '1' : '0');
+
+      if (playmode === 'hunt') {
+        controls.minDistance = freeRoam ? 2.0 : 2.8;
+        controls.maxDistance = freeRoam ? 48 : 30;
+        if (freeRoam) {
+          preRoamPose = currentPose === 'dead' ? 'swim' : currentPose;
+          attackCam.timer = 0;
+          roam.forageCooldown = 3.0;
+          pickNextRoamGoal('walk');
+        } else {
+          applyPoseState(preRoamPose === 'dead' ? 'swim' : preRoamPose);
+        }
+      }
+    }
+
     function setGameMode(nextMode) {
       playmode = nextMode === 'hunt' ? 'hunt' : 'creator';
       var isHunt = playmode === 'hunt';
@@ -860,7 +1044,7 @@
       if (barHunt) barHunt.hidden = !isHunt;
       if (barHuntAux) barHuntAux.hidden = !isHunt;
       if (hudCenterAttack) hudCenterAttack.hidden = !isHunt;
-      if (huntReticle) huntReticle.hidden = !isHunt;
+      if (huntReticle) huntReticle.hidden = !isHunt || freeRoam;
       if (btnModeCreator) {
         btnModeCreator.classList.toggle('is-active', !isHunt);
         btnModeCreator.setAttribute('aria-pressed', !isHunt ? 'true' : 'false');
@@ -876,13 +1060,36 @@
         } else if (paneCreator) {
           paneCreator.hidden = true;
         }
-        controls.minDistance = 2.8;
-        controls.maxDistance = 30;
+        controls.minDistance = freeRoam ? 2.0 : 2.8;
+        controls.maxDistance = freeRoam ? 48 : 30;
         eulerTmp.set(-playerPitch, playerYaw, 0, 'YXZ');
         fwdVec.set(0, 0, 1).applyEuler(eulerTmp).normalize();
-        camera.position.copy(playerPos).addScaledVector(fwdVec, -7.8);
-        camera.position.y += 1.45;
+        camera.position.copy(playerPos).addScaledVector(fwdVec, freeRoam ? -10.5 : -7.8);
+        camera.position.y += freeRoam ? 3.2 : 1.75;
+        if (freeRoam) {
+          if (btnCruise) {
+            btnCruise.classList.toggle('is-active', true);
+            btnCruise.setAttribute('aria-pressed', 'true');
+          }
+          stage.setAttribute('data-roam', '1');
+          roam.forageCooldown = 3.0;
+          pickNextRoamGoal('walk');
+        }
       } else {
+        if (freeRoam) {
+          freeRoam = false;
+          autoCruise = false;
+          if (btnCruise) {
+            btnCruise.classList.remove('is-active');
+            btnCruise.setAttribute('aria-pressed', 'false');
+          }
+          if (btnRoamStudio) {
+            btnRoamStudio.classList.remove('is-active');
+            btnRoamStudio.setAttribute('aria-pressed', 'false');
+          }
+          stage.setAttribute('data-roam', '0');
+          applyPoseState(preRoamPose);
+        }
         playerVel.set(0, 0, 0);
         if (global.MapWindow && paneCreator && paneCreator.hidden) {
           global.MapWindow.openPane(paneCreator);
@@ -907,9 +1114,10 @@
 
     if (tabMorph) tabMorph.addEventListener('click', function () { setStudioTab('morph'); });
     if (tabVault) tabVault.addEventListener('click', function () { setStudioTab('vault'); });
-    if (btnEnterHunt) btnEnterHunt.addEventListener('click', function () { setGameMode('hunt'); });
-    if (btnPanelHunt) btnPanelHunt.addEventListener('click', function () { setGameMode('hunt'); });
+    if (btnEnterHunt) btnEnterHunt.addEventListener('click', function () { setFreeRoam(false); setGameMode('hunt'); });
+    if (btnPanelHunt) btnPanelHunt.addEventListener('click', function () { setFreeRoam(false); setGameMode('hunt'); });
     if (btnModeHunt) btnModeHunt.addEventListener('click', function () { setGameMode('hunt'); });
+    if (btnRoamStudio) btnRoamStudio.addEventListener('click', function () { setFreeRoam(true); });
     if (paneCreator) {
       paneCreator.addEventListener('pane:open', function () {
         if (playmode !== 'creator') setGameMode('creator');
@@ -1360,11 +1568,47 @@
 
     if (btnCruise) {
       btnCruise.addEventListener('click', function () {
-        autoCruise = !autoCruise;
-        this.classList.toggle('is-active', autoCruise);
-        this.setAttribute('aria-pressed', autoCruise ? 'true' : 'false');
+        setFreeRoam(!freeRoam);
       });
     }
+
+    var ptrClick = { down: false, x: 0, y: 0, t: 0, id: null };
+    renderer.domElement.addEventListener('pointerdown', function (e) {
+      if (playmode !== 'hunt' || currentPose === 'dead') return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      ptrClick.down = true;
+      ptrClick.x = e.clientX;
+      ptrClick.y = e.clientY;
+      ptrClick.t = performance.now();
+      ptrClick.id = e.pointerId;
+    });
+    renderer.domElement.addEventListener('pointerup', function (e) {
+      if (!ptrClick.down || e.pointerId !== ptrClick.id) return;
+      ptrClick.down = false;
+      if (playmode !== 'hunt' || currentPose === 'dead') return;
+      var moveD = Math.hypot(e.clientX - ptrClick.x, e.clientY - ptrClick.y);
+      var durMs = performance.now() - ptrClick.t;
+      if (moveD <= 7 && durMs <= 340) {
+        var rect = renderer.domElement.getBoundingClientRect();
+        if (rect.width > 1 && rect.height > 1) {
+          clickNdc.set(
+            ((e.clientX - rect.left) / rect.width) * 2 - 1,
+            -((e.clientY - rect.top) / rect.height) * 2 + 1
+          );
+          clickRaycaster.setFromCamera(clickNdc, camera);
+          triggerStrike({
+            rayOrigin: clickRaycaster.ray.origin.clone(),
+            rayDir: clickRaycaster.ray.direction.clone(),
+            strictRay: freeRoam,
+            ignoreIfMiss: freeRoam,
+            suppressSideCam: freeRoam
+          });
+        }
+      }
+    });
+    renderer.domElement.addEventListener('pointercancel', function () {
+      ptrClick.down = false;
+    });
 
     global.addEventListener('keydown', function (e) {
       var tag = e.target && e.target.tagName;
@@ -1374,15 +1618,20 @@
       if (k === '1') setSpectrum('vis');
       else if (k === '2') setSpectrum('ir');
       else if (k === '3') setSpectrum('mag');
-      else if (k === ' ' && playmode === 'hunt') {
+      else if ((k === ' ' || k === 'f') && playmode === 'hunt') {
         e.preventDefault();
+        triggerStrike({ suppressSideCam: freeRoam });
+      } else if (e.key === 'Shift' && playmode === 'hunt') {
         triggerBurst();
-      } else if (k === 'f' && playmode === 'hunt') {
-        triggerStrike();
+      } else if (k === 'r') {
+        setFreeRoam(!freeRoam);
       } else if (k === 'c') {
         toggleThreat();
       } else if (k === 'x') {
         toggleCoax();
+      } else if (freeRoam && (k === 'w' || k === 'a' || k === 's' || k === 'd' ||
+        k === 'arrowup' || k === 'arrowdown' || k === 'arrowleft' || k === 'arrowright')) {
+        setFreeRoam(false);
       }
     });
     global.addEventListener('keyup', function (e) {
@@ -1457,15 +1706,18 @@
         }
       }
 
-      currentAimTarget = playmode === 'hunt' ? findAimedTarget(16.5) : null;
+      currentAimTarget = playmode === 'hunt' ? findAimedTarget(20.0) : null;
       if (huntReticle) {
+        huntReticle.hidden = playmode !== 'hunt' || freeRoam;
         huntReticle.classList.toggle('is-locked', !!currentAimTarget);
       }
 
       if (hudHunt) {
         hudHunt.textContent = playmode === 'creator'
           ? 'STUDIO BAY · #' + currentGenome.seed
-          : 'HUNT ' + String(waveCleared).padStart(2, '0') + '/' + String(QUARRY_COUNT).padStart(2, '0') + ' · W' + waveNumber;
+          : (freeRoam
+            ? 'ROAM ' + roam.mode.toUpperCase() + ' · #' + currentGenome.seed
+            : 'HUNT ' + String(waveCleared).padStart(2, '0') + '/' + String(QUARRY_COUNT).padStart(2, '0') + ' · W' + waveNumber);
       }
       if (hudScale && playerCreature && playerCreature.traits.axisLengthM) {
         hudScale.textContent = 'AXIAL ' + playerCreature.traits.axisLengthM.toFixed(2) + 'M · DIA ' + playerCreature.traits.totalDiameterM.toFixed(2) + 'M';
@@ -1517,6 +1769,117 @@
     var jetEmitAcc = 0;
     var firstRendered = false;
 
+    function shortestAngleDelta(targetA, currentA) {
+      var d = (targetA - currentA) % TWO_PI;
+      if (d > Math.PI) d -= TWO_PI;
+      if (d < -Math.PI) d += TWO_PI;
+      return d;
+    }
+
+    function updateFreeRoam(dt, simTime) {
+      roam.timer -= dt;
+      if (roam.forageCooldown > 0) roam.forageCooldown = Math.max(0, roam.forageCooldown - dt);
+
+      var floorYHere = env && env.getFloorHeight ? env.getFloorHeight(playerPos.x, playerPos.z) : FLOOR_Y;
+      var goalFloorY = env && env.getFloorHeight ? env.getFloorHeight(roam.goal.x, roam.goal.z) : FLOOR_Y;
+      if (roam.mode === 'walk') {
+        roam.goal.y = goalFloorY + 1.1;
+      }
+
+      tmpVec.subVectors(roam.goal, playerPos);
+      var goalDist = tmpVec.length();
+
+      if (roam.timer <= 0 || (roam.mode !== 'upright' && goalDist < 3.6)) {
+        var rRoll = Math.random();
+        var nextM = roam.mode === 'walk'
+          ? (rRoll < 0.45 ? 'upright' : (rRoll < 0.78 ? 'swim' : 'walk'))
+          : (roam.mode === 'upright'
+            ? (rRoll < 0.6 ? 'walk' : 'swim')
+            : (rRoll < 0.58 ? 'walk' : 'swim'));
+        pickNextRoamGoal(nextM);
+        tmpVec.subVectors(roam.goal, playerPos);
+        goalDist = tmpVec.length();
+      }
+
+      // Opportunistic foraging: strike nearby jelly / worm / quarry occasionally while roaming
+      if (roam.forageCooldown <= 0 && (!playerCreature || !playerCreature.isAttacking())) {
+        var preyTarget = null;
+        var preyBestD = 12.0;
+        for (var qi = 0; qi < quarryPool.length; qi++) {
+          var pq = quarryPool[qi];
+          if (!pq.alive) continue;
+          var pd = pq.pos.distanceTo(playerPos);
+          if (pd < preyBestD) {
+            preyBestD = pd;
+            preyTarget = { kind: 'quarry', id: qi, pos: pq.pos, quarry: pq, label: pq.code, hitR: pq.hitRadius, dist: pd };
+          }
+        }
+        if (!preyTarget && env && env.forEachHitTarget) {
+          env.forEachHitTarget(function (kind, idx, pos, hitR, label) {
+            var jd = pos.distanceTo(playerPos);
+            if (jd < Math.min(preyBestD, 9.5)) {
+              preyBestD = jd;
+              preyTarget = { kind: kind, id: idx, pos: pos, hitR: hitR, label: label, dist: jd };
+            }
+          });
+        }
+        if (preyTarget) {
+          roam.forageCooldown = 14 + Math.random() * 10;
+          engageStrikeTarget(preyTarget, true);
+          return { thrust: 0.4, yawRate: 0, pitchRate: 0 };
+        }
+        roam.forageCooldown = 3.0;
+      }
+
+      if (roam.mode === 'upright') {
+        var slowTurn = Math.sin(simTime * 0.45) * 0.25;
+        return { thrust: 0, yawRate: slowTurn, pitchRate: -playerPitch * 1.4 };
+      }
+
+      var targetYaw = Math.atan2(tmpVec.x, tmpVec.z) + Math.sin(simTime * 0.65) * 0.14;
+      var yawErr = shortestAngleDelta(targetYaw, playerYaw);
+      var hDist = Math.hypot(tmpVec.x, tmpVec.z) || 1;
+      var desiredY = roam.mode === 'walk'
+        ? (floorYHere + 1.05 - playerPos.y) * 1.15
+        : tmpVec.y;
+      var targetPitch = Math.max(-0.68, Math.min(0.68, Math.atan2(desiredY, Math.max(4.0, hDist))));
+      var pitchErr = targetPitch - playerPitch;
+
+      return {
+        thrust: roam.mode === 'walk' ? 0.56 : 0.72,
+        yawRate: Math.max(-0.9, Math.min(0.9, yawErr * 1.15)),
+        pitchRate: Math.max(-0.7, Math.min(0.7, pitchErr * 1.25))
+      };
+    }
+
+    function tryMidLungeCapture() {
+      var best = null;
+      var bestD = 999;
+      eulerTmp.set(-playerPitch, playerYaw, 0, 'YXZ');
+      fwdVec.set(0, 0, 1).applyEuler(eulerTmp).normalize();
+      for (var i = 0; i < quarryPool.length; i++) {
+        var q = quarryPool[i];
+        if (!q.alive) continue;
+        var d = q.pos.distanceTo(playerPos);
+        if (d <= (q.hitRadius || 1.1) + 3.2 && d < bestD) {
+          bestD = d;
+          best = { kind: 'quarry', id: i, pos: q.pos, hitR: q.hitRadius, quarry: q, label: q.code, dist: d };
+        }
+      }
+      if (!best && env && env.forEachHitTarget) {
+        env.forEachHitTarget(function (kind, idx, pos, hitR, label) {
+          var d2 = pos.distanceTo(playerPos);
+          if (d2 <= hitR + 3.0 && d2 < bestD) {
+            bestD = d2;
+            best = { kind: kind, id: idx, pos: pos, hitR: hitR, label: label, dist: d2 };
+          }
+        });
+      }
+      if (best) {
+        engageStrikeTarget(best, freeRoam);
+      }
+    }
+
     function frame(now) {
       requestAnimationFrame(frame);
 
@@ -1542,34 +1905,48 @@
       shared.uMag.value += (targetMag - shared.uMag.value) * specSpeed;
       updateBackgroundAndLights();
 
-      // Twin-pad & keyboard swim steering (only active in 'hunt' mode; 'creator' stays posed in studio)
+      // Twin-pad, keyboard & Free Roam steering (only active in 'hunt' mode)
       var thrust = 0;
       var strafe = 0;
       var yawRate = 0;
       var pitchRate = 0;
       if (playmode === 'hunt' && currentPose !== 'dead') {
-        if (keys['w'] || keys['arrowup']) thrust += 1;
-        if (keys['s'] || keys['arrowdown']) thrust -= 0.7;
-        if (keys['a'] || keys['arrowleft']) yawRate += 1;
-        if (keys['d'] || keys['arrowright']) yawRate -= 1;
-        if (keys['e']) pitchRate += 1;
-        if (keys['q']) pitchRate -= 1;
+        var manualKeyInput = !!(keys['w'] || keys['arrowup'] || keys['s'] || keys['arrowdown'] ||
+          keys['a'] || keys['arrowleft'] || keys['d'] || keys['arrowright'] || keys['e'] || keys['q']);
+        var manualPadInput = Math.abs(joyX) > 0.12 || Math.abs(joyY) > 0.12 || holdRise || holdDive;
 
-        // Left joystick (#swim-pad): Y = forward/back swim, X = turn/strafe
-        if (Math.abs(joyX) > 0.08) {
-          strafe += joyX * 0.85;
-          yawRate -= joyX * 0.65;
+        if (freeRoam && (manualKeyInput || manualPadInput)) {
+          setFreeRoam(false);
         }
-        if (Math.abs(joyY) > 0.08) thrust += joyY * 1.15;
 
-        // Right joystick (#look-pad): camera angle yaw + pitch
-        if (Math.abs(lookX) > 0.05) yawRate -= lookX * 1.25;
-        if (Math.abs(lookY) > 0.05) pitchRate += lookY * 1.15;
+        if (freeRoam) {
+          var roamCmd = updateFreeRoam(dt, simTime);
+          thrust = roamCmd.thrust;
+          yawRate = roamCmd.yawRate;
+          pitchRate = roamCmd.pitchRate;
+        } else {
+          if (keys['w'] || keys['arrowup']) thrust += 1;
+          if (keys['s'] || keys['arrowdown']) thrust -= 0.7;
+          if (keys['a'] || keys['arrowleft']) yawRate += 1;
+          if (keys['d'] || keys['arrowright']) yawRate -= 1;
+          if (keys['e']) pitchRate += 1;
+          if (keys['q']) pitchRate -= 1;
 
-        if (holdRise) pitchRate += 1;
-        if (holdDive) pitchRate -= 1;
+          // Left joystick (#swim-pad): Y = forward/back swim, X = turn/strafe
+          if (Math.abs(joyX) > 0.08) {
+            strafe += joyX * 0.85;
+            yawRate -= joyX * 0.65;
+          }
+          if (Math.abs(joyY) > 0.08) thrust += joyY * 1.15;
 
-        if (autoCruise && currentPose === 'swim' && Math.abs(thrust) < 0.05) thrust = 0.65;
+          // Right joystick (#look-pad): camera angle yaw + pitch
+          if (Math.abs(lookX) > 0.05) yawRate -= lookX * 1.25;
+          if (Math.abs(lookY) > 0.05) pitchRate += lookY * 1.15;
+
+          if (holdRise) pitchRate += 1;
+          if (holdDive) pitchRate -= 1;
+        }
+
         if (burstTimer > 0) {
           burstTimer = Math.max(0, burstTimer - dt);
           thrust = Math.max(thrust, 2.0);
@@ -1577,20 +1954,25 @@
         if (playerCreature && playerCreature.isAttacking()) {
           thrust = Math.max(thrust, playerCreature.getAttackPhase() === 'lunge' ? 2.4 : 0.35);
         }
+        if (lungeCaptureTimer > 0) {
+          lungeCaptureTimer = Math.max(0, lungeCaptureTimer - dt);
+          tryMidLungeCapture();
+        }
       } else {
         burstTimer = 0;
+        lungeCaptureTimer = 0;
       }
       if (threatTimer > 0) threatTimer = Math.max(0, threatTimer - dt);
       if (coaxTimer > 0) coaxTimer = Math.max(0, coaxTimer - dt);
 
       if (playmode === 'hunt') {
         var manualTurn = Math.abs(yawRate) > 0.01 || Math.abs(pitchRate) > 0.01;
-        if (isOrbitDragging && !manualTurn) {
+        if (!freeRoam && isOrbitDragging && !manualTurn) {
           camera.getWorldDirection(rayDir).normalize();
           playerYaw = Math.atan2(rayDir.x, rayDir.z);
           playerPitch = Math.max(-1.05, Math.min(1.05, Math.asin(Math.max(-1, Math.min(1, rayDir.y))) + 0.10));
         } else {
-          playerYaw += yawRate * 2.15 * dt;
+          playerYaw += yawRate * (freeRoam ? 1.55 : 2.15) * dt;
           playerPitch = Math.max(-1.05, Math.min(1.05, playerPitch + pitchRate * 1.5 * dt));
         }
         playerBank += (-(yawRate * 0.30 + strafe * 0.16) - playerBank) * Math.min(1, dt * 5);
@@ -1599,7 +1981,7 @@
         fwdVec.set(0, 0, 1).applyEuler(eulerTmp).normalize();
         rightVec.crossVectors(UPV, fwdVec).normalize();
 
-        var accel = currentPose === 'crawl' || currentPose === 'upright' ? 11.0 : 23.0;
+        var accel = currentPose === 'crawl' || currentPose === 'upright' ? 12.0 : 23.0;
         playerVel.addScaledVector(fwdVec, accel * thrust * dt);
         if (Math.abs(strafe) > 0.01) {
           playerVel.addScaledVector(rightVec, -accel * 0.55 * strafe * dt);
@@ -1610,10 +1992,9 @@
         playerPos.add(camDelta);
 
         if (currentPose === 'crawl' || currentPose === 'upright') {
-          var targetFloor = FLOOR_Y + 1.5;
-          if (playerPos.y > targetFloor) {
-            playerPos.y += (targetFloor - playerPos.y) * Math.min(1, dt * 1.4);
-          }
+          var groundY = env && env.getFloorHeight ? env.getFloorHeight(playerPos.x, playerPos.z) : FLOOR_Y;
+          var targetFloor = groundY + (currentPose === 'upright' ? 1.25 : 1.05);
+          playerPos.y += (targetFloor - playerPos.y) * Math.min(1, dt * 1.8);
         }
 
         var r = playerPos.length();
@@ -1622,32 +2003,37 @@
           playerPos.copy(tmpVec).multiplyScalar(RIN - 14);
           playerVel.addScaledVector(tmpVec, -20 * dt);
         }
+        var floorClear = (currentPose === 'crawl' || currentPose === 'upright') ? 1.02 : 2.4;
         if (env && env.clampToDome) {
-          env.clampToDome(playerPos, 9.5);
-        } else if (playerPos.y < FLOOR_Y + 2.0) {
-          playerPos.y = FLOOR_Y + 2.0;
+          env.clampToDome(playerPos, 9.5, floorClear);
+        } else if (playerPos.y < FLOOR_Y + floorClear) {
+          playerPos.y = FLOOR_Y + floorClear;
         }
         camera.position.add(camDelta);
 
-        if (attackCam.timer > 0 && !isOrbitDragging) {
-          attackCam.timer = Math.max(0, attackCam.timer - dt);
-          var atkElapsed = attackCam.dur - attackCam.timer;
-          var atkIn = Math.min(1, atkElapsed / 0.28);
-          var atkOut = attackCam.timer < 0.45 ? (attackCam.timer / 0.45) : 1;
-          var sideAlpha = atkIn * atkOut;
-          tmpVec.copy(playerPos)
-            .addScaledVector(rightVec, attackCam.side * 7.8)
-            .addScaledVector(fwdVec, 1.35)
-            .addScaledVector(UPV, 1.15);
-          if (env && env.clampToDome) env.clampToDome(tmpVec, 5.2);
-          camera.position.lerp(tmpVec, Math.min(1, dt * (7.5 * sideAlpha + 2.2)));
-        } else if (!isOrbitDragging) {
-          var curCamDist = Math.max(3.5, Math.min(26, camera.position.distanceTo(playerPos)));
-          desiredCamOffset.copy(fwdVec).multiplyScalar(-curCamDist);
-          desiredCamOffset.y += 1.25;
-          tmpVec.copy(playerPos).add(desiredCamOffset);
-          var followK = manualTurn ? Math.min(1, dt * 9.5) : Math.min(1, dt * 2.4);
-          camera.position.lerp(tmpVec, followK);
+        if (!freeRoam) {
+          if (attackCam.timer > 0 && !isOrbitDragging) {
+            attackCam.timer = Math.max(0, attackCam.timer - dt);
+            var atkElapsed = attackCam.dur - attackCam.timer;
+            var atkIn = Math.min(1, atkElapsed / 0.28);
+            var atkOut = attackCam.timer < 0.45 ? (attackCam.timer / 0.45) : 1;
+            var sideAlpha = atkIn * atkOut;
+            tmpVec.copy(playerPos)
+              .addScaledVector(rightVec, attackCam.side * 7.8)
+              .addScaledVector(fwdVec, 1.35)
+              .addScaledVector(UPV, 1.15);
+            if (env && env.clampToDome) env.clampToDome(tmpVec, 5.2);
+            camera.position.lerp(tmpVec, Math.min(1, dt * (7.5 * sideAlpha + 2.2)));
+          } else if (!isOrbitDragging) {
+            var curCamDist = Math.max(3.5, Math.min(26, camera.position.distanceTo(playerPos)));
+            desiredCamOffset.copy(fwdVec).multiplyScalar(-curCamDist);
+            desiredCamOffset.y += 1.55;
+            tmpVec.copy(playerPos).add(desiredCamOffset);
+            var followK = manualTurn ? Math.min(1, dt * 9.5) : Math.min(1, dt * 2.4);
+            camera.position.lerp(tmpVec, followK);
+          }
+        } else {
+          attackCam.timer = 0;
         }
       } else {
         attackCam.timer = 0;
@@ -1657,12 +2043,12 @@
 
       var portraitStudio = playmode === 'creator' && paneCreator && !paneCreator.hidden &&
         stage.clientWidth <= 600 && stage.clientHeight > 500;
-      if (attackCam.timer > 0 && playmode === 'hunt' && !isOrbitDragging) {
+      if (attackCam.timer > 0 && playmode === 'hunt' && !isOrbitDragging && !freeRoam) {
         controls.target.copy(playerPos).addScaledVector(fwdVec, 1.5).addScaledVector(UPV, 0.35);
       } else {
         controls.target.set(
           playerPos.x,
-          playerPos.y + (playmode === 'hunt' ? 0.55 : (portraitStudio ? -0.85 : 0)),
+          playerPos.y + (playmode === 'hunt' ? (freeRoam ? 0.75 : HUNT_TARGET_Y) : (portraitStudio ? -0.85 : 0)),
           playerPos.z
         );
       }
@@ -1855,6 +2241,7 @@
       getTrueAmbient: function () { return trueAmbient; },
       setGameMode: setGameMode,
       getGameMode: function () { return playmode; },
+      setFreeRoam: setFreeRoam,
       triggerStrike: triggerStrike,
       isAttacking: function () { return playerCreature ? playerCreature.isAttacking() : false; },
       getAttackPhase: function () { return playerCreature ? playerCreature.getAttackPhase() : 'idle'; },
@@ -1884,9 +2271,9 @@
         playerYaw = Math.atan2(dir.x, dir.z);
         playerPitch = Math.max(-1.05, Math.min(1.05, Math.asin(Math.max(-1, Math.min(1, dir.y)))));
         camera.position.copy(playerPos).addScaledVector(dir, -7.5);
-        camera.position.y += 1.25;
-        camera.lookAt(playerPos.x, playerPos.y + 0.55, playerPos.z);
-        controls.target.set(playerPos.x, playerPos.y + 0.55, playerPos.z);
+        camera.position.y += 1.55;
+        camera.lookAt(playerPos.x, playerPos.y + HUNT_TARGET_Y, playerPos.z);
+        controls.target.set(playerPos.x, playerPos.y + HUNT_TARGET_Y, playerPos.z);
         controls.update();
         updateHudReadouts(0, smoothedFps || 60);
         return !!currentAimTarget;
@@ -1909,6 +2296,9 @@
         }
         return {
           playmode: playmode,
+          freeRoam: freeRoam,
+          roamMode: roam.mode,
+          pose: currentPose,
           trueAmbient: trueAmbient,
           threatToggle: threatToggle,
           coaxToggle: coaxToggle,
@@ -3084,6 +3474,8 @@
       jelliesCount: JEL_N,
       fieldLoopsCount: fieldLoopsCount,
       portholesCount: ico.pentagons.length,
+      getFloorHeight: floorHeight,
+      getVents: function () { return vents; },
       setTrueAmbient: function (on, fv) {
         var bioBoost = (on && fv > 0.2) ? fv : 0;
         for (var vi = 0; vi < ventLights.length; vi++) {
@@ -3096,7 +3488,7 @@
         cryMat.emissiveIntensity = 1.0 + 1.5 * bioBoost;
         plumeMat.color.setHex(bioBoost > 0.5 ? 0xe07024 : 0xff6b2b);
       },
-      clampToDome: function (v, margin) {
+      clampToDome: function (v, margin, floorMargin) {
         var m = margin || 5.2;
         var planes = ico.wallPlanes;
         for (var pi = 0; pi < planes.length; pi++) {
@@ -3112,7 +3504,7 @@
         if (rLen > maxR && rLen > 0.001) {
           v.multiplyScalar(maxR / rLen);
         }
-        var minY = floorHeight(v.x, v.z) + Math.min(3.0, m * 0.42);
+        var minY = floorHeight(v.x, v.z) + (floorMargin !== undefined ? floorMargin : Math.min(3.0, m * 0.42));
         if (v.y < minY) v.y = minY;
         return v;
       },

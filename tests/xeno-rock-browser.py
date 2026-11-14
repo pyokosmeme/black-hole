@@ -466,6 +466,28 @@ def main():
             hunted_after = page.evaluate("() => window.XenoRockDebug.getStats().hunted")
             assert hunted_after >= hunted_before + 1, f"Aimed strike did not capture locked quarry ({hunted_before} -> {hunted_after})"
 
+            # Verify canvas click-to-attack strikes aimed quarry cleanly
+            locked2 = page.evaluate("() => window.XenoRockDebug.aimAtNearestQuarry()")
+            assert locked2, "Second aimAtNearestQuarry did not achieve reticle lock"
+            page.wait_for_timeout(120)
+            st_box = page.locator("#stage canvas").bounding_box()
+            assert st_box is not None, "Missing WebGL canvas bounding box"
+            page.mouse.click(st_box["x"] + st_box["width"] * 0.5, st_box["y"] + st_box["height"] * 0.5)
+            page.wait_for_timeout(160)
+            hunted_click = page.evaluate("() => window.XenoRockDebug.getStats().hunted")
+            assert hunted_click >= hunted_after + 1, f"Canvas click-to-attack did not capture quarry ({hunted_after} -> {hunted_click})"
+
+            # Verify Free Roam watch mode ('ROAM' / seabed walk + free camera) toggles cleanly
+            page.click("#btn-cruise")
+            page.wait_for_timeout(180)
+            roam_stats = page.evaluate("() => window.XenoRockDebug.getStats()")
+            assert roam_stats["freeRoam"] is True and roam_stats["roamMode"] == "walk", f"Expected freeRoam walk mode, got {roam_stats}"
+            assert roam_stats["pose"] == "crawl", f"Expected crawl walking gait in walk roam mode, got {roam_stats['pose']}"
+            assert roam_stats["attackCamActive"] is False, "Free roam must not hijack camera"
+            page.click("#btn-cruise")
+            page.wait_for_timeout(120)
+            assert page.evaluate("() => window.XenoRockDebug.getStats().freeRoam === false"), "Free roam did not toggle off cleanly"
+
             # Verify camera clamping keeps camera strictly inside dome wall planes even when forced near boundary
             cam_dist_near_wall = page.evaluate("""() => {
                 window.XenoRockDebug.teleportNearWall();
