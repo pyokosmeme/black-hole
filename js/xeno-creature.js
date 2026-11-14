@@ -111,7 +111,7 @@
     'vec3 xr_thinFilm(float ph){return 0.5+0.5*cos(6.2832*(ph+vec3(0.0,0.33,0.67)));}'
   ].join('\n');
 
-  var SKIN_COL = 'float thin=0.5+0.5*xr_vn(vMO*7.0);float frost=step(0.975,xr_h1(floor(vMO*260.0)))*smoothstep(0.45,0.8,xr_vn(vMO*3.0+3.1));vec3 skc=vec3(0.006,0.0058,0.0055);skc=mix(skc,vec3(0.03,0.02,0.011),0.25*thin*(1.0-gRd));skc=mix(skc,vec3(0.012,0.03,0.16),0.55*gRd*thin);skc=mix(skc,vec3(0.42,0.38,0.17),frost*0.45);';
+  var SKIN_COL = 'float thin=0.5+0.5*xr_vn(vMO*7.0);float frost=step(0.975,xr_h1(floor(vMO*260.0)))*smoothstep(0.45,0.8,xr_vn(vMO*3.0+3.1));vec3 skc=vec3(0.008,0.0075,0.007);skc=mix(skc,vec3(0.14,0.078,0.018),0.36*thin*(1.0-gLysSkin));skc=mix(skc,vec3(0.012,0.024,0.075),0.26*gAct*thin*(1.0-gLysSkin));skc=mix(skc,vec3(0.024,0.105,0.56),0.84*gLysSkin*(0.45+0.55*thin));skc=mix(skc,vec3(0.42,0.38,0.17),frost*0.45);';
 
   // Helper that appends faithful IR & MAG multispectral mixing right before fog_fragment
   function injectSenseShader(sh, shared, uniformsObj, options) {
@@ -135,7 +135,7 @@
     }
 
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uIR;\nuniform float uMag;\nuniform float uX0;\nuniform float uX1;\nuniform float uSenseHotBias;\nvarying vec3 vSenseBody;\nvarying vec3 vSenseV;\n' + (sh.fragmentShader.indexOf('uBeat') >= 0 ? '' : 'uniform float uBeat;\n') + (sh.fragmentShader.indexOf('uMoPulse') >= 0 ? '' : 'uniform float uMoPulse;\n') + GLSL_SENSE_FN)
+      .replace('#include <common>', '#include <common>\nuniform float uIR;\nuniform float uMag;\n' + (sh.fragmentShader.indexOf('uX0') >= 0 ? '' : 'uniform float uX0;\nuniform float uX1;\n') + 'uniform float uSenseHotBias;\nvarying vec3 vSenseBody;\nvarying vec3 vSenseV;\n' + (sh.fragmentShader.indexOf('uBeat') >= 0 ? '' : 'uniform float uBeat;\n') + (sh.fragmentShader.indexOf('uMoPulse') >= 0 ? '' : 'uniform float uMoPulse;\n') + GLSL_SENSE_FN)
       .replace('#include <fog_fragment>', [
         'if(uIR>0.001||uMag>0.001){',
         '  float _ax=clamp((vSenseBody.x-uX0)/max(0.1,uX1-uX0),0.0,1.0);',
@@ -196,12 +196,14 @@
             'if(uClose>0.03){vec2 vc=xr_vorFast(vLoc*95.0,0.9);float cl=1.0-smoothstep(0.0,0.09,vc.y-vc.x);vec2 vk=xr_vorFast(vLoc*95.0+7.0,0.9);col+=vec3(0.028,0.028,0.034)*cl*uClose+vec3(0.012,0.01,0.008)*(1.0-smoothstep(0.0,0.25,vk.x))*uClose;}',
             'float ln=xr_vn(vLoc*22.0);float seam=max(rim,1.0-smoothstep(0.0,0.35,vP.x));',
             'gLys=smoothstep(0.0,0.22,uLys*1.7-(ln*0.6+(1.0-seam)*0.75));',
-            'col=mix(col,vec3(0.012,0.03,0.16),0.9*gLys);',
+            'col=mix(col,vec3(0.014,0.013,0.012),0.72*gLys);',
+            'col=mix(col,vec3(0.28,0.25,0.11),0.22*gLys*(1.0-rim));',
+            'col=mix(col,vec3(0.02,0.088,0.46),0.45*gLys*seam*(1.0-vP.x)*ln);',
             'gPH=(0.6*pow(1.0-abs(vP.y),6.0)+0.25*pow(abs(cos(vP.y*11.0)),12.0)+0.2*smoothstep(0.55,1.0,abs(sin(vP.x*70.0+xr_vn(vLoc*30.0)*2.0))))*0.0035;',
             'gMo=xr_moire(vBody,uClose)*(1.0-gLys);col*=1.0-0.6*uMo;col*=mix(1.0,0.5+0.9*gMoGr,uMo*uClose);col=mix(col,mix(vec3(0.4),xr_thinFilm(gMoPh),0.8)*0.24,min(1.0,gMo));',
             'diffuseColor.rgb=col;'
           ].join('\n'))
-          .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=mix(mix(1.0,0.42,gRim*(0.3+0.7*vImp)*(1.0-0.6*uMo)),0.42,min(1.0,gMo));')
+          .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=mix(mix(mix(1.0,0.42,gRim*(0.3+0.7*vImp)*(1.0-0.6*uMo)),0.42,min(1.0,gMo)),0.9,gLys);')
           .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal=xr_bumpN(-vViewPosition,normal,gPH);')
           .replace('#include <aomap_fragment>', '#include <aomap_fragment>\n{float trap=mix(0.14,1.0,clamp(max(gRim*(0.3+0.7*vImp),min(1.0,gMo*1.5)),0.0,1.0));reflectedLight.directSpecular*=trap;reflectedLight.indirectSpecular*=trap;}')
           .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor=mix(gRim*0.85*(1.0-0.7*uMo),0.75,min(1.0,gMo));')
@@ -247,13 +249,15 @@
             'float fl=step(0.992,xr_h1(floor(vObj*220.0)));col=mix(col,vec3(0.52,0.46,0.12),fl*0.65);',
             'if(uClose>0.03){vec2 vc=xr_vorFast(vObj*110.0,0.9);col+=vec3(0.03,0.03,0.036)*(1.0-smoothstep(0.0,0.09,vc.y-vc.x))*uClose;}',
             'gL=smoothstep(0.0,0.2,uLys*1.5-xr_vn(vObj*6.0)*0.9+gLip*0.15*uLys);',
-            'col=mix(col,vec3(0.012,0.03,0.16),0.9*gL);',
+            'col=mix(col,vec3(0.016,0.015,0.014),0.72*gL);',
+            'col=mix(col,vec3(0.28,0.25,0.11),0.22*gL*(1.0-gLip));',
+            'col=mix(col,vec3(0.02,0.088,0.46),0.32*gL*gLip);',
             'gMo=xr_moire(vObj,uClose)*(1.0-gL)*(1.0-gLip*0.5);col*=1.0-0.5*uMo;col=mix(col,mix(vec3(0.4),xr_thinFilm(gMoPh),0.8)*0.22,min(1.0,gMo));',
-            'col=mix(col,vec3(0.22,0.135,0.04),gV*0.82);',
+            'col=mix(col,vec3(0.22,0.135,0.04),gV*0.82*(1.0-0.6*gL));',
             'diffuseColor.rgb=col;'
           ].join('\n'))
-          .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=mix(mix(mix(0.96,0.36,gLip*(1.0-0.5*uMo)),0.42,min(1.0,gMo)),0.3,gV);')
-          .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor=mix(mix(mix(0.06,0.86,gLip)*(1.0-0.6*uMo),0.75,min(1.0,gMo)),0.72,gV);')
+          .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=mix(mix(mix(mix(0.96,0.36,gLip*(1.0-0.5*uMo)),0.42,min(1.0,gMo)),0.3,gV),0.9,gL);')
+          .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor=mix(mix(mix(0.06,0.86,gLip)*(1.0-0.6*uMo),0.75,min(1.0,gMo)),0.72,gV)*(1.0-0.7*gL);')
           .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal=xr_bumpN(-vViewPosition,normal,gH);')
           .replace('#include <opaque_fragment>', GLSL_IRI('gE*20.0+gMo*3.0', '(gLip*0.8+gMo*0.55)*(1.0-gL)') + '\n#include <opaque_fragment>');
         injectSenseShader(sh, shared, U, { senseKind: 0, hasRim: true });
@@ -308,10 +312,10 @@
             ? 'float rp=vT*16.0+xr_vn(vTO*2.5)*1.3;gRing=pow(0.5+0.5*cos(rp*6.2832),3.0)*(0.55+0.45*xr_vn(vTO*6.0));float fur=pow(abs(cos(vA*3.14159*12.0+xr_vn(vTO*9.0)*1.5)),18.0);gFr=step(0.975,xr_h1(floor(vTO*230.0)))*smoothstep(0.35,0.7,xr_vn(vTO*4.0+1.7))*(1.0-uLys);' +
               'gTH=(gRing*0.0016+fur*0.0009*(1.0-gRing)+xr_vn(vTO*90.0)*0.0009)*(1.0-0.65*vT);' +
               'diffuseColor.rgb=mix(vec3(0.012,0.011,0.012),vec3(0.032,0.026,0.019),gRing*0.35*(1.0-vT*0.6));diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.42,0.38,0.17),gFr*0.3);' +
-              'gD=smoothstep(0.0,0.25,uLys*1.6-(1.0-vT));diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.008,0.02,0.095),0.85*gD);'
-            : 'gD=smoothstep(0.2,0.9,uLys);diffuseColor.rgb=mix(vec3(0.012,0.014,0.024),vec3(0.045,0.043,0.04),gD);'))
-          .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + (tent ? 'roughnessFactor=mix(0.15,0.28,gRing*(1.0-vT*0.6))+0.3*gFr;' : '') + 'roughnessFactor=mix(roughnessFactor,' + (tent ? '0.45' : '0.85') + ',gD);')
-          .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n' + (tent ? 'metalnessFactor=mix(0.78,0.62,gRing);' : '') + 'metalnessFactor=mix(metalnessFactor,' + (tent ? '0.2' : '0.25') + ',gD);')
+              'gD=smoothstep(0.0,0.25,uLys*1.6-(1.0-vT));vec3 _tClot=mix(vec3(0.068,0.070,0.074),vec3(0.022,0.098,0.48),gRing*0.62);diffuseColor.rgb=mix(diffuseColor.rgb,_tClot,0.92*gD);'
+            : 'gD=smoothstep(0.18,0.85,uLys);diffuseColor.rgb=mix(vec3(0.012,0.014,0.024),vec3(0.072,0.074,0.078),gD);'))
+          .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + (tent ? 'roughnessFactor=mix(0.15,0.28,gRing*(1.0-vT*0.6))+0.3*gFr;' : '') + 'roughnessFactor=mix(roughnessFactor,' + (tent ? '0.94' : '0.96') + ',gD);')
+          .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n' + (tent ? 'metalnessFactor=mix(0.78,0.62,gRing);' : '') + 'metalnessFactor=mix(metalnessFactor,' + (tent ? '0.03' : '0.02') + ',gD);')
           .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + (tent ? 'normal=xr_bumpN(-vViewPosition,normal,gTH);' : ''));
         injectSenseShader(sh, shared, U, { senseKind: tent ? 2 : 1, hasRim: false });
       };
@@ -365,9 +369,9 @@
 
     function makeMuscleMat() {
       var m = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(0.055, 0.032, 0.024),
-        metalness: 0.35,
-        roughness: 0.55,
+        color: new THREE.Color(0.34, 0.19, 0.042),
+        metalness: 0.28,
+        roughness: 0.52,
         envMapIntensity: 0.8
       });
       m.onBeforeCompile = function (sh) {
@@ -376,10 +380,10 @@
           .replace('#include <common>', '#include <common>\nattribute float aOff;uniform float uAct[32];varying vec2 vU2;varying float vAct;varying vec3 vMO;')
           .replace('#include <begin_vertex>', '#include <begin_vertex>\nvU2=uv;vAct=uAct[int(aOff+0.5)];vMO=position;');
         sh.fragmentShader = sh.fragmentShader
-          .replace('#include <common>', '#include <common>\nuniform float uLys;uniform float uCut;varying vec2 vU2;varying float vAct;varying vec3 vMO;\n' + GLSL_NOISE + '\nfloat gSt;float gRd;float gSk;')
-          .replace('#include <color_fragment>', '#include <color_fragment>\ngSt=step(0.5,fract(vU2.x*60.0));float aR=max(vAct,uLys);gRd=aR*smoothstep(vU2.x-0.18,vU2.x+0.02,aR*1.2);\nvec3 fib=mix(diffuseColor.rgb,vec3(0.015,0.06,0.34),gRd)*mix(0.55,1.25,gSt);\n' + SKIN_COL + '\ngSk=1.0-step(0.5,uCut);diffuseColor.rgb=mix(fib,skc,gSk);')
+          .replace('#include <common>', '#include <common>\nuniform float uLys;uniform float uCut;varying vec2 vU2;varying float vAct;varying vec3 vMO;\n' + GLSL_NOISE + '\nfloat gSt;float gAct;float gLysSkin;float gRd;float gSk;')
+          .replace('#include <color_fragment>', '#include <color_fragment>\ngSt=step(0.5,fract(vU2.x*60.0));gAct=vAct*smoothstep(vU2.x-0.18,vU2.x+0.02,vAct*1.2);gLysSkin=smoothstep(0.0,0.28,uLys*1.55-(1.0-vU2.x)*0.45);gRd=max(gAct*0.32,gLysSkin);\nvec3 fib=mix(mix(diffuseColor.rgb,vec3(0.14,0.09,0.03),gAct*0.35),vec3(0.024,0.105,0.56),gLysSkin)*mix(0.62,1.24,gSt);\n' + SKIN_COL + '\ngSk=1.0-step(0.5,uCut);diffuseColor.rgb=mix(fib,skc,gSk);')
           .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=mix(mix(0.7,0.35,gSt),0.62,gSk);')
-          .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor=mix(mix(metalnessFactor,0.08,gRd),0.0,gSk);');
+          .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor=mix(mix(metalnessFactor,0.06,gRd),0.0,gSk);');
         injectSenseShader(sh, shared, U, { senseKind: 2, hasRim: false });
       };
       m.customProgramCacheKey = function () { return 'xr_muscle'; };
@@ -417,14 +421,14 @@
         side: THREE.DoubleSide
       });
       m.onBeforeCompile = function (sh) {
-        Object.assign(sh.uniforms, { uAct: U.act, uLys: U.lys, uCut: U.cut });
+        Object.assign(sh.uniforms, { uAct: U.act, uLys: U.lys, uCut: U.cut, uX0: U.xMin, uX1: U.xMax });
         sh.vertexShader = sh.vertexShader
           .replace('#include <common>', '#include <common>\nattribute float aOff;uniform float uAct[32];varying vec2 vU2;varying float vAct;varying vec3 vMO;')
           .replace('#include <begin_vertex>', '#include <begin_vertex>\nvU2=uv;vAct=uAct[int(aOff+0.5)];vMO=position;');
         sh.fragmentShader = sh.fragmentShader
-          .replace('#include <common>', '#include <common>\nuniform float uLys;uniform float uCut;varying vec2 vU2;varying float vAct;varying vec3 vMO;\n' + GLSL_NOISE + '\n' + GLSL_BUMP + '\nfloat gRd;float gSH;')
+          .replace('#include <common>', '#include <common>\nuniform float uLys;uniform float uCut;uniform float uX0;uniform float uX1;varying vec2 vU2;varying float vAct;varying vec3 vMO;\n' + GLSL_NOISE + '\n' + GLSL_BUMP + '\nfloat gAct;float gLysSkin;float gSH;')
           .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif(uCut>0.5&&vMO.z>0.0)discard;')
-          .replace('#include <color_fragment>', '#include <color_fragment>\nfloat aR=max(vAct,uLys);gRd=aR;\n' + SKIN_COL + '\ndiffuseColor.rgb=skc;gSH=(0.55*pow(abs(sin(vU2.y*70.0+xr_vn(vMO*8.0)*4.0)),3.0)*(1.0-0.7*vAct)+0.45*xr_vn(vMO*60.0))*0.0016+frost*0.0025;')
+          .replace('#include <color_fragment>', '#include <color_fragment>\nfloat _axU=clamp((vMO.x-uX0)/max(0.2,uX1-uX0),0.0,1.0);gLysSkin=smoothstep(0.0,0.32,uLys*1.55-0.35*_axU);gAct=vAct;\n' + SKIN_COL + '\ndiffuseColor.rgb=skc;gSH=(0.55*pow(abs(sin(vU2.y*70.0+xr_vn(vMO*8.0)*4.0)),3.0)*(1.0-0.7*vAct)+0.45*xr_vn(vMO*60.0))*0.0016+frost*0.0025;')
           .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal=xr_bumpN(-vViewPosition,normal,gSH);');
         injectSenseShader(sh, shared, U, { senseKind: 2, hasRim: false });
       };
@@ -740,6 +744,7 @@
       moAmp: { value: 0.5 },
       moPulse: { value: 0 },
       beat: { value: 0 },
+      magPhase: { value: 0 },
       live: { value: 1 },
       flut: { value: 0 },
       cov: { value: 0 },
@@ -2154,26 +2159,31 @@
       bodyGroup.add(new THREE.Mesh(mergeGeometries(THREE, bronzeBatch, false), MAT.bronzeDark));
     }
 
-    // 17. Time-Varying Propagating Magnetic Dipole Field (retarded phase wave + conductive skin-depth attenuation)
+    // 17. Time-Varying Propagating Magnetic Dipole Field (smooth Kuramoto tail-to-nose dipole flux)
     var crFieldMat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       uniforms: {
         uBeat: U.beat,
+        uMagPhase: U.magPhase,
         uPulse: U.moPulse,
+        uX0: U.xMin,
+        uX1: U.xMax,
         uMag: shared.uMag,
         uCoax: { value: 0 },
         uOpacity: { value: 0 }
       },
       vertexShader: [
-        'uniform float uBeat;uniform float uPulse;',
+        'uniform float uBeat;uniform float uMagPhase;uniform float uPulse;uniform float uX0;uniform float uX1;',
         'varying float vR;varying float vPhase;varying float vSinT;',
         'void main(){',
         '  float r=length(position);',
         '  float sinT=length(position.yz)/max(0.01,r);',
-        '  float phase=uBeat*6.283185-r*1.65;',
-        '  vec3 p=position*(1.0+0.16*uPulse*exp(-r*0.38)+0.14*sin(phase)*smoothstep(0.8,3.2,r)*sinT);',
+        '  float ax=clamp((position.x-uX0)/max(0.1,uX1-uX0),0.0,1.0);',
+        '  float phase=uMagPhase-ax*3.14159265-r*1.05;',
+        '  float swell=(0.045*sin(phase)+0.032*(uPulse-0.5))*smoothstep(0.6,3.4,r)*sinT;',
+        '  vec3 p=position*(1.0+swell);',
         '  vR=r;vPhase=phase;vSinT=sinT;',
         '  gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);',
         '}'
@@ -2182,9 +2192,9 @@
         'uniform float uPulse;uniform float uCoax;uniform float uOpacity;',
         'varying float vR;varying float vPhase;varying float vSinT;',
         'void main(){',
-        '  float crest=pow(0.5+0.5*cos(vPhase),3.0);',
-        '  float env=exp(-vR*0.24)*(0.26+0.74*crest);',
-        '  vec3 base=mix(vec3(0.28,0.82,0.98),vec3(0.95,1.0,1.0),crest*(0.5+0.5*uPulse));',
+        '  float crest=0.5+0.5*cos(vPhase);',
+        '  float env=exp(-vR*0.21)*(0.36+0.64*crest);',
+        '  vec3 base=mix(vec3(0.24,0.78,0.96),vec3(0.88,0.98,1.0),crest*(0.45+0.55*uPulse));',
         '  base=mix(base,vec3(0.32,1.0,0.78),clamp(uCoax,0.0,1.0)*0.45);',
         '  gl_FragColor=vec4(base,clamp(uOpacity*env*(0.55+0.45*vSinT),0.0,1.0));',
         '}'
@@ -2264,11 +2274,11 @@
       startPos: nose.clone().add(new V3(2.2, 0, 0))
     };
     function huntPhase(ht) {
-      if (ht < 0.45) return 'lunge';
-      if (ht < 0.85) return 'seize';
-      if (ht < 1.55) return 'carry';
-      if (ht < 3.25) return 'feed';
-      if (ht < 3.65) return 'release';
+      if (ht < 0.25) return 'lunge';
+      if (ht < 0.50) return 'seize';
+      if (ht < 1.75) return 'rip';
+      if (ht < 3.00) return 'feed';
+      if (ht < 3.40) return 'release';
       return 'done';
     }
 
@@ -2407,12 +2417,13 @@
         } else if (huntActive) {
           var grab = _tentRank[k] < NGRAB;
           var angW = (k / Math.max(1, tents.length)) * TWO_PI;
-          var wrapY = Math.cos(angW) * 0.22;
-          var wrapZ = Math.sin(angW) * 0.22;
+          var ripPull = huntPhaseName === 'rip' ? Math.sin(t * 14.5 + k * 2.15) * 0.34 : 0;
+          var wrapY = Math.cos(angW) * (0.22 + (huntPhaseName === 'rip' ? 0.16 : 0)) + ripPull * Math.cos(angW + 0.8);
+          var wrapZ = Math.sin(angW) * (0.22 + (huntPhaseName === 'rip' ? 0.16 : 0)) + ripPull * Math.sin(angW + 0.8);
           if (grab) {
-            tip.set(_preyL.x - 0.12, _preyL.y + wrapY, _preyL.z + wrapZ);
-            rate = huntPhaseName === 'lunge' ? 14 : 9;
-            splay = 0.72;
+            tip.set(_preyL.x - 0.12 + (huntPhaseName === 'rip' ? Math.cos(t * 11 + k) * 0.18 : 0), _preyL.y + wrapY, _preyL.z + wrapZ);
+            rate = (huntPhaseName === 'lunge' || huntPhaseName === 'rip') ? 16 : 10;
+            splay = huntPhaseName === 'rip' ? 0.88 : 0.72;
           } else if (huntPhaseName === 'lunge') {
             tip.copy(root).addScaledVector(_c.set(-1, 0, 0).addScaledVector(n, 0.35).normalize(), T.len * 0.8);
             rate = 16;
@@ -2557,7 +2568,7 @@
     var _gpSide = new V3();
     function updateGrapplers(t, dt, threatAmt, strikeAmt, huntPhaseName, coaxAmt) {
       var coax = coaxAmt || 0;
-      var huntGrab = hunt.on && (huntPhaseName === 'lunge' || huntPhaseName === 'seize' || huntPhaseName === 'carry' || huntPhaseName === 'feed');
+      var huntGrab = hunt.on && (huntPhaseName === 'lunge' || huntPhaseName === 'seize' || huntPhaseName === 'rip' || huntPhaseName === 'feed');
       for (var gi = 0; gi < grap.length; gi++) {
         var G = grap[gi];
         var n = G.n;
@@ -2582,7 +2593,16 @@
               P.clone().addScaledVector(_gpSide, 0.78).addScaledVector(_gpToP, -0.25),
               P.clone().addScaledVector(_gpSide, 0.74).addScaledVector(_gpToP, 0.25)
             ];
-            rate = 12;
+            rate = 14;
+          } else if (huntPhaseName === 'rip') {
+            var ripWave = Math.sin(t * 14.0 + gi * 2.094);
+            var wrenchOut = Math.max(0, ripWave);
+            tgt = [
+              G.root.clone().addScaledVector(_gpSide, 0.34 + wrenchOut * 0.32).addScaledVector(_gpToP, 0.22),
+              P.clone().addScaledVector(_gpSide, 0.36 + wrenchOut * 0.55).addScaledVector(_gpToP, -0.18 + ripWave * 0.16),
+              P.clone().addScaledVector(_gpSide, 0.08 + wrenchOut * 0.58).addScaledVector(_gpToP, 0.16 + ripWave * 0.22)
+            ];
+            rate = 26;
           } else {
             tgt = [
               G.root.clone().addScaledVector(_gpSide, 0.3).addScaledVector(_gpToP, 0.25),
@@ -2704,8 +2724,103 @@
     updateGrapplers(0, 0.016, 0, 0, '');
     updateSpikes(0, 0.25, 0);
 
+    // Measure exact anatomical metric envelope in meters (scaled by sizeScale)
+    var bMinX = tail.x, bMaxX = nose.x;
+    var bMinY = -0.2, bMaxY = 0.2;
+    var bMinZ = -0.2, bMaxZ = 0.2;
+    function expandBodyPt(px, py, pz, pad) {
+      var p = pad || 0;
+      if (px - p < bMinX) bMinX = px - p;
+      if (px + p > bMaxX) bMaxX = px + p;
+      if (py - p < bMinY) bMinY = py - p;
+      if (py + p > bMaxY) bMaxY = py + p;
+      if (pz - p < bMinZ) bMinZ = pz - p;
+      if (pz + p > bMaxZ) bMaxZ = pz + p;
+    }
+    for (var biM = 0; biM < ch.length; biM++) {
+      var ccM = ch[biM];
+      var rHullY = ccM.ry * (hasCage ? cageK : 1.04) * (1 + (ccM.sk || 0));
+      var rHullZ = ccM.rz * (hasCage ? cageK : 1.04) * (1 + (ccM.sk || 0));
+      expandBodyPt(ccM.x - ccM.rx, ccM.y - rHullY, ccM.z - rHullZ, 0.03);
+      expandBodyPt(ccM.x + ccM.rx, ccM.y + rHullY, ccM.z + rHullZ, 0.03);
+    }
+    for (var tiM = 0; tiM < tents.length; tiM++) {
+      var tPts = tents[tiM].pts;
+      for (var tpi = 0; tpi < tPts.length; tpi++) expandBodyPt(tPts[tpi].x, tPts[tpi].y, tPts[tpi].z, 0.05);
+    }
+    for (var fiM = 0; fiM < fins.length; fiM++) {
+      var fCols = fins[fiM].cols;
+      for (var fci = 0; fci < fCols.length; fci++) {
+        var fLast = fCols[fci][fCols[fci].length - 1];
+        expandBodyPt(fLast.x, fLast.y, fLast.z, 0.02);
+      }
+    }
+    for (var giM = 0; giM < grap.length; giM++) {
+      var gPts = grap[giM].pts;
+      for (var gpi = 0; gpi < gPts.length; gpi++) expandBodyPt(gPts[gpi].x, gPts[gpi].y, gPts[gpi].z, 0.06);
+    }
+    for (var fti = 0; fti < feet.length; fti++) {
+      expandBodyPt(feet[fti].x, feet[fti].y, feet[fti].z, 0.06);
+    }
+    var bodyAxisM = (nose.x - tail.x) * sizeScale;
+    var axisLengthM = (bMaxX - bMinX) * sizeScale;
+    var totalDiameterM = Math.max(bMaxY - bMinY, bMaxZ - bMinZ) * sizeScale;
+    var boundsOuter = {
+      xMin: -bMaxZ * sizeScale,
+      xMax: -bMinZ * sizeScale,
+      yMin: bMinY * sizeScale,
+      yMax: bMaxY * sizeScale,
+      zMin: bMinX * sizeScale,
+      zMax: bMaxX * sizeScale
+    };
+
     var moFlash = 0;
     var atkLevel = 0.2;
+    var kPhase = (seed % 100) * 0.01;
+    var smoothFreq = 0.52;
+    var tearAmt = 0;
+    var tearSeed = 0;
+
+    function setTorn(amt, phase) {
+      tearAmt = Math.min(1, Math.max(0, Number(amt) || 0));
+      tearSeed = Number(phase) || 0;
+      if (tearAmt > 0.001) {
+        deadFlag = true;
+      }
+      var idx = 0;
+      for (var ci = 0; ci < bodyGroup.children.length; ci++) {
+        var child = bodyGroup.children[ci];
+        if (child === crField || child === prey) continue;
+        if (!child.userData._tearInit) {
+          child.userData._tearInit = true;
+          child.userData._tearPos = child.position.clone();
+          var ang = (idx * 2.39996 + seed * 0.13) % TWO_PI;
+          var axTilt = ((idx % 5) - 2) * 0.35;
+          child.userData._tearDir = new V3(axTilt, Math.sin(ang), Math.cos(ang)).normalize();
+          child.userData._tearSpin = new V3(
+            Math.sin(ang * 1.7) * 0.85,
+            Math.cos(ang * 1.3) * 0.85,
+            Math.sin(ang * 0.9) * 0.85
+          );
+        }
+        var bPos = child.userData._tearPos;
+        if (tearAmt > 0.001) {
+          var spread = tearAmt * (0.28 + (idx % 4) * 0.24);
+          var shudder = Math.sin(tearSeed * 15.0 + idx * 1.9) * 0.06 * tearAmt * (1 - tearAmt * 0.5);
+          child.position.copy(bPos)
+            .addScaledVector(child.userData._tearDir, spread + shudder);
+          child.rotation.set(
+            child.userData._tearSpin.x * tearAmt,
+            child.userData._tearSpin.y * tearAmt,
+            child.userData._tearSpin.z * tearAmt
+          );
+        } else {
+          child.position.copy(bPos);
+          child.rotation.set(0, 0, 0);
+        }
+        idx += 1;
+      }
+    }
 
     function triggerAttack(localDir, showPrey) {
       if (deadFlag) return false;
@@ -2729,8 +2844,8 @@
     function update(dt, t, speed, yawRate, threatAmt, burstAmt, strikeAmt, camDist, animateDetail, coaxAmt) {
       var coax = Math.min(1, Math.max(0, coaxAmt || 0));
       U.time.value = t;
-      deadAmt += ((deadFlag ? 1 : 0) - deadAmt) * Math.min(1, dt * (deadFlag ? 2.4 : 1.6));
-      var lysDrive = Math.max(deadAmt, dissolveAmt);
+      deadAmt += ((deadFlag ? 1 : 0) - deadAmt) * Math.min(1, dt * (deadFlag ? 5.2 : 2.5));
+      var lysDrive = Math.max(deadAmt, Math.max(dissolveAmt, tearAmt * 0.95));
       U.lys.value = lysDrive;
       U.live.value = 1 - Math.min(1, lysDrive);
       if (dissolveAmt > 0.01) {
@@ -2739,10 +2854,12 @@
         bodyGroup.rotation.x = dissolveAmt * 0.7;
       } else {
         bodyGroup.scale.setScalar(1);
-        bodyGroup.rotation.x = 0;
+        var swimBank = Math.max(-0.22, Math.min(0.22, (yawRate || 0) * 0.14)) * (1 - deadAmt);
+        bodyGroup.rotation.x = swimBank;
       }
 
       var hPh = '';
+      var ripEnv = 0;
       if (hunt.on) {
         hunt.t += dt;
         hPh = huntPhase(hunt.t);
@@ -2753,63 +2870,69 @@
           hPh = '';
         } else {
           if (hPh === 'lunge') {
-            var lu = smoothstep(0, 0.45, hunt.t);
-            hunt.preyPos.copy(hunt.startPos).lerp(feedP, lu * 0.42);
+            var lu = smoothstep(0, 0.25, hunt.t);
+            hunt.preyPos.copy(hunt.startPos).lerp(feedP, lu * 0.45);
           } else if (hPh === 'seize') {
-            var su = smoothstep(0.45, 0.85, hunt.t);
-            hunt.preyPos.copy(hunt.startPos).lerp(feedP, 0.42 + su * 0.26);
-          } else if (hPh === 'carry') {
-            hunt.preyPos.lerp(feedP, Math.min(1, dt * 4.2));
+            var su = smoothstep(0.25, 0.50, hunt.t);
+            hunt.preyPos.copy(hunt.startPos).lerp(feedP, 0.45 + su * 0.3);
+          } else if (hPh === 'rip') {
+            ripEnv = Math.sin(smoothstep(0.50, 1.75, hunt.t) * Math.PI);
+            hunt.preyPos.lerp(feedP, Math.min(1, dt * 6.0));
+            hunt.preyPos.z += Math.sin(hunt.t * 14.5) * 0.08 * ripEnv;
           } else {
             hunt.preyPos.lerp(feedP, Math.min(1, dt * 8.0));
           }
           prey.position.copy(hunt.preyPos);
-          prey.rotation.x += dt * 0.85;
-          prey.rotation.y += dt * 0.45;
+          prey.rotation.x += dt * (hPh === 'rip' ? 3.2 : 0.85);
+          prey.rotation.y += dt * (hPh === 'rip' ? 2.4 : 0.45);
           U.cov.value = hPh === 'feed'
-            ? Math.min(1, (hunt.t - 1.55) / 1.15)
+            ? Math.min(1, (hunt.t - 1.75) / 1.1)
             : (hPh === 'release' ? 1 : 0);
           var pScale = hPh === 'feed'
-            ? Math.max(0.001, 1 - smoothstep(2.1, 3.25, hunt.t))
+            ? Math.max(0.001, 1 - smoothstep(2.05, 3.00, hunt.t))
             : (hPh === 'release' ? 0.001 : 1);
           prey.scale.setScalar(pScale);
-          if (hPh === 'lunge' || hPh === 'seize') moFlash = 1.0;
+          if (hPh === 'lunge' || hPh === 'seize' || hPh === 'rip') moFlash = 1.0;
         }
       }
 
-      var lungeActive = hunt.on && (hPh === 'lunge' || hPh === 'seize' || hPh === 'carry' || hPh === 'feed');
+      var lungeActive = hunt.on && (hPh === 'lunge' || hPh === 'seize' || hPh === 'rip' || hPh === 'feed');
       moFlash = Math.max(0, moFlash - dt * 2.2);
 
-      var bpm = lerp(48, 120, Math.min(1, threatAmt + coax * 0.3 + burstAmt * 0.6 + (lungeActive ? 0.8 : 0))) * (1 - deadAmt * 0.9);
-      U.beat.value = (U.beat.value + (dt * bpm) / 60) % 1000;
-      var ph = U.beat.value % 1;
-      var pulse = Math.min(1, ph / 0.06) * Math.exp(-ph * 4.5) * (1 - deadAmt);
+      // Smooth Kuramoto phase-oscillator chain (0.45-0.96 Hz) driving seamless magnetic dipole flux
+      var targetFreq = lerp(0.45, 0.96, Math.min(1, threatAmt * 0.75 + coax * 0.25 + burstAmt * 0.5 + (lungeActive ? 0.65 : 0))) * (1 - deadAmt * 0.88);
+      smoothFreq += (targetFreq - smoothFreq) * Math.min(1, dt * 1.8);
+      kPhase = (kPhase + dt * smoothFreq) % 1000;
+      U.beat.value = kPhase;
+      U.magPhase.value = kPhase * TWO_PI;
+      var pulse = (0.5 - 0.5 * Math.cos(kPhase * TWO_PI)) * (1 - deadAmt);
       U.moPulse.value = pulse;
-      U.moPh.value += dt * (0.45 + 1.6 * threatAmt + 1.1 * coax + 1.5 * burstAmt + (lungeActive ? 1.4 : 0)) * (1 - deadAmt);
+      U.moPh.value += dt * (0.45 + 1.4 * threatAmt + 1.0 * coax + 1.3 * burstAmt + (lungeActive ? 1.2 : 0)) * (1 - deadAmt);
       U.moK.value += (lerp(38, 66, Math.min(1, threatAmt + coax * 0.4 + (lungeActive ? 0.45 : 0))) - U.moK.value) * Math.min(1, dt * 2.5);
       U.moAmp.value = Math.min(1.2, lerp(0.5, 0.85, Math.max(threatAmt, coax * 0.85)) + moFlash * 0.45) * (1 - deadAmt);
 
       U.close.value = camDist < 5.5 ? smoothstep(5.5, 2.2, camDist) : 0;
       U.flut.value = Math.max(burstAmt * 0.85, lungeActive ? 0.45 : 0);
 
-      // Smooth fin spread & body upright pitch
+      // Smooth fin spread, body upright pitch & jaw-wrench shake during 'rip'
       var targetFin = deadFlag ? 0.02 : (hunt.on && hPh !== 'release' ? 0.0 : Math.max(finSetting, Math.max(threatAmt * 0.92, coax * 0.68, burstAmt * 0.65)));
       finSpread += (targetFin - finSpread) * Math.min(1, dt * (hunt.on ? 9 : 6));
-      var targetPitch = (pose === 'upright' && !deadFlag) ? PITCH * 0.72 : (hunt.on && hPh === 'lunge' ? -0.09 : 0);
+      var targetPitch = (pose === 'upright' && !deadFlag) ? PITCH * 0.72 : (hunt.on && hPh === 'lunge' ? -0.11 : 0);
       bodyPitch += (targetPitch - bodyPitch) * Math.min(1, dt * 5);
-      bodyGroup.rotation.z = bodyPitch;
+      bodyGroup.rotation.z = bodyPitch + Math.sin(hunt.t * 11.0) * 0.08 * ripEnv;
+      bodyGroup.rotation.y = -Math.PI / 2 + Math.sin(hunt.t * 15.0) * 0.16 * ripEnv;
 
       // Update muscle contraction array
       for (var mi = 0; mi < 32; mi++) {
         U.act.value[mi] = (0.18 + 0.35 * Math.min(1, speed / 8) + 0.4 * threatAmt + 0.28 * coax + (lungeActive ? 0.45 : 0) + 0.3 * Math.sin(t * 2.5 + mi * 0.7)) * (1 - deadAmt);
       }
 
-      // Time-varying propagating magnetic dipole field lines (retarded radial phase + conductive attenuation)
+      // Smooth magnetic dipole flux lines
       var magVal = shared.uMag.value;
       if (magVal > 0.01) {
         crField.visible = true;
         crFieldMat.uniforms.uCoax.value = coax;
-        crFieldMat.uniforms.uOpacity.value = magVal * (isHero ? 0.68 : 0.40);
+        crFieldMat.uniforms.uOpacity.value = magVal * (isHero ? 0.68 : 0.42) * (1 - deadAmt * 0.78);
       } else {
         crField.visible = false;
       }
@@ -2825,13 +2948,13 @@
         updateSpikes(t, atkLevel, threatAmt);
       }
 
-      void yawRate;
       return pulse;
     }
 
     function setPose(nextPose) {
       pose = nextPose || 'swim';
       deadFlag = pose === 'dead';
+      if (!deadFlag && tearAmt > 0) setTorn(0, 0);
     }
 
     function setDissolve(val) {
@@ -2876,6 +2999,10 @@
         planLabel: Genome.PLAN_MAP[arch] || arch,
         nChambers: nCh,
         hitRadius: creatureHitRadius,
+        axisLengthM: axisLengthM,
+        bodyAxisM: bodyAxisM,
+        totalDiameterM: totalDiameterM,
+        boundsOuter: boundsOuter,
         heatLevel: heatLevel,
         magFreq: magFreq,
         upMin: upMin
@@ -2883,6 +3010,7 @@
       triggerAttack: triggerAttack,
       isAttacking: function () { return hunt.on; },
       getAttackPhase: function () { return hunt.on ? huntPhase(hunt.t) : ''; },
+      setTorn: setTorn,
       update: update,
       setPose: setPose,
       setDissolve: setDissolve,

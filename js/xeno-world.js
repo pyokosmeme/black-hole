@@ -44,6 +44,7 @@
     var isVoronoi = !!opts.isVoronoi;
     var isWorm = !!opts.isWorm;
     var isKelp = !!opts.isKelp;
+    var kelpH = opts.kelpH || 0.72;
     var defaultJ = opts.poreScale || 4.2;
 
     mat.onBeforeCompile = function (sh) {
@@ -82,7 +83,7 @@
       } else if (isKelp) {
         sh.fragmentShader = sh.fragmentShader.replace(
           '#include <color_fragment>',
-          '#include <color_fragment>\nfloat _kh=clamp(vXrLocalP.y/8.5,0.0,1.0);\nvec3 _kcol=mix(vec3(0.48,0.27,0.07),vec3(0.62,0.40,0.11),_kh);\nfloat _kseg=smoothstep(0.09,0.0,abs(fract(_kh*10.0)-0.5));\ndiffuseColor.rgb=mix(_kcol,vec3(0.18,0.11,0.03),_kseg*0.72);'
+          '#include <color_fragment>\nfloat _kh=clamp(vXrLocalP.y/' + kelpH.toFixed(2) + ',0.0,1.0);\nvec3 _kcol=mix(vec3(0.48,0.27,0.07),vec3(0.68,0.44,0.12),_kh);\nfloat _kseg=smoothstep(0.09,0.0,abs(fract(_kh*8.0)-0.5));\ndiffuseColor.rgb=mix(_kcol,vec3(0.18,0.11,0.03),_kseg*0.76);'
         );
       } else if (isWorm) {
         sh.fragmentShader = sh.fragmentShader.replace(
@@ -113,8 +114,8 @@
         '  }',
         '  if(uMag>0.001){',
         '    float _m=' + baseMag.toFixed(3) + '*_att;',
-        isShell ? 'float _vein=smoothstep(0.92,0.99,abs(sin(vXrWorldP.x*0.055+vXrWorldP.y*0.045)*cos(vXrWorldP.z*0.055)));_m=max(_m,_vein*(0.52+0.34*uPulse)*_att);' : '',
-        isTendril ? '_m=(0.62+0.44*sin(vXrWorldP.y*0.48-uTime*4.2+uPulse*2.4))*max(0.22,_att*1.8);' : '',
+        isShell ? 'float _vein=smoothstep(0.92,0.99,abs(sin(vXrWorldP.x*0.055+vXrWorldP.y*0.045)*cos(vXrWorldP.z*0.055)));_m=max(_m,_vein*(0.56+0.26*uPulse)*_att);' : '',
+        isTendril ? '_m=(0.64+0.32*sin(vXrWorldP.y*0.42-uTime*1.35+uPulse*1.2))*max(0.24,_att*1.8);' : '',
         isPort ? '_m=0.46*_att;' : '',
         isJelly ? '_m=' + baseMag.toFixed(3) + '*(0.65+0.45*uPulse)*_att;' : '',
         '    _wc=mix(_wc,w_magCol(_m),uMag);',
@@ -129,7 +130,7 @@
       return 'xr_w4_' + baseHeat + '_' + baseMag +
         (isVent ? 'v' : '') + (isShell ? 's' : '') + (isPort ? 'p' : '') +
         (isIce ? 'i' : '') + (isTendril ? 't' : '') + (isJelly ? 'j' : '') +
-        (isKelp ? 'k' : '') + (isWorm ? 'w' : '') +
+        (isKelp ? ('k' + kelpH.toFixed(2)) : '') + (isWorm ? 'w' : '') +
         (isVoronoi ? ('r' + defaultJ) : '');
     };
     return mat;
@@ -533,6 +534,8 @@
     var strikeRing = createShockwaveRing(THREE, scene);
 
     var jetSystem = createJetExhaust(THREE, scene, shared);
+    var debrisSystem = createDebrisBurst(THREE, scene, shared);
+    var studioScale = createStudioScaleHelper(THREE, scene);
     var jetEmitList = [];
 
     var huntedTotal = 0;
@@ -582,6 +585,10 @@
       applyCreatureFlags();
       playerCreature.group.position.copy(playerPos);
       scene.add(playerCreature.group);
+      if (studioScale) {
+        studioScale.updateFromTraits(playerCreature.traits);
+        studioScale.setVisible(playmode === 'creator');
+      }
       syncCreatorInputs(keepNameInput);
     }
 
@@ -739,18 +746,20 @@
         fwdVec.set(0, 0, 1).applyEuler(eulerTmp).normalize();
         rightVec.crossVectors(UPV, fwdVec).normalize();
         attackCam.side = rightVec.dot(playerPos) > 0 ? -1 : 1;
-        attackCam.dur = 2.55;
-        attackCam.timer = 2.55;
+        attackCam.dur = 3.1;
+        attackCam.timer = 3.1;
 
         var jawTarget = tmpVec.subVectors(targetPos, playerPos).normalize().multiplyScalar(2.05).add(playerPos).clone();
         if (aimed.kind === 'quarry' && aimed.quarry) {
           captureQuarry(aimed.quarry);
         } else if (aimed.kind === 'jelly' && env && env.captureJellyByIndex) {
           env.captureJellyByIndex(aimed.id, jawTarget);
+          if (debrisSystem) debrisSystem.emit(targetPos, 24, true);
           huntedTotal += 1;
           stage.setAttribute('data-hunted', String(huntedTotal));
         } else if (aimed.kind === 'worm' && env && env.captureWormByIndex) {
           env.captureWormByIndex(aimed.id, jawTarget);
+          if (debrisSystem) debrisSystem.emit(targetPos, 20, true);
           huntedTotal += 1;
           stage.setAttribute('data-hunted', String(huntedTotal));
         }
@@ -790,11 +799,13 @@
       q.alive = false;
       q.dying = true;
       q.deathTimer = 0;
-      q.deathDur = 2.45;
+      q.deathDur = 3.1;
+      q.lastSpill = 0;
       q.seizeOffset = 1.95 + (q.hitRadius || 1.2) * 0.35;
       if (q.creature) {
         q.creature.setPose('dead');
       }
+      if (debrisSystem) debrisSystem.emit(q.pos, 32, false);
       dyingQuarries.push(q);
       huntedTotal += 1;
       waveCleared += 1;
@@ -883,6 +894,13 @@
         camera.position.set(playerPos.x + 3.6, playerPos.y + 1.25, playerPos.z + 2.8);
       }
 
+      if (studioScale) {
+        studioScale.setVisible(!isHunt);
+        if (!isHunt && playerCreature) {
+          studioScale.updateFromTraits(playerCreature.traits);
+          studioScale.syncPose(playerPos, playerCreature.group.quaternion);
+        }
+      }
       if (global.MapWindow) global.MapWindow.refresh();
       updateHudReadouts(playerVel.length(), smoothedFps || 60);
     }
@@ -914,6 +932,7 @@
 
     // ---------- DOM Bindings (Creator + Vault + HUD + Twin Mobile Pads)
     var hudHunt = document.getElementById('hud-hunt');
+    var hudScale = document.getElementById('hud-scale');
     var hudTrg = document.getElementById('hud-trg');
     var hudSpeed = document.getElementById('hud-speed');
     var seedBadge = document.getElementById('seed-val');
@@ -1418,7 +1437,7 @@
 
       if (env.setTrueAmbient) env.setTrueAmbient(trueAmbient, fv);
       if (env.fieldMat.uniforms) {
-        env.fieldMat.uniforms.uOpacity.value = (0.56 + 0.34 * shared.uPulse.value) * magW;
+        env.fieldMat.uniforms.uOpacity.value = (0.62 + 0.24 * shared.uPulse.value) * magW;
       }
       env.plumeMat.opacity = (trueAmbient ? 0.18 : 0.26) * fv + 0.72 * irW;
     }
@@ -1447,6 +1466,9 @@
         hudHunt.textContent = playmode === 'creator'
           ? 'STUDIO BAY · #' + currentGenome.seed
           : 'HUNT ' + String(waveCleared).padStart(2, '0') + '/' + String(QUARRY_COUNT).padStart(2, '0') + ' · W' + waveNumber;
+      }
+      if (hudScale && playerCreature && playerCreature.traits.axisLengthM) {
+        hudScale.textContent = 'AXIAL ' + playerCreature.traits.axisLengthM.toFixed(2) + 'M · DIA ' + playerCreature.traits.totalDiameterM.toFixed(2) + 'M';
       }
       if (hudTrg) {
         if (currentAimTarget) {
@@ -1614,9 +1636,9 @@
           var atkOut = attackCam.timer < 0.45 ? (attackCam.timer / 0.45) : 1;
           var sideAlpha = atkIn * atkOut;
           tmpVec.copy(playerPos)
-            .addScaledVector(rightVec, attackCam.side * 6.8)
-            .addScaledVector(fwdVec, 1.45)
-            .addScaledVector(UPV, 1.05);
+            .addScaledVector(rightVec, attackCam.side * 7.8)
+            .addScaledVector(fwdVec, 1.35)
+            .addScaledVector(UPV, 1.15);
           if (env && env.clampToDome) env.clampToDome(tmpVec, 5.2);
           camera.position.lerp(tmpVec, Math.min(1, dt * (7.5 * sideAlpha + 2.2)));
         } else if (!isOrbitDragging) {
@@ -1665,6 +1687,9 @@
         playerCreature.group.quaternion.setFromEuler(eulerTmp);
         var pPulse = playerCreature.update(dt, simTime, speed, yawRate, threatAmt, burstAmt, 0, camDist, true, coaxAmt);
         shared.uPulse.value = pPulse;
+        if (studioScale && playmode === 'creator') {
+          studioScale.syncPose(playerPos, playerCreature.group.quaternion);
+        }
 
         if (!reducedMotion && playmode === 'hunt' && (burstAmt > 0.05 || speed > 3.0)) {
           jetEmitAcc += dt * (burstAmt > 0.05 ? 60 : 18);
@@ -1756,22 +1781,32 @@
 
         q.creature.group.position.copy(q.pos);
         q.creature.group.lookAt(q.pos.x + q.vel.x, q.pos.y + q.vel.y, q.pos.z + q.vel.z);
-        q.creature.update(dt, simTime, q.vel.length(), 0, q.threat, 0, 0, distToPlayer, distToPlayer < 48, q.coax);
+        var qTurn = q.turnBias + Math.sin(simTime * 0.4 + q.id) * 0.35;
+        q.creature.update(dt, simTime, q.vel.length(), qTurn, q.threat, q.state === 'flee' ? 0.6 : 0, 0, distToPlayer, distToPlayer < 48, q.coax);
       }
 
-      // Update dying & dissolving quarry specimens cleanly (limp -> silicate lysing -> disintegrate)
+      // Update dying & torn-apart quarry specimens (seize -> violent wrench & split -> heteropoly blue bleed -> disintegrate)
       for (var di = dyingQuarries.length - 1; di >= 0; di--) {
         var dq = dyingQuarries[di];
         dq.deathTimer += dt;
         var dFrac = Math.min(1, dq.deathTimer / dq.deathDur);
-        if (dq.deathTimer < 0.72) {
-          tmpVec.copy(playerPos).addScaledVector(fwdVec, dq.seizeOffset || 2.1);
-          dq.pos.lerp(tmpVec, Math.min(1, dt * 6.5));
+        if (dq.deathTimer < 1.75) {
+          var wrench = dq.deathTimer >= 0.28 ? Math.sin(dq.deathTimer * 15.0) * 0.28 : 0;
+          tmpVec.copy(playerPos)
+            .addScaledVector(fwdVec, dq.seizeOffset || 2.1)
+            .addScaledVector(rightVec, wrench);
+          dq.pos.lerp(tmpVec, Math.min(1, dt * 8.5));
+          if (dq.deathTimer >= 0.28 && dq.deathTimer - (dq.lastSpill || 0) >= 0.22 && debrisSystem) {
+            dq.lastSpill = dq.deathTimer;
+            debrisSystem.emit(dq.pos, 10, false);
+          }
         } else {
-          dq.pos.y -= dt * 0.42;
+          dq.pos.y -= dt * 0.48;
         }
         if (dq.creature) {
-          var lysP = dFrac > 0.14 ? Math.min(1, (dFrac - 0.14) / 0.86) : 0;
+          var tearP = dq.deathTimer >= 0.28 ? Math.min(1, (dq.deathTimer - 0.28) / 1.35) : 0;
+          var lysP = dFrac > 0.56 ? Math.min(1, (dFrac - 0.56) / 0.44) : 0;
+          if (dq.creature.setTorn) dq.creature.setTorn(tearP, simTime);
           dq.creature.setDissolve(lysP);
           dq.creature.group.position.copy(dq.pos);
           dq.creature.update(dt, simTime, 0, 0, 0, 0, 0, 6, true, 0);
@@ -1788,6 +1823,7 @@
 
       env.update(dt, simTime);
       jetSystem.update(dt);
+      if (debrisSystem) debrisSystem.update(dt);
       strikeRing.update(dt);
 
       uiTimer += dt;
@@ -1892,6 +1928,9 @@
           arch: playerCreature ? playerCreature.traits.arch : (currentGenome.P.arch || ''),
           nChambers: playerCreature ? playerCreature.traits.nChambers : 0,
           hitRadius: playerCreature ? playerCreature.traits.hitRadius : 0,
+          axisLengthM: playerCreature ? playerCreature.traits.axisLengthM : 0,
+          totalDiameterM: playerCreature ? playerCreature.traits.totalDiameterM : 0,
+          studioScaleVisible: studioScale ? studioScale.isVisible() : false,
           seed: currentGenome.seed,
           code: Genome.encode(currentGenome)
         };
@@ -2009,6 +2048,244 @@
           geo.attributes.position.needsUpdate = true;
           geo.attributes.age.needsUpdate = true;
         }
+      }
+    };
+  }
+
+  function createDebrisBurst(THREE, scene, shared) {
+    var MAXD = 320;
+    var pos = new Float32Array(MAXD * 3);
+    var vel = new Float32Array(MAXD * 3);
+    var col = new Float32Array(MAXD * 3);
+    var age = new Float32Array(MAXD).fill(99);
+    var head = 0;
+
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('age', new THREE.BufferAttribute(age, 1));
+
+    var mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      vertexColors: true,
+      uniforms: { uIR: shared.uIR, uMag: shared.uMag },
+      vertexShader: [
+        'attribute float age;varying float vA;varying vec3 vC;',
+        'void main(){vA=age;vC=color;vec4 mv=modelViewMatrix*vec4(position,1.0);gl_Position=projectionMatrix*mv;',
+        'gl_PointSize=age>2.6?0.0:(22.0+18.0*sin(min(1.0,age)*3.14159))/max(1.0,-mv.z);}'
+      ].join('\n'),
+      fragmentShader: [
+        'uniform float uIR;uniform float uMag;varying float vA;varying vec3 vC;',
+        'void main(){if(vA>2.6)discard;float d=length(gl_PointCoord-0.5);if(d>0.5)discard;',
+        'float a=smoothstep(0.5,0.12,d)*(1.0-vA/2.6)*0.86;',
+        'vec3 c=mix(vC,vec3(1.0,0.6,0.2),uIR*0.7);c=mix(c,vec3(0.3,0.95,1.0),uMag*0.7);',
+        'gl_FragColor=vec4(c,a);}'
+      ].join('\n')
+    });
+
+    var pts = new THREE.Points(geo, mat);
+    pts.frustumCulled = false;
+    scene.add(pts);
+
+    return {
+      emit: function (origin, count, isJelly) {
+        for (var i = 0; i < count; i++) {
+          var idx = head;
+          head = (head + 1) % MAXD;
+          age[idx] = Math.random() * 0.08;
+          pos[idx * 3] = origin.x + (Math.random() - 0.5) * 0.45;
+          pos[idx * 3 + 1] = origin.y + (Math.random() - 0.5) * 0.45;
+          pos[idx * 3 + 2] = origin.z + (Math.random() - 0.5) * 0.45;
+          var spd = 1.4 + Math.random() * 3.2;
+          var th = Math.random() * TWO_PI;
+          var ph = Math.acos(2 * Math.random() - 1);
+          vel[idx * 3] = Math.sin(ph) * Math.cos(th) * spd;
+          vel[idx * 3 + 1] = Math.cos(ph) * spd * 0.8 + 0.15;
+          vel[idx * 3 + 2] = Math.sin(ph) * Math.sin(th) * spd;
+          if (isJelly) {
+            col[idx * 3] = 0.86; col[idx * 3 + 1] = 0.72; col[idx * 3 + 2] = 0.24;
+          } else if (i % 3 === 0) {
+            // Clotted matte ferro-plasma charcoal-grey chunk
+            col[idx * 3] = 0.26; col[idx * 3 + 1] = 0.27; col[idx * 3 + 2] = 0.29;
+          } else {
+            // Reduced heteropoly molybdenum blue muscle bleed
+            col[idx * 3] = 0.09; col[idx * 3 + 1] = 0.34; col[idx * 3 + 2] = 0.92;
+          }
+        }
+        geo.attributes.position.needsUpdate = true;
+        geo.attributes.color.needsUpdate = true;
+        geo.attributes.age.needsUpdate = true;
+      },
+      update: function (dt) {
+        var dirty = false;
+        for (var i = 0; i < MAXD; i++) {
+          if (age[i] > 2.6) continue;
+          dirty = true;
+          age[i] += dt;
+          var k = i * 3;
+          vel[k] *= Math.exp(-1.9 * dt);
+          vel[k + 1] = vel[k + 1] * Math.exp(-1.9 * dt) - 0.18 * dt;
+          vel[k + 2] *= Math.exp(-1.9 * dt);
+          pos[k] += vel[k] * dt;
+          pos[k + 1] += vel[k + 1] * dt;
+          pos[k + 2] += vel[k + 2] * dt;
+        }
+        if (dirty) {
+          geo.attributes.position.needsUpdate = true;
+          geo.attributes.age.needsUpdate = true;
+        }
+      }
+    };
+  }
+
+  function createStudioScaleHelper(THREE, scene) {
+    var root = new THREE.Group();
+    root.visible = false;
+    scene.add(root);
+
+    function makeBadgeSprite(text, accentHex, bgRgba) {
+      var canvas = document.createElement('canvas');
+      canvas.width = 280;
+      canvas.height = 68;
+      var ctx = canvas.getContext('2d');
+      ctx.fillStyle = bgRgba || 'rgba(4, 12, 24, 0.86)';
+      ctx.fillRect(2, 2, 276, 64);
+      ctx.strokeStyle = accentHex;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(3, 3, 274, 62);
+      ctx.fillStyle = accentHex;
+      ctx.font = 'bold 26px "Share Tech Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, 140, 35);
+      var tex = new THREE.CanvasTexture(canvas);
+      var mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+      var spr = new THREE.Sprite(mat);
+      spr.scale.set(1.15, 0.28, 1);
+      spr.renderOrder = 12;
+      return spr;
+    }
+
+    var axisMat = new THREE.LineBasicMaterial({ color: 0x00ffff, transparent: true, opacity: 0.92, depthTest: false });
+    var diaMat = new THREE.LineBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.88, depthTest: false });
+    var gridMat = new THREE.LineBasicMaterial({ color: 0x1e6078, transparent: true, opacity: 0.48, depthWrite: false });
+
+    var axisLines = null;
+    var diaLines = null;
+    var axisSprite = null;
+    var diaSprite = null;
+
+    function clearCurrent() {
+      while (root.children.length) {
+        var ch = root.children.pop();
+        if (ch.geometry) ch.geometry.dispose();
+        if (ch.material && ch.material.map) {
+          ch.material.map.dispose();
+          ch.material.dispose();
+        }
+      }
+      axisLines = null;
+      diaLines = null;
+      axisSprite = null;
+      diaSprite = null;
+    }
+
+    function updateFromTraits(traits) {
+      clearCurrent();
+      if (!traits || !traits.boundsOuter) return;
+      var b = traits.boundsOuter;
+      var z0 = b.zMin;
+      var z1 = b.zMax;
+      var axLen = Math.max(0.2, traits.axisLengthM || (z1 - z0));
+      var dia = Math.max(0.2, traits.totalDiameterM || Math.max(b.yMax - b.yMin, b.xMax - b.xMin));
+      var rad = dia * 0.5;
+      var yBase = b.yMin - 0.24;
+      var xRail = b.xMin - 0.38;
+
+      // 1. Cyan Axial Caliper along Z (tail -> snout, camera-left clear of right drawer) with 0.5m / 1.0m graduation ticks
+      var axPts = [
+        xRail, yBase, z0, xRail, yBase, z1,
+        xRail - 0.14, yBase, z0, xRail + 0.22, yBase, z0,
+        xRail - 0.14, yBase, z1, xRail + 0.22, yBase, z1,
+        0, yBase, z0, xRail, yBase, z0,
+        0, yBase, z1, xRail, yBase, z1
+      ];
+      var tickStep = 0.5;
+      var steps = Math.floor(axLen / tickStep);
+      for (var s = 1; s <= steps; s++) {
+        var tz = z0 + s * tickStep;
+        if (tz >= z1 - 0.08) break;
+        var major = s % 2 === 0;
+        var tW = major ? 0.15 : 0.075;
+        axPts.push(xRail, yBase, tz, xRail - tW, yBase + tW * 0.35, tz);
+      }
+      var axGeo = new THREE.BufferGeometry();
+      axGeo.setAttribute('position', new THREE.Float32BufferAttribute(axPts, 3));
+      axisLines = new THREE.LineSegments(axGeo, axisMat);
+      axisLines.renderOrder = 10;
+      root.add(axisLines);
+
+      // 2. Amber Total Diameter Ring + Vertical & Lateral Calipers at mid-body
+      var zMid = (z0 + z1) * 0.5;
+      var diaPts = [
+        -rad, b.yMax + 0.24, zMid, rad, b.yMax + 0.24, zMid,
+        -rad, b.yMax + 0.12, zMid, -rad, b.yMax + 0.34, zMid,
+        rad, b.yMax + 0.12, zMid, rad, b.yMax + 0.34, zMid,
+        b.xMin - 0.32, b.yMin, zMid, b.xMin - 0.32, b.yMin + dia, zMid,
+        b.xMin - 0.42, b.yMin, zMid, b.xMin - 0.18, b.yMin, zMid,
+        b.xMin - 0.42, b.yMin + dia, zMid, b.xMin - 0.18, b.yMin + dia, zMid
+      ];
+      var ringSegs = 48;
+      var yCtr = (b.yMin + b.yMax) * 0.5;
+      for (var ri = 0; ri < ringSegs; ri++) {
+        var a0 = (ri / ringSegs) * TWO_PI;
+        var a1 = ((ri + 1) / ringSegs) * TWO_PI;
+        if (ri % 2 === 0) {
+          diaPts.push(
+            Math.cos(a0) * rad, yCtr + Math.sin(a0) * rad, zMid,
+            Math.cos(a1) * rad, yCtr + Math.sin(a1) * rad, zMid
+          );
+        }
+      }
+      var diaGeo = new THREE.BufferGeometry();
+      diaGeo.setAttribute('position', new THREE.Float32BufferAttribute(diaPts, 3));
+      diaLines = new THREE.LineSegments(diaGeo, diaMat);
+      diaLines.renderOrder = 10;
+      root.add(diaLines);
+
+      // 3. Subtle 1m Reference Floor Cage Grid under specimen
+      var gHalf = Math.ceil(Math.max(axLen, dia) * 0.65);
+      var gridPts = [];
+      for (var gx = -gHalf; gx <= gHalf; gx += 1) {
+        gridPts.push(gx, yBase - 0.04, zMid - gHalf, gx, yBase - 0.04, zMid + gHalf);
+        gridPts.push(-gHalf, yBase - 0.04, zMid + gx, gHalf, yBase - 0.04, zMid + gx);
+      }
+      var gGeo = new THREE.BufferGeometry();
+      gGeo.setAttribute('position', new THREE.Float32BufferAttribute(gridPts, 3));
+      var gMesh = new THREE.LineSegments(gGeo, gridMat);
+      root.add(gMesh);
+
+      axisSprite = makeBadgeSprite('AXIAL ' + axLen.toFixed(2) + ' m', '#00ffff', 'rgba(2, 10, 22, 0.88)');
+      axisSprite.position.set(xRail - 0.45, yBase + 0.18, zMid);
+      root.add(axisSprite);
+
+      diaSprite = makeBadgeSprite('DIA ' + dia.toFixed(2) + ' m', '#ffb347', 'rgba(18, 10, 4, 0.88)');
+      diaSprite.position.set(-rad * 0.18, b.yMax + 0.52, zMid);
+      root.add(diaSprite);
+    }
+
+    return {
+      updateFromTraits: updateFromTraits,
+      syncPose: function (pos, quat) {
+        root.position.copy(pos);
+        if (quat) root.quaternion.copy(quat);
+      },
+      setVisible: function (vis) {
+        root.visible = !!vis;
+      },
+      isVisible: function () {
+        return root.visible;
       }
     };
   }
@@ -2243,48 +2520,96 @@
     };
     scene.add(new THREE.Points(plumeGeo, plumeMat));
 
-    // 4. GPU-Swaying Amber-Ochre Hydrothermal Tubeworm Colony (2600 segmented stalks across 152m basin)
-    var kelpCount = 2600;
-    var kelpGeo = new THREE.CylinderGeometry(0.032, 0.135, 8.5, 5, 6);
-    kelpGeo.translate(0, 4.25, 0);
+    // 4. GPU-Swaying Sulfur Kelp Ribbons (0.35-0.95m amber ribbons with S8 nodes) + Vent Tubeworms (1.5-4.0m)
+    var kelpCount = 2000;
+    var kelpGeo = new THREE.PlaneGeometry(0.11, 0.72, 1, 6);
+    kelpGeo.translate(0, 0.36, 0);
+    var kpAttr = kelpGeo.attributes.position;
+    for (var kpi = 0; kpi < kpAttr.count; kpi++) {
+      var ky = kpAttr.getY(kpi);
+      var kFrac = ky / 0.72;
+      kpAttr.setZ(kpi, Math.sin(kFrac * Math.PI * 3.0) * 0.045);
+      kpAttr.setX(kpi, kpAttr.getX(kpi) * (1.0 - 0.55 * kFrac) * (1.0 + 0.25 * Math.sin(kFrac * Math.PI * 5.0)));
+    }
     kelpGeo.computeVertexNormals();
     var kelpAK = new Float32Array(kelpCount * 3);
     kelpGeo.setAttribute('aK', new THREE.InstancedBufferAttribute(kelpAK, 3));
 
     var kelpMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
-      color: 0x8a5418,
+      color: 0xb06e1e,
       emissive: 0x1a0c02,
-      roughness: 0.68
-    }), shared, { heat: 0.24, mag: 0.18, isKelp: true });
+      roughness: 0.62,
+      side: THREE.DoubleSide
+    }), shared, { heat: 0.24, mag: 0.18, isKelp: true, kelpH: 0.72 });
     var origKelpCompile = kelpMat.onBeforeCompile;
     kelpMat.onBeforeCompile = function (sh) {
       origKelpCompile(sh);
       sh.vertexShader = 'uniform float uTime;\nattribute vec3 aK;\n' + sh.vertexShader.replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nfloat hFrac=clamp(position.y/8.5,0.0,1.0);\nvec3 iPos=vec3(0.0);\n#ifdef USE_INSTANCING\niPos=vec3(instanceMatrix[3][0],instanceMatrix[3][1],instanceMatrix[3][2]);\n#endif\ntransformed.x+=sin(uTime*aK.y+aK.x+iPos.x*0.09+hFrac*2.6)*hFrac*aK.z;\ntransformed.z+=cos(uTime*aK.y*0.85+aK.x+iPos.z*0.09+hFrac*2.2)*hFrac*aK.z*0.85;\n'
+        '#include <begin_vertex>\nfloat hFrac=clamp(position.y/0.72,0.0,1.0);\nvec3 iPos=vec3(0.0);\n#ifdef USE_INSTANCING\niPos=vec3(instanceMatrix[3][0],instanceMatrix[3][1],instanceMatrix[3][2]);\n#endif\ntransformed.x+=sin(uTime*aK.y+aK.x+iPos.x*0.14+hFrac*3.2)*hFrac*aK.z*0.24;\ntransformed.z+=cos(uTime*aK.y*0.85+aK.x+iPos.z*0.14+hFrac*2.6)*hFrac*aK.z*0.2;\n'
       );
     };
-    kelpMat.customProgramCacheKey = function () { return 'xr_w4_tubeworms'; };
+    kelpMat.customProgramCacheKey = function () { return 'xr_w5_sulfur_kelp'; };
     var kelpMesh = new THREE.InstancedMesh(kelpGeo, kelpMat, kelpCount);
     var kd = new THREE.Object3D();
     for (var ki = 0; ki < kelpCount; ki++) {
       var ka = rng() * TWO_PI;
-      var kr = 8 + Math.sqrt(rng()) * 124;
+      var kr = 6 + Math.sqrt(rng()) * 118;
       var kx = Math.cos(ka) * kr;
       var kz = Math.sin(ka) * kr;
-      kd.position.set(kx, floorHeight(kx, kz) - 0.35, kz);
+      kd.position.set(kx, floorHeight(kx, kz) - 0.08, kz);
       kd.rotation.set(0, rng() * TWO_PI, 0);
-      var ks = 0.65 + rng() * 1.45;
-      kd.scale.set(ks, ks * (0.75 + rng() * 0.95), ks);
+      var ks = 0.55 + rng() * 0.85;
+      kd.scale.set(ks, ks * (0.75 + rng() * 0.7), ks);
       kd.updateMatrix();
       kelpMesh.setMatrixAt(ki, kd.matrix);
       kelpAK[ki * 3] = rng() * TWO_PI;
-      kelpAK[ki * 3 + 1] = 1.1 + rng() * 0.9;
-      kelpAK[ki * 3 + 2] = 0.8 + rng() * 1.05;
+      kelpAK[ki * 3 + 1] = 1.15 + rng() * 0.85;
+      kelpAK[ki * 3 + 2] = 0.75 + rng() * 0.9;
     }
     scene.add(kelpMesh);
 
-    // 5. Recursive Spiral Thiosulfate Crystal Twigs (1 instanced draw call)
+    // Vent-clustered chitinous hydrothermal tubeworm colonies (1.5-4.0m stalks with amber plumes)
+    var tubeCount = 420;
+    var tubeGeo = new THREE.CylinderGeometry(0.028, 0.082, 2.4, 5, 5);
+    tubeGeo.translate(0, 1.2, 0);
+    tubeGeo.computeVertexNormals();
+    var tubeAK = new Float32Array(tubeCount * 3);
+    tubeGeo.setAttribute('aK', new THREE.InstancedBufferAttribute(tubeAK, 3));
+    var tubeMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
+      color: 0x73491c,
+      emissive: 0x160a02,
+      roughness: 0.72
+    }), shared, { heat: 0.34, mag: 0.22, isKelp: true, kelpH: 2.4 });
+    var origTubeCompile = tubeMat.onBeforeCompile;
+    tubeMat.onBeforeCompile = function (sh) {
+      origTubeCompile(sh);
+      sh.vertexShader = 'uniform float uTime;\nattribute vec3 aK;\n' + sh.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nfloat hFrac=clamp(position.y/2.4,0.0,1.0);\ntransformed.x+=sin(uTime*aK.y+aK.x+hFrac*2.2)*hFrac*aK.z*0.32;\ntransformed.z+=cos(uTime*aK.y*0.8+aK.x+hFrac*2.0)*hFrac*aK.z*0.28;\n'
+      );
+    };
+    tubeMat.customProgramCacheKey = function () { return 'xr_w5_tubeworms'; };
+    var tubeMesh = new THREE.InstancedMesh(tubeGeo, tubeMat, tubeCount);
+    for (var tbi = 0; tbi < tubeCount; tbi++) {
+      var tvA = vents[tbi % vents.length];
+      var tba = rng() * TWO_PI;
+      var tbr = 3.8 + rng() * 7.5;
+      var tbx = tvA.x + Math.cos(tba) * tbr;
+      var tbz = tvA.z + Math.sin(tba) * tbr;
+      kd.position.set(tbx, floorHeight(tbx, tbz) - 0.18, tbz);
+      kd.rotation.set(Math.sin(tba) * 0.14, rng() * TWO_PI, -Math.cos(tba) * 0.14);
+      var tbs = 0.65 + rng() * 0.95;
+      kd.scale.set(tbs, tbs * (0.7 + rng() * 0.85), tbs);
+      kd.updateMatrix();
+      tubeMesh.setMatrixAt(tbi, kd.matrix);
+      tubeAK[tbi * 3] = rng() * TWO_PI;
+      tubeAK[tbi * 3 + 1] = 0.9 + rng() * 0.7;
+      tubeAK[tbi * 3 + 2] = 0.6 + rng() * 0.7;
+    }
+    scene.add(tubeMesh);
+
+    // 5. Delicate Recursive Spiral Thiosulfate Crystal Twigs (0.4-1.3m crystalline frost clusters)
     var twigParts = [];
     function addTwigBranch(origin, dir, len, rad, depth) {
       var g = new THREE.ConeGeometry(rad, len, 5);
@@ -2299,34 +2624,34 @@
       var t1 = new THREE.Vector3().crossVectors(dir, orthoA).normalize();
       var t2 = new THREE.Vector3().crossVectors(dir, t1).normalize();
       for (var b = 0; b < 3; b++) {
-        var ba = (b / 3) * TWO_PI + depth * 0.65;
+        var ba = (b / 3) * TWO_PI + depth * 0.72;
         var bDir = dir.clone()
-          .addScaledVector(t1, Math.cos(ba) * 0.68)
-          .addScaledVector(t2, Math.sin(ba) * 0.68)
+          .addScaledVector(t1, Math.cos(ba) * 0.64)
+          .addScaledVector(t2, Math.sin(ba) * 0.64)
           .normalize();
-        addTwigBranch(tip, bDir, len * 0.64, rad * 0.68, depth - 1);
+        addTwigBranch(tip, bDir, len * 0.64, rad * 0.64, depth - 1);
       }
     }
-    addTwigBranch(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 1, 0), 2.1, 0.24, 3);
+    addTwigBranch(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 1, 0), 0.78, 0.052, 3);
     var cryGeo = mergeStaticGeometries(THREE, twigParts);
     var cryMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
-      color: 0x3b6375,
-      emissive: 0x06131c,
-      roughness: 0.22,
-      metalness: 0.45,
+      color: 0x5c8fa6,
+      emissive: 0x0b1c28,
+      roughness: 0.16,
+      metalness: 0.52,
       flatShading: true
-    }), shared, { heat: 0.12, mag: 0.28 });
-    var cryCount = 162;
+    }), shared, { heat: 0.12, mag: 0.34 });
+    var cryCount = 220;
     var cryMesh = new THREE.InstancedMesh(cryGeo, cryMat, cryCount);
     for (var ci = 0; ci < cryCount; ci++) {
       var vAnchor = vents[ci % vents.length];
       var ca = (ci / cryCount) * TWO_PI * 5.0 + rng() * 0.4;
-      var cr = 6.5 + (ci % 9) * 1.4 + rng() * 2.2;
+      var cr = 6.2 + (ci % 10) * 1.45 + rng() * 2.8;
       var cx = vAnchor.x + Math.cos(ca) * cr;
       var cz = vAnchor.z + Math.sin(ca) * cr;
-      kd.position.set(cx, floorHeight(cx, cz) - 0.2, cz);
+      kd.position.set(cx, floorHeight(cx, cz) - 0.12, cz);
       kd.rotation.set(Math.sin(ca) * 0.34, ca, -Math.cos(ca) * 0.34);
-      var cs = 0.65 + rng() * 1.15;
+      var cs = 0.55 + rng() * 0.95;
       kd.scale.set(cs, cs, cs);
       kd.updateMatrix();
       cryMesh.setMatrixAt(ci, kd.matrix);
@@ -2428,11 +2753,11 @@
         'void main(){',
         '  vArc = aLoop.x;',
         '  vShell = aLoop.y;',
-        '  float omega = 2.8 + vShell * 0.45;',
-        '  float kPhase = uTime * omega - vShell * 1.15 - vArc * 12.56637 + aLoop.z;',
-        '  float alfven = sin(kPhase) * (0.38 + 0.22 * vShell + 0.28 * uPulse) * abs(sin(vArc * 3.14159265));',
+        '  float omega = 0.85 + vShell * 0.14;',
+        '  float kPhase = uTime * omega - vShell * 0.9 - vArc * 6.2831853 + aLoop.z;',
+        '  float alfven = sin(kPhase) * (0.18 + 0.12 * vShell + 0.08 * uPulse) * abs(sin(vArc * 3.14159265));',
         '  vec3 displaced = position + aRadial * alfven;',
-        '  vWave = 0.5 + 0.5 * sin(uTime * 3.6 - vShell * 1.35 - vArc * 6.283185 + aLoop.z * 0.5);',
+        '  vWave = 0.5 + 0.5 * sin(uTime * 1.15 - vShell * 0.95 - vArc * 6.2831853 + aLoop.z * 0.5);',
         '  gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);',
         '}'
       ].join('\n'),
@@ -2442,9 +2767,9 @@
         'varying float vShell;',
         'varying float vWave;',
         'void main(){',
-        '  float skin = exp(-vShell * 0.26);',
-        '  float packet = 0.35 + 0.65 * pow(vWave, 1.8);',
-        '  vec3 col = mix(vec3(0.08, 0.52, 0.92), vec3(0.72, 0.98, 1.0), packet);',
+        '  float skin = exp(-vShell * 0.24);',
+        '  float packet = 0.36 + 0.64 * vWave;',
+        '  vec3 col = mix(vec3(0.08, 0.54, 0.94), vec3(0.76, 0.98, 1.0), packet);',
         '  gl_FragColor = vec4(col, uOpacity * skin * (0.42 + 0.58 * packet));',
         '}'
       ].join('\n')

@@ -415,6 +415,10 @@
   box-shadow: 0 0 10px rgba(0, 255, 136, 0.28);
 }
 
+.map-viewport[data-playmode="hunt"] #hud-scale {
+  display: none;
+}
+
 /* Drawers (.author-card.map-pane overrides kept scoped via .xr-pane) */
 .xr-pane {
   width: min(360px, calc(100% - 24px));

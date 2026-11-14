@@ -248,6 +248,10 @@ def main():
             assert init_stats["jelliesCount"] >= 500, f"Expected >=500 sulfur jellies, got {init_stats['jelliesCount']}"
             assert init_stats["fieldLoopsCount"] >= 280, f"Expected full 7x4 B-field loops, got {init_stats['fieldLoopsCount']}"
             assert init_stats["portholesCount"] == 12, f"Expected 12 portholes, got {init_stats['portholesCount']}"
+            assert init_stats["studioScaleVisible"] is True, "3D Studio length scale should be visible in creator mode"
+            assert init_stats["axisLengthM"] > 0.5 and init_stats["totalDiameterM"] > 0.3, f"Invalid Studio dimensions: {init_stats}"
+            hud_scale_txt = page.locator("#hud-scale").text_content() or ""
+            assert "AXIAL" in hud_scale_txt and "DIA" in hud_scale_txt, f"Unexpected #hud-scale text: {hud_scale_txt}"
 
             # Screenshot Studio (Morph), Tripod Cutaway, IR, MAG, Hunt, Attack
             creator_shot = SHOT_DIR / "xeno-creator.png"
@@ -286,12 +290,15 @@ def main():
             assert before_stats["code"] != after_stats["code"], "Genome code did not change after editing creator"
             assert after_stats["code"].startswith("XP1."), f"Expected XP1. code, got {after_stats['code']}"
 
-            # Pose toggles in Studio Morph tab
+            # Pose toggles in Studio Morph tab + Dead coloration screenshot
+            dead_shot = SHOT_DIR / "xeno-dead.png"
             for pose in ("crawl", "upright", "dead", "swim"):
                 page.locator(f"#panel-morph button[data-pose='{pose}']").click()
-                page.wait_for_timeout(80)
+                page.wait_for_timeout(450 if pose == "dead" else 80)
                 active_pose = page.locator(f"#panel-morph button[data-pose='{pose}'].is-active").count()
                 assert active_pose == 1, f"Pose button {pose} did not activate"
+                if pose == "dead":
+                    page.screenshot(path=str(dead_shot))
 
             # Switch to ROSTER tab -> Save, XP1 code round-trip, + NEW character, Load, Import JSON, Delete
             page.click("#tab-vault")
@@ -335,6 +342,7 @@ def main():
             page.wait_for_timeout(500)
             hunt_mode = page.evaluate("() => window.XenoRockDebug.getGameMode()")
             assert hunt_mode == "hunt", f"Expected hunt mode after clicking HUNT IN TANK, got {hunt_mode}"
+            assert page.evaluate("() => window.XenoRockDebug.getStats().studioScaleVisible") is False, "3D Studio length scale must hide in Hunt mode"
             assert page.locator("#pane-creator").is_hidden(), "Studio drawer should close when entering Hunt"
             page.screenshot(path=str(hunt_shot))
 
@@ -447,7 +455,13 @@ def main():
             assert atk_stats["isAtk"], f"Expected full strike attack animation to start, got phase={atk_stats['phase']}"
             assert atk_stats["s"]["dyingCount"] >= 1, "Quarry should enter death/dissolution animation rather than popping instantly"
             assert atk_stats["s"]["attackCamActive"] is True, "Attack hit did not trigger side-view attack camera"
-            page.wait_for_timeout(380)
+            page.wait_for_function(
+                "() => ['rip', 'feed'].includes(window.XenoRockDebug.getAttackPhase())",
+                timeout=20000,
+            )
+            page.wait_for_timeout(180)
+            rip_stats = page.evaluate("() => ({ phase: window.XenoRockDebug.getAttackPhase(), s: window.XenoRockDebug.getStats() })")
+            print("Attack rip phase:", rip_stats["phase"], "dying:", rip_stats["s"]["dyingCount"])
             page.screenshot(path=str(atk_shot))
             hunted_after = page.evaluate("() => window.XenoRockDebug.getStats().hunted")
             assert hunted_after >= hunted_before + 1, f"Aimed strike did not capture locked quarry ({hunted_before} -> {hunted_after})"
