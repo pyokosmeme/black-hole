@@ -2333,6 +2333,7 @@
     var finSpread = 0.15;
     var deadFlag = false;
     var deadAmt = 0;
+    var dissolveAmt = 0;
     var cutawayFlag = false;
     var heatLevel = 0.35 + 0.45 * orn;
     var magFreq = Math.round(8 + 26 * (0.5 * geoS + 0.5 * (1 - scl / 1.5)));
@@ -2442,19 +2443,34 @@
           }
           rate = 10;
         } else if (threatAmt > 0.05) {
-          _c.copy(n).add(new V3(0.15 + 0.1 * Math.sin(t * 1.1 + T.ph), 0, 0)).addScaledVector(bn, 0.15 * Math.sin(t * 0.8 + T.ph * 2)).normalize();
-          tip.copy(root).addScaledVector(_c, T.len * 0.95);
-          hd.copy(root).lerp(tip, 0.5).addScaledVector(n, 0.05);
-          rate = 4 * threatAmt + 3;
-          splay = 0.95;
+          var thShiver = 0.08 * Math.sin(t * 11.0 + T.ph);
+          _c.copy(n).multiplyScalar(1.12)
+            .add(new V3(-0.22 + thShiver, 0, 0))
+            .addScaledVector(bn, 0.14 * Math.sin(t * 2.2 + T.ph * 2)).normalize();
+          tip.copy(root).addScaledVector(_c, T.len * 0.98);
+          hd.copy(root).lerp(tip, 0.5).addScaledVector(n, 0.08);
+          rate = 5 * threatAmt + 4;
+          splay = 0.98;
         } else if (coax > 0.05) {
-          var cxPhi = t * 1.65 + k * 0.65 + T.ph;
-          _c.copy(n).multiplyScalar(0.82).add(new V3(0.32 + 0.22 * Math.sin(cxPhi), 0.18 * Math.cos(cxPhi * 0.8), 0))
-            .addScaledVector(bn, 0.42 * Math.sin(cxPhi)).normalize();
-          tip.copy(root).addScaledVector(_c, T.len * (0.88 + 0.1 * Math.sin(cxPhi)));
-          hd.copy(root).lerp(tip, 0.55).addScaledVector(n, 0.22).addScaledVector(bn, -0.18 * Math.sin(cxPhi));
-          rate = 5;
-          splay = 0.72 + 0.2 * Math.sin(cxPhi);
+          var cxPhi = t * 1.45 + k * 0.72 + T.ph;
+          if (T.ring === 'main') {
+            // Forward tentacles reach out ahead of the nose in slow hypnotic lure ribbons
+            _c.copy(n).multiplyScalar(0.38 + 0.14 * Math.sin(cxPhi))
+              .add(new V3(0.92 + 0.12 * Math.cos(cxPhi), 0, 0))
+              .addScaledVector(bn, 0.44 * Math.sin(cxPhi)).normalize();
+            tip.copy(root).addScaledVector(_c, T.len * (0.94 + 0.06 * Math.sin(cxPhi)));
+            hd.copy(root).lerp(tip, 0.55).addScaledVector(n, 0.26).addScaledVector(bn, -0.24 * Math.sin(cxPhi));
+            splay = 0.65 + 0.18 * Math.sin(cxPhi);
+          } else {
+            // Rear tentacles drift behind as a soft undulating fan
+            _c.copy(n).multiplyScalar(0.42)
+              .add(new V3(-0.78, 0, 0))
+              .addScaledVector(bn, 0.34 * Math.sin(cxPhi)).normalize();
+            tip.copy(root).addScaledVector(_c, T.len * 0.9);
+            hd.copy(root).lerp(tip, 0.52).addScaledVector(n, 0.18);
+            splay = 0.38;
+          }
+          rate = 4.5;
         } else {
           var rowSpd = 2.4 + Math.min(2.8, speed * 0.22);
           var psi = t * rowSpd - (k / tents.length) * TWO_PI;
@@ -2584,29 +2600,33 @@
           ];
           rate = 18;
         } else if (threatAmt > 0.05) {
+          // Threat: flare wide outward & recoil elbows back in an intimidating defensive crown
           var clack = Math.pow(Math.max(0, Math.sin(t * 2.4 + G.th)), 12);
-          var sway = 0.12 * Math.sin(t * 0.9 + G.th * 2);
-          var out = _d.copy(n).multiplyScalar(1 - 0.55 * clack);
-          var a1 = _a.copy(G.root).addScaledVector(n, 0.5).addScaledVector(XA, 0.15 + sway * 0.3);
-          var a2 = _b.copy(a1).addScaledVector(out, 0.55).addScaledVector(XA, 0.25 + sway);
-          var a3 = _c.copy(a2).addScaledVector(out, 0.15 - 0.35 * clack).addScaledVector(XA, 0.35);
+          var sway = 0.10 * Math.sin(t * 0.9 + G.th * 2);
+          var out = _d.copy(n).multiplyScalar(1 - 0.45 * clack);
+          var a1 = _a.copy(G.root).addScaledVector(n, 0.72).addScaledVector(XA, -0.18 + sway * 0.3);
+          var a2 = _b.copy(a1).addScaledVector(out, 0.75).addScaledVector(XA, 0.16 + sway);
+          var a3 = _c.copy(a2).addScaledVector(out, 0.28 - 0.42 * clack).addScaledVector(XA, 0.34);
           tgt = [
             G.root.clone().lerp(a1, threatAmt).lerp(G.s1, 1 - threatAmt),
             a2.clone().lerp(G.s2, 1 - threatAmt),
             a3.clone().lerp(G.s3, 1 - threatAmt)
           ];
-          rate = clack > 0.3 ? 24 : 7;
+          rate = clack > 0.3 ? 24 : 8;
         } else if (coax > 0.05) {
-          var beckon = Math.sin(t * 1.45 + G.th * 2.0);
-          var c1 = _a.copy(G.root).addScaledVector(n, 0.45 + 0.14 * beckon).addScaledVector(XA, 0.25);
-          var c2 = _b.copy(c1).addScaledVector(n, 0.38).addScaledVector(XA, 0.32 + 0.18 * Math.cos(t * 1.45 + G.th));
-          var c3 = _c.copy(c2).addScaledVector(n, 0.16 * beckon).addScaledVector(XA, 0.36);
+          // Coax: gather forward close ahead of the nose in an open, swaying welcoming cradle
+          var gPhase = t * 1.45 + (gi / Math.max(1, grap.length)) * TWO_PI;
+          var beckon = Math.sin(gPhase);
+          var tanSw = _d.crossVectors(n, XA).normalize();
+          var c1 = _a.copy(G.root).addScaledVector(n, 0.22 + 0.08 * beckon).addScaledVector(XA, 0.46).addScaledVector(tanSw, 0.12 * Math.cos(gPhase));
+          var c2 = _b.copy(c1).addScaledVector(n, 0.06).addScaledVector(XA, 0.56).addScaledVector(tanSw, 0.22 * Math.sin(gPhase));
+          var c3 = _c.copy(nose).addScaledVector(XA, 0.92 + 0.16 * Math.cos(gPhase)).addScaledVector(n, 0.26 + 0.1 * beckon).addScaledVector(tanSw, 0.18 * beckon);
           tgt = [
             G.root.clone().lerp(c1, coax).lerp(G.s1, 1 - coax),
             c2.clone().lerp(G.s2, 1 - coax),
             c3.clone().lerp(G.s3, 1 - coax)
           ];
-          rate = 4.5;
+          rate = 4.2;
         }
 
         cp[0].copy(G.root);
@@ -2709,9 +2729,18 @@
     function update(dt, t, speed, yawRate, threatAmt, burstAmt, strikeAmt, camDist, animateDetail, coaxAmt) {
       var coax = Math.min(1, Math.max(0, coaxAmt || 0));
       U.time.value = t;
-      deadAmt += ((deadFlag ? 1 : 0) - deadAmt) * Math.min(1, dt * 1.6);
-      U.lys.value = deadAmt;
-      U.live.value = 1 - deadAmt;
+      deadAmt += ((deadFlag ? 1 : 0) - deadAmt) * Math.min(1, dt * (deadFlag ? 2.4 : 1.6));
+      var lysDrive = Math.max(deadAmt, dissolveAmt);
+      U.lys.value = lysDrive;
+      U.live.value = 1 - Math.min(1, lysDrive);
+      if (dissolveAmt > 0.01) {
+        var shrink = Math.max(0.01, 1 - smoothstep(0.32, 1.0, dissolveAmt));
+        bodyGroup.scale.setScalar(shrink);
+        bodyGroup.rotation.x = dissolveAmt * 0.7;
+      } else {
+        bodyGroup.scale.setScalar(1);
+        bodyGroup.rotation.x = 0;
+      }
 
       var hPh = '';
       if (hunt.on) {
@@ -2805,6 +2834,11 @@
       deadFlag = pose === 'dead';
     }
 
+    function setDissolve(val) {
+      dissolveAmt = Math.min(1, Math.max(0, Number(val) || 0));
+      if (dissolveAmt > 0.01) deadFlag = true;
+    }
+
     function setCutaway(on) {
       cutawayFlag = !!on;
       U.cut.value = cutawayFlag ? 1 : 0;
@@ -2851,6 +2885,7 @@
       getAttackPhase: function () { return hunt.on ? huntPhase(hunt.t) : ''; },
       update: update,
       setPose: setPose,
+      setDissolve: setDissolve,
       setCutaway: setCutaway,
       setVanes: setVanes,
       getJetWorldPositions: getJetWorldPositions,

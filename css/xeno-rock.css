@@ -25,15 +25,33 @@
   font-family: 'Share Tech Mono', monospace;
   z-index: 6;
   pointer-events: auto;
+  opacity: 1;
+  transition: opacity 0.25s ease;
+}
+.xr-loader.is-hidden {
+  opacity: 0;
+  pointer-events: none;
 }
 .xr-loader[hidden] {
   display: none;
 }
 .xr-braille {
-  font-size: 2.2rem;
+  display: inline-block;
+  font-size: 2.3rem;
   line-height: 1;
   color: var(--cyan);
   text-shadow: 0 0 12px rgba(0, 255, 255, 0.55);
+  animation: xr-braille-pulse 0.72s ease-in-out infinite;
+}
+@keyframes xr-braille-pulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.84;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
 }
 .xr-loader-txt {
   font-size: 0.78rem;
@@ -79,10 +97,15 @@
   font-weight: 700;
   letter-spacing: 0.1em;
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+  transition: none;
 }
 
-.xr-hud-btn:hover,
+.xr-hud-btn:hover {
+  border-color: rgba(0, 255, 255, 0.48);
+  color: #e6f7ff;
+  background: rgba(0, 28, 44, 0.78);
+}
+
 .xr-hud-btn:focus-visible {
   border-color: var(--cyan);
   color: #ffffff;
@@ -113,10 +136,17 @@
 }
 
 #btn-ambient.is-active {
-  border-color: #70ffb8;
-  background: rgba(16, 140, 96, 0.24);
-  color: #a4ffda;
-  box-shadow: 0 0 12px rgba(70, 255, 175, 0.28);
+  border-color: #5cffb0;
+  background-color: rgba(24, 210, 140, 0.38);
+  color: #ebfff7;
+  box-shadow: 0 0 16px rgba(70, 255, 175, 0.55), inset 0 0 8px rgba(70, 255, 175, 0.24);
+}
+
+#btn-ambient:not(.is-active):hover {
+  border-color: rgba(112, 255, 184, 0.38);
+  background: rgba(4, 18, 22, 0.78);
+  color: #c8e6dc;
+  box-shadow: none;
 }
 
 #btn-coax.is-active,

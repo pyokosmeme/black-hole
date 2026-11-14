@@ -186,12 +186,28 @@ def main():
             page.route("**/*", handle_routes)
 
             print("1) Loading /xeno-rock.html...")
+            page.add_init_script("""
+                window.__brailleFrames = [];
+                document.addEventListener('DOMContentLoaded', () => {
+                    const el = document.getElementById('xr-braille');
+                    if (!el) return;
+                    window.__brailleFrames.push(el.textContent);
+                    const mo = new MutationObserver(() => {
+                        window.__brailleFrames.push(el.textContent);
+                    });
+                    mo.observe(el, { characterData: true, childList: true, subtree: true });
+                });
+            """)
             page.goto(f"{base_url}/xeno-rock.html", wait_until="networkidle")
             page.wait_for_function(
                 "() => window.XenoRockDebug && window.XenoRockDebug.getStats().code",
                 timeout=15000,
             )
             page.wait_for_timeout(800)
+
+            unique_braille = page.evaluate("() => Array.from(new Set(window.__brailleFrames || []))")
+            print("Braille frames seen:", unique_braille)
+            assert len(unique_braille) >= 3, f"Braille loader did not cycle frames during boot: {unique_braille}"
 
             loader_hidden = page.evaluate(
                 "() => { const el = document.getElementById('xr-loader'); return !el || el.hidden || el.classList.contains('is-hidden'); }"
@@ -334,15 +350,49 @@ def main():
             page.click('[data-spec="vis"]')
             page.wait_for_timeout(300)
 
-            # Test True Ambient Light ('BIO') toggle in Hunt mode
+            # Test True Ambient Light ('BIO') toggle ON, unselect via second BIO click, and unselect via LAMP click
             bio_shot = SHOT_DIR / "xeno-bio-ambient.png"
             page.click("#btn-ambient")
             page.wait_for_timeout(350)
-            assert page.evaluate("() => window.XenoRockDebug.getTrueAmbient() === true"), "BIO trueAmbient did not enable"
+            bio_on = page.evaluate("""() => ({
+                trueAmbient: window.XenoRockDebug.getTrueAmbient(),
+                bioActive: document.getElementById('btn-ambient').classList.contains('is-active'),
+                bioPressed: document.getElementById('btn-ambient').getAttribute('aria-pressed'),
+                lampActive: document.querySelector('[data-spec="vis"]').classList.contains('is-active')
+            })""")
+            assert bio_on["trueAmbient"] is True and bio_on["bioActive"] and bio_on["bioPressed"] == "true" and not bio_on["lampActive"], f"BIO ON state broken: {bio_on}"
+            bio_diag = page.evaluate("""() => {
+                const els = document.querySelectorAll('#btn-ambient');
+                const bio = document.getElementById('btn-ambient');
+                return {
+                    count: els.length,
+                    cls: bio.className,
+                    matches: bio.matches('#btn-ambient.is-active'),
+                    bg: getComputedStyle(bio).backgroundColor,
+                    border: getComputedStyle(bio).borderColor,
+                    color: getComputedStyle(bio).color,
+                    trueAmbient: window.XenoRockDebug.getTrueAmbient()
+                };
+            }""")
+            assert "24, 210, 140" in bio_diag["bg"], f"Expected BIO active green fill immediately, got {bio_diag}"
             page.screenshot(path=str(bio_shot))
             assert bio_shot.read_bytes() != hunt_shot.read_bytes(), "BIO true ambient toggle produced identical render to lit VIS"
             page.click("#btn-ambient")
             page.wait_for_timeout(250)
+            bio_off = page.evaluate("""() => ({
+                trueAmbient: window.XenoRockDebug.getTrueAmbient(),
+                bioActive: document.getElementById('btn-ambient').classList.contains('is-active'),
+                bioPressed: document.getElementById('btn-ambient').getAttribute('aria-pressed'),
+                lampActive: document.querySelector('[data-spec="vis"]').classList.contains('is-active')
+            })""")
+            assert bio_off["trueAmbient"] is False and not bio_off["bioActive"] and bio_off["bioPressed"] == "false" and bio_off["lampActive"], f"BIO OFF toggle failed: {bio_off}"
+
+            # Also verify clicking LAMP disables BIO cleanly
+            page.click("#btn-ambient")
+            page.wait_for_timeout(150)
+            page.click('[data-spec="vis"]')
+            page.wait_for_timeout(200)
+            assert page.evaluate("() => !window.XenoRockDebug.getTrueAmbient() && !document.getElementById('btn-ambient').classList.contains('is-active')"), "Clicking LAMP should unselect BIO"
 
             # Expand + Escape collapses cleanly
             exp_btn = page.locator("[data-window-expand]")
@@ -384,22 +434,31 @@ def main():
             page.click("#btn-burst")
             page.wait_for_timeout(160)
 
-            # Aim at nearest quarry hitbox, confirm reticle lock, click center ATTACK
+            # Aim at nearest quarry hitbox, confirm reticle lock, click center ATTACK -> verify side view + death/dissolution + dome camera clamp
             locked = page.evaluate("() => window.XenoRockDebug.aimAtNearestQuarry()")
             assert locked, "aimAtNearestQuarry did not achieve reticle hitbox lock"
             page.wait_for_timeout(120)
             assert page.locator("#hunt-reticle.is-locked").count() == 1, "#hunt-reticle did not show .is-locked"
             hunted_before = page.evaluate("() => window.XenoRockDebug.getStats().hunted")
             page.click("#btn-strike")
-            page.wait_for_timeout(160)
-            is_atk = page.evaluate("() => window.XenoRockDebug.isAttacking()")
-            atk_phase = page.evaluate("() => window.XenoRockDebug.getAttackPhase()")
-            print("Attack triggered:", is_atk, atk_phase)
-            assert is_atk, f"Expected full strike attack animation to start, got phase={atk_phase}"
-            page.wait_for_timeout(320)
+            page.wait_for_timeout(180)
+            atk_stats = page.evaluate("() => ({ isAtk: window.XenoRockDebug.isAttacking(), phase: window.XenoRockDebug.getAttackPhase(), s: window.XenoRockDebug.getStats() })")
+            print("Attack triggered:", atk_stats["isAtk"], atk_stats["phase"], "dying:", atk_stats["s"]["dyingCount"], "sideCam:", atk_stats["s"]["attackCamActive"])
+            assert atk_stats["isAtk"], f"Expected full strike attack animation to start, got phase={atk_stats['phase']}"
+            assert atk_stats["s"]["dyingCount"] >= 1, "Quarry should enter death/dissolution animation rather than popping instantly"
+            assert atk_stats["s"]["attackCamActive"] is True, "Attack hit did not trigger side-view attack camera"
+            page.wait_for_timeout(380)
             page.screenshot(path=str(atk_shot))
             hunted_after = page.evaluate("() => window.XenoRockDebug.getStats().hunted")
             assert hunted_after >= hunted_before + 1, f"Aimed strike did not capture locked quarry ({hunted_before} -> {hunted_after})"
+
+            # Verify camera clamping keeps camera strictly inside dome wall planes even when forced near boundary
+            cam_dist_near_wall = page.evaluate("""() => {
+                window.XenoRockDebug.teleportNearWall();
+                return window.XenoRockDebug.getStats().cameraDistFromCenter;
+            }""")
+            print(f"Camera radius near wall after clamp: {cam_dist_near_wall:.1f}m")
+            assert cam_dist_near_wall <= 144.0, f"Camera escaped dome wall planes: {cam_dist_near_wall}"
 
             fps_val = page.evaluate("() => window.XenoRockDebug.getStats().fps")
             print(f"Measured FPS under SwiftShader headless: {fps_val:.1f}")

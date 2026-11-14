@@ -62,7 +62,34 @@
           <span class="xr-loader-txt" id="xr-loader-txt">INITIALIZING BASIN...</span>
         </div>
         <script>
-          (function(){var el=document.getElementById('xr-braille'),f=['⠋','⠙','⠹','⠸','⠼','⠴','⠦','⠧','⠇','⠏'],i=0;if(el)window.__xrSpin=setInterval(function(){el.textContent=f[(++i)%10];},85);})();
+          (function () {
+            var el = document.getElementById('xr-braille');
+            var f = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+            var i = 0, last = 0, alive = true;
+            function step(ts) {
+              if (!alive || !el) return;
+              if (!last || ts - last >= 75) {
+                i = (i + 1) % f.length;
+                el.textContent = f[i];
+                last = ts;
+              }
+              window.__xrSpinRaf = requestAnimationFrame(step);
+            }
+            if (el) {
+              el.textContent = f[0];
+              window.__xrSpin = setInterval(function () {
+                if (!alive) return;
+                i = (i + 1) % f.length;
+                el.textContent = f[i];
+              }, 80);
+              window.__xrSpinRaf = requestAnimationFrame(step);
+              window.__xrStopSpin = function () {
+                alive = false;
+                clearInterval(window.__xrSpin);
+                cancelAnimationFrame(window.__xrSpinRaf);
+              };
+            }
+          })();
         </script>
         <div class="xr-err" id="err" hidden></div>
 

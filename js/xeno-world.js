@@ -325,15 +325,42 @@
     wallGeo.setIndex(triIdx);
     wallGeo.computeVertexNormals();
 
-    return { wallGeo: wallGeo, pentagons: pentagons, edges: edges, portRadius: portR };
+    var wallPlanes = [];
+    for (var hi3 = 0; hi3 < hexagons.length; hi3++) {
+      var hx3 = hexagons[hi3];
+      var hn = new THREE.Vector3();
+      for (var j3 = 0; j3 < 6; j3++) hn.add(truncVerts[hx3[j3]]);
+      hn.multiplyScalar(1 / 6);
+      var hDist = hn.length();
+      wallPlanes.push({ n: hn.clone().normalize(), d: hDist });
+    }
+    for (var pi3 = 0; pi3 < pentagons.length; pi3++) {
+      var pt3 = pentagons[pi3];
+      wallPlanes.push({ n: pt3.center.clone().normalize(), d: pt3.center.length() });
+    }
+
+    return { wallGeo: wallGeo, pentagons: pentagons, edges: edges, wallPlanes: wallPlanes, portRadius: portR };
   }
 
   function boot() {
     var stage = document.getElementById('stage');
     if (!stage) return;
 
+    var loadTextEl = document.getElementById('xr-loader-txt');
+    function setLoaderStage(msg) {
+      if (loadTextEl) loadTextEl.textContent = msg;
+    }
+    function yieldStage(msg, fn) {
+      setLoaderStage(msg);
+      requestAnimationFrame(function () {
+        setTimeout(fn, 18);
+      });
+    }
+
     function hideLoader() {
-      if (global.__xrSpin) {
+      if (global.__xrStopSpin) {
+        global.__xrStopSpin();
+      } else if (global.__xrSpin) {
         clearInterval(global.__xrSpin);
         global.__xrSpin = 0;
       }
@@ -384,13 +411,15 @@
     var errEl = document.getElementById('err');
     if (errEl) errEl.hidden = true;
 
-    // Defer heavy WebGL scene/mesh initialization one frame so the braille loader paints immediately
-    requestAnimationFrame(function () {
-      initWorld(THREE, OrbitControls, Genome, Creature, stage, renderer, hideLoader);
+    var bootStart = performance.now();
+
+    // Defer heavy WebGL scene/mesh initialization across frames so the braille loader visibly animates
+    yieldStage('SCULPTING BASIN...', function () {
+      initWorld(THREE, OrbitControls, Genome, Creature, stage, renderer, hideLoader, yieldStage, bootStart);
     });
   }
 
-  function initWorld(THREE, OrbitControls, Genome, Creature, stage, renderer, hideLoader) {
+  function initWorld(THREE, OrbitControls, Genome, Creature, stage, renderer, hideLoader, yieldStage, bootStart) {
     var scene = new THREE.Scene();
 
     var envMapTex = null;
@@ -474,12 +503,13 @@
     var bioPlayerLight = new THREE.PointLight(0x3ad8ff, 0, 26, 1.4);
     scene.add(bioPlayerLight);
 
-    var env = buildEnvironment(THREE, scene, shared);
+    var env = null;
 
     // State
     var playmode = 'creator'; // 'creator' | 'hunt'
     var spectrum = 'vis';
     var trueAmbient = false;
+    var lastEnvDark = null;
     var targetIR = 0;
     var targetMag = 0;
     var currentGenome = Genome.safeNormalize(Genome.DEFAULT_GENOME);
@@ -509,7 +539,9 @@
     var waveCleared = 0;
     var waveNumber = 1;
     var quarryPool = [];
+    var dyingQuarries = [];
     var currentAimTarget = null;
+    var attackCam = { timer: 0, dur: 2.55, side: 1 };
 
     var joyX = 0;
     var joyY = 0;
@@ -598,21 +630,35 @@
       updateHudReadouts(0, 60);
     }
 
-    function setSpectrum(mode) {
+    function syncAmbientUI() {
+      if (btnAmbient) {
+        btnAmbient.classList.toggle('is-active', trueAmbient);
+        btnAmbient.setAttribute('aria-pressed', trueAmbient ? 'true' : 'false');
+      }
+      var btns = document.querySelectorAll('[data-spec]');
+      for (var i = 0; i < btns.length; i++) {
+        var sp = btns[i].getAttribute('data-spec');
+        var active = sp === spectrum && !(trueAmbient && sp === 'vis');
+        btns[i].classList.toggle('is-active', active);
+        btns[i].setAttribute('aria-pressed', active ? 'true' : 'false');
+      }
+      stage.setAttribute('data-ambient', trueAmbient ? 'bio' : 'lit');
+    }
+
+    function setSpectrum(mode, keepAmbient) {
       spectrum = mode;
+      if (!keepAmbient) {
+        trueAmbient = false;
+      }
       targetIR = mode === 'ir' ? 1 : 0;
       targetMag = mode === 'mag' ? 1 : 0;
       if (reducedMotion) {
         shared.uIR.value = targetIR;
         shared.uMag.value = targetMag;
       }
-      var btns = document.querySelectorAll('[data-spec]');
-      for (var i = 0; i < btns.length; i++) {
-        var active = btns[i].getAttribute('data-spec') === mode;
-        btns[i].classList.toggle('is-active', active);
-        btns[i].setAttribute('aria-pressed', active ? 'true' : 'false');
-      }
+      syncAmbientUI();
       stage.setAttribute('data-spectrum', mode);
+      updateBackgroundAndLights();
     }
 
     function triggerBurst() {
@@ -683,20 +729,28 @@
       if (currentPose === 'dead' || !playerCreature) return;
       threatTimer = Math.max(threatTimer, 1.1);
       burstTimer = Math.max(burstTimer, 0.45);
-      strikeRing.trigger(playerPos);
 
       var aimed = findAimedTarget(16.5);
       var targetPos = null;
       if (aimed) {
         targetPos = aimed.pos.clone();
+        // Swing side-view cinematic camera toward the more open half of the dome
+        eulerTmp.set(-playerPitch, playerYaw, 0, 'YXZ');
+        fwdVec.set(0, 0, 1).applyEuler(eulerTmp).normalize();
+        rightVec.crossVectors(UPV, fwdVec).normalize();
+        attackCam.side = rightVec.dot(playerPos) > 0 ? -1 : 1;
+        attackCam.dur = 2.55;
+        attackCam.timer = 2.55;
+
+        var jawTarget = tmpVec.subVectors(targetPos, playerPos).normalize().multiplyScalar(2.05).add(playerPos).clone();
         if (aimed.kind === 'quarry' && aimed.quarry) {
           captureQuarry(aimed.quarry);
-        } else if (aimed.kind === 'jelly' && env.captureJellyByIndex) {
-          env.captureJellyByIndex(aimed.id);
+        } else if (aimed.kind === 'jelly' && env && env.captureJellyByIndex) {
+          env.captureJellyByIndex(aimed.id, jawTarget);
           huntedTotal += 1;
           stage.setAttribute('data-hunted', String(huntedTotal));
-        } else if (aimed.kind === 'worm' && env.captureWormByIndex) {
-          env.captureWormByIndex(aimed.id);
+        } else if (aimed.kind === 'worm' && env && env.captureWormByIndex) {
+          env.captureWormByIndex(aimed.id, jawTarget);
           huntedTotal += 1;
           stage.setAttribute('data-hunted', String(huntedTotal));
         }
@@ -727,18 +781,23 @@
         playerYaw = Math.atan2(rayDir.x, rayDir.z);
         playerPitch = Math.max(-1.05, Math.min(1.05, Math.asin(Math.max(-1, Math.min(1, rayDir.y)))));
       }
-      playerCreature.triggerAttack(localDir, !!aimed);
+      // When hitting real prey in Hunt mode, real quarry/jelly/worm dissolves in place rather than spawning a dummy sphere
+      playerCreature.triggerAttack(localDir, false);
     }
 
     function captureQuarry(q) {
       if (!q.alive) return;
       q.alive = false;
-      scene.remove(q.creature.group);
-      q.creature.dispose();
-      q.creature = null;
+      q.dying = true;
+      q.deathTimer = 0;
+      q.deathDur = 2.45;
+      q.seizeOffset = 1.95 + (q.hitRadius || 1.2) * 0.35;
+      if (q.creature) {
+        q.creature.setPose('dead');
+      }
+      dyingQuarries.push(q);
       huntedTotal += 1;
       waveCleared += 1;
-      strikeRing.trigger(q.pos);
       stage.setAttribute('data-hunted', String(huntedTotal));
       if (typeof updateHudReadouts === 'function') {
         updateHudReadouts(playerVel.length(), smoothedFps || 60);
@@ -1034,11 +1093,13 @@
     }
 
     if (btnAmbient) {
-      btnAmbient.addEventListener('click', function () {
+      btnAmbient.addEventListener('click', function (e) {
+        if (e && e.detail > 0) this.blur();
         trueAmbient = !trueAmbient;
-        this.classList.toggle('is-active', trueAmbient);
-        this.setAttribute('aria-pressed', trueAmbient ? 'true' : 'false');
-        stage.setAttribute('data-ambient', trueAmbient ? 'bio' : 'lit');
+        if (trueAmbient && spectrum !== 'vis') {
+          setSpectrum('vis', true);
+        }
+        syncAmbientUI();
         updateBackgroundAndLights();
       });
     }
@@ -1056,7 +1117,8 @@
     bindHoldButton(btnDive, function (v) { holdDive = v; });
 
     document.querySelectorAll('[data-spec]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
+      btn.addEventListener('click', function (e) {
+        if (e && e.detail > 0) this.blur();
         setSpectrum(this.getAttribute('data-spec'));
       });
     });
@@ -1309,6 +1371,7 @@
     });
 
     function updateBackgroundAndLights() {
+      if (!env) return;
       var isLight = document.body.classList.contains('light-mode');
       var baseVis = trueAmbient ? fogColorBioVis : (isLight ? fogColorLightVis : fogColorVis);
       var irW = shared.uIR.value;
@@ -1319,13 +1382,13 @@
       scene.fog.color.copy(scene.background);
       scene.fog.density = (trueAmbient ? 0.0052 : 0.0078) * fv + 0.024 * irW + 0.013 * magW;
 
+      var envDark = !!(trueAmbient && fv > 0.35);
       if (trueAmbient) {
         headlamp.intensity = 0;
         keyLight.intensity = 0.04 * (1 - fv);
         rimLight.intensity = 0.03 * (1 - fv);
         hemi.intensity = 0.015;
         portLight.intensity = 10.5 * fv;
-        scene.environment = fv > 0.4 ? null : envMapTex;
         var playerGlow = coaxToggle ? 2.4 : (threatToggle ? 2.2 : (0.9 + shared.uPulse.value * 0.9));
         bioPlayerLight.intensity = playerGlow * fv;
       } else {
@@ -1334,8 +1397,23 @@
         rimLight.intensity = 2.2 * fv + 0.2 * (1 - fv);
         hemi.intensity = 0.55 * fv + 0.12;
         portLight.intensity = 8.5 * fv;
-        scene.environment = envMapTex;
         bioPlayerLight.intensity = 0;
+      }
+
+      if (envDark !== lastEnvDark) {
+        lastEnvDark = envDark;
+        var targetIbl = envDark ? 0.06 : 1.0;
+        scene.traverse(function (obj) {
+          if (obj.isMesh && obj.material) {
+            if (Array.isArray(obj.material)) {
+              for (var mIdx = 0; mIdx < obj.material.length; mIdx++) {
+                if ('envMapIntensity' in obj.material[mIdx]) obj.material[mIdx].envMapIntensity = targetIbl;
+              }
+            } else if ('envMapIntensity' in obj.material) {
+              obj.material.envMapIntensity = targetIbl;
+            }
+          }
+        });
       }
 
       if (env.setTrueAmbient) env.setTrueAmbient(trueAmbient, fv);
@@ -1389,12 +1467,24 @@
       stage.setAttribute('data-fps', String(Math.round(fps)));
     }
 
-    // Boot state
-    rebuildPlayer(currentGenome, false);
-    renderVault();
-    spawnQuarryWave();
-    setSpectrum('vis');
-    setGameMode('creator');
+    // Boot state will be populated via yielded frames so the braille spinner ticks smoothly
+    function startWorldBoot() {
+      yieldStage('SPAWNING FAUNA...', function () {
+        env = buildEnvironment(THREE, scene, shared);
+        yieldStage('GROWING SPECIMENS...', function () {
+          rebuildPlayer(currentGenome, false);
+          renderVault();
+          spawnQuarryWave();
+          setSpectrum('vis');
+          setGameMode('creator');
+          yieldStage('COMPILING SHADERS...', function () {
+            renderer.compile(scene, camera);
+            lastTime = performance.now();
+            requestAnimationFrame(frame);
+          });
+        });
+      });
+    }
 
     var lastTime = performance.now();
     var simTime = 0;
@@ -1505,17 +1595,31 @@
         }
 
         var r = playerPos.length();
-        if (r > RIN - 10) {
+        if (r > RIN - 14) {
           tmpVec.copy(playerPos).multiplyScalar(1 / r);
-          playerPos.copy(tmpVec).multiplyScalar(RIN - 10);
+          playerPos.copy(tmpVec).multiplyScalar(RIN - 14);
           playerVel.addScaledVector(tmpVec, -20 * dt);
         }
-        if (playerPos.y < FLOOR_Y + 2.0) {
+        if (env && env.clampToDome) {
+          env.clampToDome(playerPos, 9.5);
+        } else if (playerPos.y < FLOOR_Y + 2.0) {
           playerPos.y = FLOOR_Y + 2.0;
         }
         camera.position.add(camDelta);
 
-        if (!isOrbitDragging) {
+        if (attackCam.timer > 0 && !isOrbitDragging) {
+          attackCam.timer = Math.max(0, attackCam.timer - dt);
+          var atkElapsed = attackCam.dur - attackCam.timer;
+          var atkIn = Math.min(1, atkElapsed / 0.28);
+          var atkOut = attackCam.timer < 0.45 ? (attackCam.timer / 0.45) : 1;
+          var sideAlpha = atkIn * atkOut;
+          tmpVec.copy(playerPos)
+            .addScaledVector(rightVec, attackCam.side * 6.8)
+            .addScaledVector(fwdVec, 1.45)
+            .addScaledVector(UPV, 1.05);
+          if (env && env.clampToDome) env.clampToDome(tmpVec, 5.2);
+          camera.position.lerp(tmpVec, Math.min(1, dt * (7.5 * sideAlpha + 2.2)));
+        } else if (!isOrbitDragging) {
           var curCamDist = Math.max(3.5, Math.min(26, camera.position.distanceTo(playerPos)));
           desiredCamOffset.copy(fwdVec).multiplyScalar(-curCamDist);
           desiredCamOffset.y += 1.25;
@@ -1524,18 +1628,26 @@
           camera.position.lerp(tmpVec, followK);
         }
       } else {
+        attackCam.timer = 0;
         playerVel.set(0, 0, 0);
         eulerTmp.set(-playerPitch, playerYaw, 0, 'YXZ');
       }
 
       var portraitStudio = playmode === 'creator' && paneCreator && !paneCreator.hidden &&
         stage.clientWidth <= 600 && stage.clientHeight > 500;
-      controls.target.set(
-        playerPos.x,
-        playerPos.y + (playmode === 'hunt' ? 0.55 : (portraitStudio ? -0.85 : 0)),
-        playerPos.z
-      );
+      if (attackCam.timer > 0 && playmode === 'hunt' && !isOrbitDragging) {
+        controls.target.copy(playerPos).addScaledVector(fwdVec, 1.5).addScaledVector(UPV, 0.35);
+      } else {
+        controls.target.set(
+          playerPos.x,
+          playerPos.y + (playmode === 'hunt' ? 0.55 : (portraitStudio ? -0.85 : 0)),
+          playerPos.z
+        );
+      }
       controls.update();
+      if (env && env.clampToDome) {
+        env.clampToDome(camera.position, 5.2);
+      }
 
       headlamp.position.copy(camera.position);
       headlamp.target.position.copy(playerPos);
@@ -1581,7 +1693,6 @@
             tgtSpd = q.speedBase * (q.state === 'stalk' ? 1.45 : 0.72);
             if (distToPlayer < 4.4 && q.stateTimer <= 0) {
               q.stateTimer = 2.2;
-              strikeRing.trigger(q.pos);
               playerVel.addScaledVector(toPlayer.normalize(), 6.5);
             }
           } else {
@@ -1648,6 +1759,33 @@
         q.creature.update(dt, simTime, q.vel.length(), 0, q.threat, 0, 0, distToPlayer, distToPlayer < 48, q.coax);
       }
 
+      // Update dying & dissolving quarry specimens cleanly (limp -> silicate lysing -> disintegrate)
+      for (var di = dyingQuarries.length - 1; di >= 0; di--) {
+        var dq = dyingQuarries[di];
+        dq.deathTimer += dt;
+        var dFrac = Math.min(1, dq.deathTimer / dq.deathDur);
+        if (dq.deathTimer < 0.72) {
+          tmpVec.copy(playerPos).addScaledVector(fwdVec, dq.seizeOffset || 2.1);
+          dq.pos.lerp(tmpVec, Math.min(1, dt * 6.5));
+        } else {
+          dq.pos.y -= dt * 0.42;
+        }
+        if (dq.creature) {
+          var lysP = dFrac > 0.14 ? Math.min(1, (dFrac - 0.14) / 0.86) : 0;
+          dq.creature.setDissolve(lysP);
+          dq.creature.group.position.copy(dq.pos);
+          dq.creature.update(dt, simTime, 0, 0, 0, 0, 0, 6, true, 0);
+        }
+        if (dq.deathTimer >= dq.deathDur) {
+          if (dq.creature) {
+            scene.remove(dq.creature.group);
+            dq.creature.dispose();
+            dq.creature = null;
+          }
+          dyingQuarries.splice(di, 1);
+        }
+      }
+
       env.update(dt, simTime);
       jetSystem.update(dt);
       strikeRing.update(dt);
@@ -1661,22 +1799,21 @@
       renderer.render(scene, camera);
       if (!firstRendered) {
         firstRendered = true;
-        hideLoader();
+        var elapsedBoot = performance.now() - bootStart;
+        var remainBoot = Math.max(0, 340 - elapsedBoot);
+        if (remainBoot > 0) setTimeout(hideLoader, remainBoot);
+        else hideLoader();
       }
     }
 
-    requestAnimationFrame(frame);
+    startWorldBoot();
 
     global.XenoRockDebug = {
       setSpectrum: setSpectrum,
       getSpectrum: function () { return spectrum; },
       setTrueAmbient: function (on) {
         trueAmbient = !!on;
-        if (btnAmbient) {
-          btnAmbient.classList.toggle('is-active', trueAmbient);
-          btnAmbient.setAttribute('aria-pressed', trueAmbient ? 'true' : 'false');
-        }
-        stage.setAttribute('data-ambient', trueAmbient ? 'bio' : 'lit');
+        syncAmbientUI();
         updateBackgroundAndLights();
       },
       getTrueAmbient: function () { return trueAmbient; },
@@ -1685,6 +1822,17 @@
       triggerStrike: triggerStrike,
       isAttacking: function () { return playerCreature ? playerCreature.isAttacking() : false; },
       getAttackPhase: function () { return playerCreature ? playerCreature.getAttackPhase() : 'idle'; },
+      teleportNearWall: function () {
+        playerPos.set(0, 12, 145);
+        camera.position.set(0, 14, 158);
+        if (env && env.clampToDome) {
+          env.clampToDome(playerPos, 9.5);
+          env.clampToDome(camera.position, 5.2);
+        }
+        controls.target.copy(playerPos);
+        controls.update();
+        if (env && env.clampToDome) env.clampToDome(camera.position, 5.2);
+      },
       aimAtNearestQuarry: function () {
         var bestQ = null;
         var bestD = 9999;
@@ -1729,12 +1877,15 @@
           threatToggle: threatToggle,
           coaxToggle: coaxToggle,
           aimLocked: !!currentAimTarget,
+          dyingCount: dyingQuarries.length,
+          attackCamActive: attackCam.timer > 0,
+          cameraDistFromCenter: camera.position.length(),
           quarryStates: qStates,
           tankRadius: RIN,
           outerIceRadius: ROUT,
-          jelliesCount: env.jelliesCount,
-          fieldLoopsCount: env.fieldLoopsCount,
-          portholesCount: env.portholesCount,
+          jelliesCount: env ? env.jelliesCount : 0,
+          fieldLoopsCount: env ? env.fieldLoopsCount : 0,
+          portholesCount: env ? env.portholesCount : 0,
           hunted: huntedTotal,
           wave: waveNumber,
           fps: smoothedFps,
@@ -2620,6 +2771,26 @@
         cryMat.emissiveIntensity = 1.0 + 1.5 * bioBoost;
         plumeMat.color.setHex(bioBoost > 0.5 ? 0xe07024 : 0xff6b2b);
       },
+      clampToDome: function (v, margin) {
+        var m = margin || 5.2;
+        var planes = ico.wallPlanes;
+        for (var pi = 0; pi < planes.length; pi++) {
+          var wp = planes[pi];
+          var d = v.dot(wp.n);
+          var lim = wp.d - m;
+          if (d > lim) {
+            v.addScaledVector(wp.n, lim - d);
+          }
+        }
+        var maxR = RIN - 12 - m;
+        var rLen = v.length();
+        if (rLen > maxR && rLen > 0.001) {
+          v.multiplyScalar(maxR / rLen);
+        }
+        var minY = floorHeight(v.x, v.z) + Math.min(3.0, m * 0.42);
+        if (v.y < minY) v.y = minY;
+        return v;
+      },
       forEachHitTarget: function (cb) {
         for (var i = 0; i < JEL_N; i++) {
           if (jelData[i].eatenTimer > 0) continue;
@@ -2630,14 +2801,16 @@
           cb('worm', w, worms[w].pos, worms[w].scale * 0.72, 'WORM');
         }
       },
-      captureJellyByIndex: function (idx) {
+      captureJellyByIndex: function (idx, jawTarget) {
         if (idx < 0 || idx >= JEL_N || jelData[idx].eatenTimer > 0) return null;
-        jelData[idx].eatenTimer = 6.0;
+        jelData[idx].eatenTimer = 4.2;
+        jelData[idx].jawTarget = jawTarget ? jawTarget.clone() : null;
         return jelData[idx].p.clone();
       },
-      captureWormByIndex: function (idx) {
+      captureWormByIndex: function (idx, jawTarget) {
         if (idx < 0 || idx >= worms.length || worms[idx].eatenTimer > 0) return null;
-        worms[idx].eatenTimer = 8.0;
+        worms[idx].eatenTimer = 5.2;
+        worms[idx].jawTarget = jawTarget ? jawTarget.clone() : null;
         return worms[idx].pos.clone();
       },
       nearestJellyDistance: function (fromPos) {
@@ -2655,12 +2828,26 @@
           var wb = worms[wi];
           if (wb.eatenTimer > 0) {
             wb.eatenTimer = Math.max(0, wb.eatenTimer - dt);
-            M4.makeScale(0, 0, 0);
+            var wAge = 5.2 - wb.eatenTimer;
+            if (wAge < 1.8) {
+              if (wb.jawTarget && wAge < 0.6) {
+                wb.pos.lerp(wb.jawTarget, Math.min(1, dt * 7));
+              } else {
+                wb.pos.y -= dt * 0.35;
+              }
+              qa.setFromAxisAngle(wb.axis, dt * wb.spin * 3.2);
+              wb.quat.premultiply(qa);
+              var wFade = wAge < 0.45 ? 1 : Math.max(0.001, 1 - (wAge - 0.45) / 1.35);
+              M4.compose(wb.pos, wb.quat, sv.setScalar(wb.scale * wFade));
+            } else {
+              M4.makeScale(0, 0, 0);
+            }
             wormBodiesMesh.setMatrixAt(wi, M4);
             wormSporesMesh.setMatrixAt(wi, M4);
             if (wb.eatenTimer === 0) {
               var vw = vents[wi % vents.length];
               wb.pos.set(vw.x + (rng() - 0.5) * 14, vw.y + 6 + rng() * 18, vw.z + (rng() - 0.5) * 14);
+              wb.jawTarget = null;
             }
             continue;
           }
@@ -2680,15 +2867,36 @@
           var j = jelData[i];
           if (j.eatenTimer > 0) {
             j.eatenTimer = Math.max(0, j.eatenTimer - dt);
-            M4.makeScale(0, 0, 0);
+            var jAge = 4.2 - j.eatenTimer;
             var RF0 = radOrders[j.order];
-            RF0.shell.setMatrixAt(j.k, M4);
-            RF0.spk.setMatrixAt(j.k, M4);
-            rGelMesh.setMatrixAt(i, M4);
-            gutMesh.setMatrixAt(i, M4);
+            if (jAge < 1.6) {
+              if (j.jawTarget && jAge < 0.55) {
+                j.p.lerp(j.jawTarget, Math.min(1, dt * 8));
+              } else {
+                j.p.y -= dt * 0.35;
+              }
+              var jFade = jAge < 0.35 ? 1 : Math.max(0.001, 1 - (jAge - 0.35) / 1.25);
+              var jS = j.s * jFade;
+              q.setFromUnitVectors(UPV, j.dir);
+              M4.compose(j.p, q, sv.set(jS, jS, jS));
+              RF0.shell.setMatrixAt(j.k, M4);
+              RF0.spk.setMatrixAt(j.k, M4);
+              var gs0 = RF0.spec.gel;
+              M4.compose(j.p, q, sv.set(jS * gs0[0] * 0.7, jS * gs0[1] * 0.7, jS * gs0[2] * 0.7));
+              rGelMesh.setMatrixAt(i, M4);
+              M4.compose(j.p, q, sv.set(jS, jS * 0.8, jS));
+              gutMesh.setMatrixAt(i, M4);
+            } else {
+              M4.makeScale(0, 0, 0);
+              RF0.shell.setMatrixAt(j.k, M4);
+              RF0.spk.setMatrixAt(j.k, M4);
+              rGelMesh.setMatrixAt(i, M4);
+              gutMesh.setMatrixAt(i, M4);
+            }
             if (j.eatenTimer === 0) {
               var vSpawn = vents[i % vents.length];
               j.p.set(vSpawn.x + (rng() - 0.5) * 9, vSpawn.y + 4 + rng() * 14, vSpawn.z + (rng() - 0.5) * 9);
+              j.jawTarget = null;
             }
             continue;
           }
