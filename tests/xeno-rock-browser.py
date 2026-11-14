@@ -477,16 +477,25 @@ def main():
             hunted_click = page.evaluate("() => window.XenoRockDebug.getStats().hunted")
             assert hunted_click >= hunted_after + 1, f"Canvas click-to-attack did not capture quarry ({hunted_after} -> {hunted_click})"
 
-            # Verify Free Roam watch mode ('ROAM' / seabed walk + free camera) toggles cleanly
+            # Verify Cruise watch mode ('CRUISE': swim, walk, crawl & threat on algo + free side camera & zoom)
+            assert page.locator("#btn-cruise").inner_text().strip() == "CRUISE", "Expected #btn-cruise label CRUISE"
             page.click("#btn-cruise")
             page.wait_for_timeout(180)
             roam_stats = page.evaluate("() => window.XenoRockDebug.getStats()")
-            assert roam_stats["freeRoam"] is True and roam_stats["roamMode"] == "walk", f"Expected freeRoam walk mode, got {roam_stats}"
+            assert roam_stats["freeRoam"] is True and roam_stats["roamMode"] == "walk", f"Expected cruise walk mode, got {roam_stats}"
             assert roam_stats["pose"] == "crawl", f"Expected crawl walking gait in walk roam mode, got {roam_stats['pose']}"
-            assert roam_stats["attackCamActive"] is False, "Free roam must not hijack camera"
+            assert roam_stats["attackCamActive"] is False, "Cruise must not hijack camera"
+            assert roam_stats["cameraSideDot"] > 0.70, f"Cruise should open to a side view, got sideDot={roam_stats['cameraSideDot']}"
+            assert roam_stats["controlsZoomEnabled"] is True and roam_stats["controlsMaxDist"] >= 50, "Cruise zoom limits missing"
+            dist_before_zoom = roam_stats["cameraToPlayerDist"]
+            page.mouse.move(st_box["x"] + st_box["width"] * 0.5, st_box["y"] + st_box["height"] * 0.5)
+            page.mouse.wheel(0, 600)
+            page.wait_for_timeout(260)
+            dist_after_zoom = page.evaluate("() => window.XenoRockDebug.getStats().cameraToPlayerDist")
+            assert dist_after_zoom > dist_before_zoom + 1.5, f"Cruise zoom out did not persist ({dist_before_zoom:.2f} -> {dist_after_zoom:.2f})"
             page.click("#btn-cruise")
             page.wait_for_timeout(120)
-            assert page.evaluate("() => window.XenoRockDebug.getStats().freeRoam === false"), "Free roam did not toggle off cleanly"
+            assert page.evaluate("() => window.XenoRockDebug.getStats().freeRoam === false"), "Cruise did not toggle off cleanly"
 
             # Verify camera clamping keeps camera strictly inside dome wall planes even when forced near boundary
             cam_dist_near_wall = page.evaluate("""() => {

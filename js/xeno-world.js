@@ -577,6 +577,8 @@
     var closestPt = new THREE.Vector3();
     var tmpVec = new THREE.Vector3();
     var camDelta = new THREE.Vector3();
+    var prevPlayerPos = new THREE.Vector3();
+    var camOffsetVec = new THREE.Vector3();
     var eulerTmp = new THREE.Euler(0, 0, 0, 'YXZ');
     var invPlayerQuat = new THREE.Quaternion();
     var UPV = new THREE.Vector3(0, 1, 0);
@@ -939,6 +941,20 @@
       });
     }
 
+    function placeSideCruiseCamera() {
+      eulerTmp.set(-playerPitch, playerYaw, 0, 'YXZ');
+      fwdVec.set(0, 0, 1).applyEuler(eulerTmp).normalize();
+      rightVec.crossVectors(UPV, fwdVec).normalize();
+      var sideSign = rightVec.dot(playerPos) > 0 ? -1 : 1;
+      camera.position.copy(playerPos)
+        .addScaledVector(rightVec, sideSign * 7.8)
+        .addScaledVector(fwdVec, 2.2)
+        .addScaledVector(UPV, 1.85);
+      if (env && env.clampToDome) env.clampToDome(camera.position, 5.2);
+      controls.target.set(playerPos.x, playerPos.y + 0.65, playerPos.z);
+      controls.update();
+    }
+
     function pickNextRoamGoal(nextMode) {
       roam.mode = nextMode;
       var ventsList = env && env.getVents ? env.getVents() : null;
@@ -947,7 +963,7 @@
       var gy = FLOOR_Y + 2.0;
 
       if (nextMode === 'walk') {
-        roam.timer = 9 + Math.random() * 6;
+        roam.timer = 8.5 + Math.random() * 5.5;
         if (ventsList && ventsList.length && Math.random() < 0.6) {
           roam.ventIdx = (roam.ventIdx + 1 + Math.floor(Math.random() * 3)) % ventsList.length;
           var v = ventsList[roam.ventIdx];
@@ -963,12 +979,23 @@
         }
         gy = (env && env.getFloorHeight ? env.getFloorHeight(gx, gz) : FLOOR_Y) + 1.1;
         applyPoseState('crawl');
+      } else if (nextMode === 'threat') {
+        roam.timer = 3.8 + Math.random() * 2.2;
+        gx = playerPos.x;
+        gz = playerPos.z;
+        gy = playerPos.y;
+        threatTimer = Math.max(threatTimer, roam.timer);
+        if (playerPos.y < FLOOR_Y + 4.0) {
+          applyPoseState(Math.random() < 0.55 ? 'upright' : 'crawl');
+        } else {
+          applyPoseState('swim');
+        }
       } else if (nextMode === 'upright') {
-        roam.timer = 4.2 + Math.random() * 2.8;
+        roam.timer = 4.0 + Math.random() * 2.5;
         gx = playerPos.x + (Math.random() - 0.5) * 3.0;
         gz = playerPos.z + (Math.random() - 0.5) * 3.0;
         gy = (env && env.getFloorHeight ? env.getFloorHeight(gx, gz) : FLOOR_Y) + 1.25;
-        coaxTimer = Math.max(coaxTimer, 3.0);
+        coaxTimer = Math.max(coaxTimer, roam.timer * 0.85);
         applyPoseState('upright');
       } else {
         roam.timer = 8.5 + Math.random() * 6.5;
@@ -1022,14 +1049,18 @@
       stage.setAttribute('data-roam', freeRoam ? '1' : '0');
 
       if (playmode === 'hunt') {
-        controls.minDistance = freeRoam ? 2.0 : 2.8;
-        controls.maxDistance = freeRoam ? 48 : 30;
+        controls.minDistance = freeRoam ? 1.6 : 2.8;
+        controls.maxDistance = freeRoam ? 54 : 30;
+        controls.enableZoom = true;
         if (freeRoam) {
           preRoamPose = currentPose === 'dead' ? 'swim' : currentPose;
           attackCam.timer = 0;
-          roam.forageCooldown = 3.0;
+          roam.forageCooldown = 4.0;
           pickNextRoamGoal('walk');
+          placeSideCruiseCamera();
         } else {
+          threatTimer = 0;
+          coaxTimer = 0;
           applyPoseState(preRoamPose === 'dead' ? 'swim' : preRoamPose);
         }
       }
@@ -1060,20 +1091,23 @@
         } else if (paneCreator) {
           paneCreator.hidden = true;
         }
-        controls.minDistance = freeRoam ? 2.0 : 2.8;
-        controls.maxDistance = freeRoam ? 48 : 30;
-        eulerTmp.set(-playerPitch, playerYaw, 0, 'YXZ');
-        fwdVec.set(0, 0, 1).applyEuler(eulerTmp).normalize();
-        camera.position.copy(playerPos).addScaledVector(fwdVec, freeRoam ? -10.5 : -7.8);
-        camera.position.y += freeRoam ? 3.2 : 1.75;
+        controls.minDistance = freeRoam ? 1.6 : 2.8;
+        controls.maxDistance = freeRoam ? 54 : 30;
+        controls.enableZoom = true;
         if (freeRoam) {
           if (btnCruise) {
             btnCruise.classList.toggle('is-active', true);
             btnCruise.setAttribute('aria-pressed', 'true');
           }
           stage.setAttribute('data-roam', '1');
-          roam.forageCooldown = 3.0;
+          roam.forageCooldown = 4.0;
           pickNextRoamGoal('walk');
+          placeSideCruiseCamera();
+        } else {
+          eulerTmp.set(-playerPitch, playerYaw, 0, 'YXZ');
+          fwdVec.set(0, 0, 1).applyEuler(eulerTmp).normalize();
+          camera.position.copy(playerPos).addScaledVector(fwdVec, -7.8);
+          camera.position.y += 1.75;
         }
       } else {
         if (freeRoam) {
@@ -1716,7 +1750,7 @@
         hudHunt.textContent = playmode === 'creator'
           ? 'STUDIO BAY · #' + currentGenome.seed
           : (freeRoam
-            ? 'ROAM ' + roam.mode.toUpperCase() + ' · #' + currentGenome.seed
+            ? 'CRUISE ' + roam.mode.toUpperCase() + ' · #' + currentGenome.seed
             : 'HUNT ' + String(waveCleared).padStart(2, '0') + '/' + String(QUARRY_COUNT).padStart(2, '0') + ' · W' + waveNumber);
       }
       if (hudScale && playerCreature && playerCreature.traits.axisLengthM) {
@@ -1789,13 +1823,18 @@
       tmpVec.subVectors(roam.goal, playerPos);
       var goalDist = tmpVec.length();
 
-      if (roam.timer <= 0 || (roam.mode !== 'upright' && goalDist < 3.6)) {
+      if (roam.timer <= 0 || ((roam.mode === 'walk' || roam.mode === 'swim') && goalDist < 3.6)) {
         var rRoll = Math.random();
-        var nextM = roam.mode === 'walk'
-          ? (rRoll < 0.45 ? 'upright' : (rRoll < 0.78 ? 'swim' : 'walk'))
-          : (roam.mode === 'upright'
-            ? (rRoll < 0.6 ? 'walk' : 'swim')
-            : (rRoll < 0.58 ? 'walk' : 'swim'));
+        var nextM;
+        if (roam.mode === 'walk') {
+          nextM = rRoll < 0.34 ? 'threat' : (rRoll < 0.64 ? 'upright' : 'swim');
+        } else if (roam.mode === 'swim') {
+          nextM = rRoll < 0.42 ? 'walk' : (rRoll < 0.72 ? 'threat' : 'upright');
+        } else if (roam.mode === 'threat') {
+          nextM = rRoll < 0.55 ? 'swim' : 'walk';
+        } else {
+          nextM = rRoll < 0.45 ? 'walk' : (rRoll < 0.75 ? 'swim' : 'threat');
+        }
         pickNextRoamGoal(nextM);
         tmpVec.subVectors(roam.goal, playerPos);
         goalDist = tmpVec.length();
@@ -1811,7 +1850,7 @@
           var pd = pq.pos.distanceTo(playerPos);
           if (pd < preyBestD) {
             preyBestD = pd;
-            preyTarget = { kind: 'quarry', id: qi, pos: pq.pos, quarry: pq, label: pq.code, hitR: pq.hitRadius, dist: pd };
+            preyTarget = { kind: 'quarry', id: qi, pos: pq.pos, quarry: pq, label: pq.code, hitR: qHitR(pq), dist: pd };
           }
         }
         if (!preyTarget && env && env.forEachHitTarget) {
@@ -1829,6 +1868,24 @@
           return { thrust: 0.4, yawRate: 0, pitchRate: 0 };
         }
         roam.forageCooldown = 3.0;
+      }
+
+      if (roam.mode === 'threat') {
+        threatTimer = Math.max(threatTimer, 0.35);
+        // Face nearest rival xenolithodes if nearby, otherwise perform slow menacing sweep
+        var nearRival = null;
+        var nearRivalD = 26;
+        for (var ti = 0; ti < quarryPool.length; ti++) {
+          if (!quarryPool[ti].alive) continue;
+          var rd = quarryPool[ti].pos.distanceTo(playerPos);
+          if (rd < nearRivalD) { nearRivalD = rd; nearRival = quarryPool[ti]; }
+        }
+        var tYawRate = Math.sin(simTime * 0.9) * 0.35;
+        if (nearRival) {
+          tmpVec.subVectors(nearRival.pos, playerPos);
+          tYawRate = Math.max(-1.0, Math.min(1.0, shortestAngleDelta(Math.atan2(tmpVec.x, tmpVec.z), playerYaw) * 1.4));
+        }
+        return { thrust: currentPose === 'swim' ? 0.18 : 0.08, yawRate: tYawRate, pitchRate: -playerPitch * 1.2 };
       }
 
       if (roam.mode === 'upright') {
@@ -1850,6 +1907,10 @@
         yawRate: Math.max(-0.9, Math.min(0.9, yawErr * 1.15)),
         pitchRate: Math.max(-0.7, Math.min(0.7, pitchErr * 1.25))
       };
+    }
+
+    function qHitR(pq) {
+      return pq.hitRadius || 1.1;
     }
 
     function tryMidLungeCapture() {
@@ -1988,6 +2049,7 @@
         }
         playerVel.multiplyScalar(Math.exp(-2.8 * dt));
 
+        prevPlayerPos.copy(playerPos);
         camDelta.copy(playerVel).multiplyScalar(dt);
         playerPos.add(camDelta);
 
@@ -2009,6 +2071,7 @@
         } else if (playerPos.y < FLOOR_Y + floorClear) {
           playerPos.y = FLOOR_Y + floorClear;
         }
+        camDelta.subVectors(playerPos, prevPlayerPos);
         camera.position.add(camDelta);
 
         if (!freeRoam) {
@@ -2034,6 +2097,15 @@
           }
         } else {
           attackCam.timer = 0;
+          if (Math.abs(lookX) > 0.05 || Math.abs(lookY) > 0.05) {
+            camOffsetVec.subVectors(camera.position, playerPos);
+            camOffsetVec.applyAxisAngle(UPV, -lookX * 1.6 * dt);
+            rightVec.crossVectors(UPV, camOffsetVec).normalize();
+            if (rightVec.lengthSq() > 0.001) {
+              camOffsetVec.applyAxisAngle(rightVec, lookY * 1.1 * dt);
+            }
+            camera.position.copy(playerPos).add(camOffsetVec);
+          }
         }
       } else {
         attackCam.timer = 0;
@@ -2294,6 +2366,12 @@
             qStates[quarryPool[i].state] += 1;
           }
         }
+        eulerTmp.set(-playerPitch, playerYaw, 0, 'YXZ');
+        fwdVec.set(0, 0, 1).applyEuler(eulerTmp).normalize();
+        rightVec.crossVectors(UPV, fwdVec).normalize();
+        camOffsetVec.subVectors(camera.position, playerPos);
+        var cDist = camOffsetVec.length();
+        var sideDot = cDist > 0.001 ? Math.abs(camOffsetVec.clone().divideScalar(cDist).dot(rightVec)) : 0;
         return {
           playmode: playmode,
           freeRoam: freeRoam,
@@ -2306,6 +2384,10 @@
           dyingCount: dyingQuarries.length,
           attackCamActive: attackCam.timer > 0,
           cameraDistFromCenter: camera.position.length(),
+          cameraToPlayerDist: cDist,
+          cameraSideDot: sideDot,
+          controlsZoomEnabled: !!controls.enableZoom,
+          controlsMaxDist: controls.maxDistance,
           quarryStates: qStates,
           tankRadius: RIN,
           outerIceRadius: ROUT,
