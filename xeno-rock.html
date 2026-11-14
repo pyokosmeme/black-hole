@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#000000">
+  <title>Xeno Rock — lastnpcalex.agency</title>
+  <meta name="description" content="Xeno Rock — procedural morphology and multispectral drift.">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;700;900&family=Share+Tech+Mono&family=Space+Mono:wght@400;700&family=VT323&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="css/acidburn.css">
+  <link rel="stylesheet" href="css/map-window.css?v=10">
+  <link rel="stylesheet" href="css/xeno-rock.css?v=1">
+
+  <script defer src="js-libs/three.min.js"></script>
+  <script defer src="js-libs/jquery-2.1.4.min.js"></script>
+  <script defer src="js-libs/Detector.js"></script>
+  <script defer src="js-libs/ShaderLoader.min.js"></script>
+  <script defer src="js-libs/mustache.min.js"></script>
+  <script defer src="three-js-monkey-patch.js"></script>
+  <script defer src="js/acidburn-galaxy.js"></script>
+  <script defer src="js/acidburn-mode.js"></script>
+  <script defer src="js/acidburn-blackhole.js"></script>
+  <script defer src="js/map-window.js?v=10"></script>
+  <script defer src="js/chomp-three.js"></script>
+  <script defer src="js/xeno-genome.js"></script>
+  <script defer src="js/xeno-creature.js"></script>
+  <script defer src="js/xeno-world.js"></script>
+  <script defer src="nav-menu.js"></script>
+</head>
+<body class="xeno-rock">
+  <a href="#main" class="skip-link">Skip to main content</a>
+  <div class="static-bg"></div>
+  <div id="blackhole-container"></div>
+
+  <header class="header-bar">
+    <nav id="nav-menu" class="header-nav" aria-label="Primary"></nav>
+    <a href="/" class="header-brand">lastnpcalex.agency</a>
+  </header>
+
+  <main id="main" class="main-content map-window-shell">
+    <section class="author-card map-window" data-map-window aria-labelledby="chart-title">
+      <div class="section-header window-toolbar">
+        <span class="section-icon" aria-hidden="true">◈</span>
+        <h2 id="chart-title">XENO ROCK</h2>
+        <div class="section-line"></div>
+        <div class="window-actions">
+          <button type="button" class="acidburn-button" data-window-expand aria-label="Expand viewer" aria-pressed="false" title="Expand viewer">
+            <svg class="expand-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+            <svg class="collapse-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>
+          </button>
+          <a class="acidburn-button" href="/maps" aria-label="Return to Maps" title="Close">✕</a>
+        </div>
+      </div>
+
+      <div class="map-viewport" id="stage">
+        <div class="xr-err" id="err" hidden></div>
+
+        <div class="map-hud map-hud-tl">
+          <div class="xr-hud-row" role="group" aria-label="Optics and tools">
+            <button type="button" class="xr-hud-btn is-active" data-spec="vis" aria-pressed="true">VIS</button>
+            <button type="button" class="xr-hud-btn" data-spec="ir" aria-pressed="false">IR</button>
+            <button type="button" class="xr-hud-btn" data-spec="mag" aria-pressed="false">MAG</button>
+            <button type="button" class="xr-hud-btn" data-pane-toggle="pane-forge" aria-expanded="false" aria-controls="pane-forge">FORGE</button>
+            <button type="button" class="xr-hud-btn" data-pane-toggle="pane-arena" aria-expanded="false" aria-controls="pane-arena">SCAN</button>
+          </div>
+        </div>
+
+        <div class="map-hud map-hud-bl">
+          <div class="xr-telemetry" aria-live="polite">
+            <span class="xr-stat" id="hud-hunt">HUNT 00/06</span>
+            <span class="xr-stat" id="hud-trg">TRG --</span>
+            <span class="xr-stat" id="hud-speed">VEL 0.0</span>
+          </div>
+        </div>
+
+        <div class="map-hud map-hud-br">
+          <div class="xr-hud-row" role="group" aria-label="Swim controls">
+            <button type="button" class="xr-hud-btn" id="btn-cruise" aria-pressed="false">CRUISE</button>
+            <button type="button" class="xr-hud-btn" id="btn-burst">BURST</button>
+            <button type="button" class="xr-hud-btn" id="btn-strike">STRIKE</button>
+          </div>
+        </div>
+
+        <aside class="author-card map-pane xr-pane" id="pane-forge" data-map-pane aria-label="Morphology forge" hidden>
+          <div class="section-header window-toolbar">
+            <h2>FORGE · <span id="seed-val">#4207</span></h2>
+            <div class="window-actions">
+              <button type="button" class="acidburn-button" data-pane-close aria-label="Close forge">✕</button>
+            </div>
+          </div>
+          <div class="map-pane-body">
+            <div class="xr-sec-label">
+              <span>PLAN</span>
+              <span class="xr-chip-row">
+                <button type="button" class="xr-chip" id="btn-reseed-self">NEW</button>
+                <button type="button" class="xr-chip" id="btn-reset-self">DEF</button>
+                <button type="button" class="xr-chip" id="chk-cutaway" aria-pressed="false">CUT</button>
+              </span>
+            </div>
+
+            <div class="xr-chip-grid" role="group" aria-label="Body plans">
+              <button type="button" class="xr-chip is-active" data-plan="0" aria-pressed="true">I · BEAD</button>
+              <button type="button" class="xr-chip" data-plan="1" aria-pressed="false">II · HELM</button>
+              <button type="button" class="xr-chip" data-plan="2" aria-pressed="false">III · TRIPOD</button>
+              <button type="button" class="xr-chip" data-plan="3" aria-pressed="false">IV · SHELL</button>
+              <button type="button" class="xr-chip" data-plan="4" aria-pressed="false">V · SPINDLE</button>
+              <button type="button" class="xr-chip" data-plan="5" aria-pressed="false">VI · BARREL</button>
+            </div>
+
+            <div class="xr-sec-label">
+              <span>POSE</span>
+              <span class="xr-chip-row" role="group" aria-label="Pose">
+                <button type="button" class="xr-chip is-active" data-pose="swim" aria-pressed="true">SWIM</button>
+                <button type="button" class="xr-chip" data-pose="coil" aria-pressed="false">COIL</button>
+                <button type="button" class="xr-chip" data-pose="flare" aria-pressed="false">FLARE</button>
+              </span>
+            </div>
+
+            <div class="xr-sliders">
+              <label class="xr-field" for="rng-ornate">
+                <span class="xr-field-head"><span>ORNATE</span><span id="val-ornate">58</span></span>
+                <input id="rng-ornate" type="range" min="0" max="100" value="58">
+              </label>
+              <label class="xr-field" for="rng-geom">
+                <span class="xr-field-head"><span>GEOM</span><span id="val-geom">55</span></span>
+                <input id="rng-geom" type="range" min="0" max="100" value="55">
+              </label>
+              <label class="xr-field" for="rng-plates">
+                <span class="xr-field-head"><span>PLATES</span><span id="val-plates">48</span></span>
+                <input id="rng-plates" type="range" min="0" max="100" value="48">
+              </label>
+              <label class="xr-field" for="rng-length">
+                <span class="xr-field-head"><span>LENGTH</span><span id="val-length">56</span></span>
+                <input id="rng-length" type="range" min="0" max="100" value="56">
+              </label>
+              <label class="xr-field" for="rng-necks">
+                <span class="xr-field-head"><span>NECKS</span><span id="val-necks">50</span></span>
+                <input id="rng-necks" type="range" min="0" max="100" value="50">
+              </label>
+              <label class="xr-field" for="rng-flare">
+                <span class="xr-field-head"><span>FLARE</span><span id="val-flare">52</span></span>
+                <input id="rng-flare" type="range" min="0" max="100" value="52">
+              </label>
+              <label class="xr-field" for="rng-taper">
+                <span class="xr-field-head"><span>TAPER</span><span id="val-taper">50</span></span>
+                <input id="rng-taper" type="range" min="0" max="100" value="50">
+              </label>
+              <label class="xr-field" for="rng-vanes">
+                <span class="xr-field-head"><span>VANES</span><span id="val-vanes">55</span></span>
+                <input id="rng-vanes" type="range" min="0" max="100" value="55">
+              </label>
+            </div>
+
+            <div class="xr-sec-label">
+              <span>CODE</span>
+              <button type="button" class="xr-chip" id="btn-save-vault">SAVE</button>
+            </div>
+            <div class="xr-code-row">
+              <input id="inp-code" class="xr-code-input" type="text" aria-label="Genome code">
+              <button type="button" class="xr-chip" id="btn-copy-code">COPY</button>
+              <button type="button" class="xr-chip" id="btn-load-code">LOAD</button>
+            </div>
+            <div class="xr-chip-row" id="vault-chips" aria-label="Saved forms"></div>
+          </div>
+        </aside>
+
+        <aside class="author-card map-pane xr-pane" id="pane-arena" data-map-pane aria-label="Quarry scanner" hidden>
+          <div class="section-header window-toolbar">
+            <h2>SCANNER</h2>
+            <div class="window-actions">
+              <button type="button" class="acidburn-button" data-pane-close aria-label="Close scanner">✕</button>
+            </div>
+          </div>
+          <div class="map-pane-body">
+            <div class="xr-sec-label">
+              <span>SIGNATURES</span>
+              <button type="button" class="xr-chip" id="btn-reseed-quarry">RESPAWN</button>
+            </div>
+            <div class="xr-quarry-list" id="quarry-list"></div>
+            <div class="xr-keys-hint">
+              WASD / ARROWS · SWIM · Q/E PITCH · SPACE BURST · F STRIKE · C FLARE · 1/2/3 VIS/IR/MAG
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <script id="vertex-shader" type="x-shader/x-vertex">
+    void main() {
+      gl_Position = vec4(position, 1.0);
+    }
+  </script>
+  <script data-src="raytracer.glsl" data-name="raytracer" type="x-shader/x-fragment"></script>
+</body>
+</html>

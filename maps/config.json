@@ -49,6 +49,13 @@
       "url": "vehicle-viewer.html",
       "icon": "",
       "desc": "Inspect the CHOMP hexapedal vehicle, turret variants, leg motion, crew ramp, and rocket jump."
+    },
+    {
+      "id": "xeno-rock",
+      "label": "Xeno Rock",
+      "url": "xeno-rock.html",
+      "icon": "",
+      "desc": "Multispectral xenolithodes drift."
     }
   ],
   "posts_index": ""

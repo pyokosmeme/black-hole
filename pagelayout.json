@@ -15,7 +15,8 @@
         { "label": "Transit Network", "url": "/exu2374.html", "icon": "→" },
         { "label": "Galactic Star Map", "url": "/galaxy.html", "icon": "✧" },
         { "label": "Ship Viewer", "url": "/ship-viewer.html", "icon": "◈" },
-        { "label": "CHOMP Vehicle Viewer", "url": "/vehicle-viewer.html", "icon": "◈" }
+        { "label": "CHOMP Vehicle Viewer", "url": "/vehicle-viewer.html", "icon": "◈" },
+        { "label": "Xeno Rock", "url": "/xeno-rock.html", "icon": "◈" }
       ]
     }
   ]
