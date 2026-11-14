@@ -754,6 +754,8 @@
 
     // Outer group (+Z forward in world), inner rig rotated -90 deg around Y (+X nose -> +Z forward)
     var outerGroup = new THREE.Group();
+    var sizeScale = 0.55 + 0.9 * (P.rad === undefined ? 0.5 : P.rad);
+    outerGroup.scale.setScalar(sizeScale);
     var bodyGroup = new THREE.Group();
     bodyGroup.rotation.y = -Math.PI / 2;
     outerGroup.add(bodyGroup);
@@ -856,6 +858,7 @@
       var k3 = 1.15 * maxWid() / totalLen();
       ch.forEach(function (cc) { cc.rx *= k3; });
     }
+    var creatureHitRadius = Math.max(0.75, Math.max(maxWid() * 0.72, totalLen() * 0.42)) * sizeScale;
 
     var bi = 0;
     for (var i2 = 1; i2 < ch.length; i2++) {
@@ -2151,13 +2154,41 @@
       bodyGroup.add(new THREE.Mesh(mergeGeometries(THREE, bronzeBatch, false), MAT.bronzeDark));
     }
 
-    // 17. Magnetic Dipole Field Lines (shown in MAG mode, 5 concentric flux shells)
-    var crFieldMat = new THREE.LineBasicMaterial({
-      color: 0xc8f7ff,
+    // 17. Time-Varying Propagating Magnetic Dipole Field (retarded phase wave + conductive skin-depth attenuation)
+    var crFieldMat = new THREE.ShaderMaterial({
       transparent: true,
-      opacity: 0,
+      depthWrite: false,
       blending: THREE.AdditiveBlending,
-      depthWrite: false
+      uniforms: {
+        uBeat: U.beat,
+        uPulse: U.moPulse,
+        uMag: shared.uMag,
+        uCoax: { value: 0 },
+        uOpacity: { value: 0 }
+      },
+      vertexShader: [
+        'uniform float uBeat;uniform float uPulse;',
+        'varying float vR;varying float vPhase;varying float vSinT;',
+        'void main(){',
+        '  float r=length(position);',
+        '  float sinT=length(position.yz)/max(0.01,r);',
+        '  float phase=uBeat*6.283185-r*1.65;',
+        '  vec3 p=position*(1.0+0.16*uPulse*exp(-r*0.38)+0.14*sin(phase)*smoothstep(0.8,3.2,r)*sinT);',
+        '  vR=r;vPhase=phase;vSinT=sinT;',
+        '  gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);',
+        '}'
+      ].join('\n'),
+      fragmentShader: [
+        'uniform float uPulse;uniform float uCoax;uniform float uOpacity;',
+        'varying float vR;varying float vPhase;varying float vSinT;',
+        'void main(){',
+        '  float crest=pow(0.5+0.5*cos(vPhase),3.0);',
+        '  float env=exp(-vR*0.24)*(0.26+0.74*crest);',
+        '  vec3 base=mix(vec3(0.28,0.82,0.98),vec3(0.95,1.0,1.0),crest*(0.5+0.5*uPulse));',
+        '  base=mix(base,vec3(0.32,1.0,0.78),clamp(uCoax,0.0,1.0)*0.45);',
+        '  gl_FragColor=vec4(base,clamp(uOpacity*env*(0.55+0.45*vSinT),0.0,1.0));',
+        '}'
+      ].join('\n')
     });
     var crField = new THREE.LineSegments(createDipoleFieldGeo(THREE), crFieldMat);
     bodyGroup.add(crField);
@@ -2168,9 +2199,7 @@
     prey.visible = false;
     bodyGroup.add(prey);
     var preyNew = new THREE.Group();
-    var preyOld = new THREE.Group();
     prey.add(preyNew);
-    prey.add(preyOld);
     if (isHero) {
       (function buildPreyGeo() {
         var pshellM = new THREE.MeshStandardMaterial({
@@ -2223,19 +2252,6 @@
         pnoz.rotation.z = Math.PI / 2;
         preyNew.add(pnoz);
 
-        var bell = new THREE.Mesh(new THREE.SphereGeometry(0.3, 28, 18, 0, TWO_PI, 0, Math.PI * 0.62), MAT.prey);
-        bell.rotation.z = Math.PI / 2;
-        preyOld.add(bell);
-        for (var ai = 0; ai < 9; ai++) {
-          var aa = (ai / 9) * TWO_PI;
-          var apts = [
-            new V3(-0.12, 0.24 * Math.cos(aa), 0.24 * Math.sin(aa)),
-            new V3(-0.35, 0.28 * Math.cos(aa), 0.28 * Math.sin(aa)),
-            new V3(-0.6, 0.2 * Math.cos(aa + 0.4), 0.2 * Math.sin(aa + 0.4))
-          ];
-          preyOld.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(apts), 10, 0.018, 5, false), MAT.prey));
-        }
-        preyOld.visible = false;
         prey.add(new THREE.Mesh(new THREE.SphereGeometry(0.33, 32, 22), MAT.film));
       })();
     }
@@ -2318,21 +2334,22 @@
     var deadFlag = false;
     var deadAmt = 0;
     var cutawayFlag = false;
-    var classicFlag = false;
     var heatLevel = 0.35 + 0.45 * orn;
     var magFreq = Math.round(8 + 26 * (0.5 * geoS + 0.5 * (1 - scl / 1.5)));
     var bodyPitch = 0;
     var tentaclesInitialized = false;
 
-    function updatePetals(t, threatAmt, burstAmt) {
+    function updatePetals(t, threatAmt, burstAmt, coaxAmt) {
       if (!petals) return;
       var im = petals.im;
       var inst = petals.inst;
-      var flareG = finSpread * 0.2 - burstAmt * 0.06;
+      var flareG = finSpread * 0.2 - burstAmt * 0.06 + (coaxAmt || 0) * 0.14;
       var calm = (1 - deadAmt) * (burstAmt > 0.05 ? 0 : 1);
       for (var i = 0; i < inst.length; i++) {
         var o = inst[i];
+        var coaxWave = (coaxAmt || 0) * (0.18 + 0.12 * Math.sin(t * 2.2 - o.base.x * 2.6 + o.j * 3.1));
         var fl = threatAmt * (0.32 + 0.12 * Math.sin(t * 30 + o.j * 20)) * (o.fl0 < 0.05 ? 0.7 : 1) +
+          coaxWave +
           o.fl0 + (o.fl0 > 0.1 ? flareG : 0) +
           (o.breath ? 0.16 * calm * (0.5 + 0.5 * Math.sin(t * 1.1 + o.base.x * 4 + o.j * 1.5)) : 0) +
           0.02 * Math.sin(t * 0.8 + o.j * 9) * (1 - deadAmt) * (o.fl0 > 0.1 ? 1 : 0) +
@@ -2355,7 +2372,8 @@
     var _tentRank = new Int8Array(tents.length);
     var _tentSort = [];
 
-    function updateTents(t, dt, threatAmt, burstAmt, speed, huntPhaseName) {
+    function updateTents(t, dt, threatAmt, burstAmt, speed, huntPhaseName, coaxAmt) {
+      var coax = coaxAmt || 0;
       var stepRate = Math.min(1, dt * 8);
       var huntActive = hunt.on && huntPhaseName !== 'done' && huntPhaseName !== 'release';
       if (huntActive && tents.length) {
@@ -2429,6 +2447,14 @@
           hd.copy(root).lerp(tip, 0.5).addScaledVector(n, 0.05);
           rate = 4 * threatAmt + 3;
           splay = 0.95;
+        } else if (coax > 0.05) {
+          var cxPhi = t * 1.65 + k * 0.65 + T.ph;
+          _c.copy(n).multiplyScalar(0.82).add(new V3(0.32 + 0.22 * Math.sin(cxPhi), 0.18 * Math.cos(cxPhi * 0.8), 0))
+            .addScaledVector(bn, 0.42 * Math.sin(cxPhi)).normalize();
+          tip.copy(root).addScaledVector(_c, T.len * (0.88 + 0.1 * Math.sin(cxPhi)));
+          hd.copy(root).lerp(tip, 0.55).addScaledVector(n, 0.22).addScaledVector(bn, -0.18 * Math.sin(cxPhi));
+          rate = 5;
+          splay = 0.72 + 0.2 * Math.sin(cxPhi);
         } else {
           var rowSpd = 2.4 + Math.min(2.8, speed * 0.22);
           var psi = t * rowSpd - (k / tents.length) * TWO_PI;
@@ -2513,7 +2539,8 @@
 
     var _gpToP = new V3();
     var _gpSide = new V3();
-    function updateGrapplers(t, dt, threatAmt, strikeAmt, huntPhaseName) {
+    function updateGrapplers(t, dt, threatAmt, strikeAmt, huntPhaseName, coaxAmt) {
+      var coax = coaxAmt || 0;
       var huntGrab = hunt.on && (huntPhaseName === 'lunge' || huntPhaseName === 'seize' || huntPhaseName === 'carry' || huntPhaseName === 'feed');
       for (var gi = 0; gi < grap.length; gi++) {
         var G = grap[gi];
@@ -2569,6 +2596,17 @@
             a3.clone().lerp(G.s3, 1 - threatAmt)
           ];
           rate = clack > 0.3 ? 24 : 7;
+        } else if (coax > 0.05) {
+          var beckon = Math.sin(t * 1.45 + G.th * 2.0);
+          var c1 = _a.copy(G.root).addScaledVector(n, 0.45 + 0.14 * beckon).addScaledVector(XA, 0.25);
+          var c2 = _b.copy(c1).addScaledVector(n, 0.38).addScaledVector(XA, 0.32 + 0.18 * Math.cos(t * 1.45 + G.th));
+          var c3 = _c.copy(c2).addScaledVector(n, 0.16 * beckon).addScaledVector(XA, 0.36);
+          tgt = [
+            G.root.clone().lerp(c1, coax).lerp(G.s1, 1 - coax),
+            c2.clone().lerp(G.s2, 1 - coax),
+            c3.clone().lerp(G.s3, 1 - coax)
+          ];
+          rate = 4.5;
         }
 
         cp[0].copy(G.root);
@@ -2576,7 +2614,7 @@
         for (var ci = 0; ci < 3; ci++) cp[ci + 1].lerp(tgt[ci], kL);
         if (!G.crv) G.crv = new THREE.CatmullRomCurve3(cp, false, 'centripetal');
         for (var pi = 0; pi <= grapTSegs; pi++) G.crv.getPoint(pi / grapTSegs, G.pts[pi]);
-        if (huntGrab || threatAmt > 0.05 || strikeAmt > 0.05 || deadAmt > 0.5) collide(G.pts, 0.07, 0.3);
+        if (huntGrab || threatAmt > 0.05 || coax > 0.05 || strikeAmt > 0.05 || deadAmt > 0.5) collide(G.pts, 0.07, 0.3);
         tubeIntoFast(THREE, G.g, G.pts, 0.085, 0.04, 1, 7, _tubeScratch);
         G.knuckle.position.copy(cp[3]);
 
@@ -2649,7 +2687,7 @@
     var moFlash = 0;
     var atkLevel = 0.2;
 
-    function triggerAttack(localDir, useClassicPrey, showPrey) {
+    function triggerAttack(localDir, showPrey) {
       if (deadFlag) return false;
       hunt.on = true;
       hunt.t = 0;
@@ -2661,15 +2699,15 @@
       prey.scale.setScalar(1);
       U.cov.value = 0;
       if (isHero) {
-        preyNew.visible = !useClassicPrey;
-        preyOld.visible = !!useClassicPrey;
+        preyNew.visible = true;
         prey.visible = hunt.hasPrey;
       }
       moFlash = 1.0;
       return true;
     }
 
-    function update(dt, t, speed, yawRate, threatAmt, burstAmt, strikeAmt, camDist, animateDetail) {
+    function update(dt, t, speed, yawRate, threatAmt, burstAmt, strikeAmt, camDist, animateDetail, coaxAmt) {
+      var coax = Math.min(1, Math.max(0, coaxAmt || 0));
       U.time.value = t;
       deadAmt += ((deadFlag ? 1 : 0) - deadAmt) * Math.min(1, dt * 1.6);
       U.lys.value = deadAmt;
@@ -2713,20 +2751,20 @@
       var lungeActive = hunt.on && (hPh === 'lunge' || hPh === 'seize' || hPh === 'carry' || hPh === 'feed');
       moFlash = Math.max(0, moFlash - dt * 2.2);
 
-      var bpm = lerp(48, 120, Math.min(1, threatAmt + burstAmt * 0.6 + (lungeActive ? 0.8 : 0))) * (1 - deadAmt * 0.9);
+      var bpm = lerp(48, 120, Math.min(1, threatAmt + coax * 0.3 + burstAmt * 0.6 + (lungeActive ? 0.8 : 0))) * (1 - deadAmt * 0.9);
       U.beat.value = (U.beat.value + (dt * bpm) / 60) % 1000;
       var ph = U.beat.value % 1;
       var pulse = Math.min(1, ph / 0.06) * Math.exp(-ph * 4.5) * (1 - deadAmt);
       U.moPulse.value = pulse;
-      U.moPh.value += dt * (0.45 + 1.6 * threatAmt + 1.5 * burstAmt + (lungeActive ? 1.4 : 0)) * (1 - deadAmt);
-      U.moK.value += (lerp(38, 66, Math.min(1, threatAmt + (lungeActive ? 0.45 : 0))) - U.moK.value) * Math.min(1, dt * 2.5);
-      U.moAmp.value = Math.min(1.2, lerp(0.5, 0.85, threatAmt) + moFlash * 0.45) * (1 - deadAmt);
+      U.moPh.value += dt * (0.45 + 1.6 * threatAmt + 1.1 * coax + 1.5 * burstAmt + (lungeActive ? 1.4 : 0)) * (1 - deadAmt);
+      U.moK.value += (lerp(38, 66, Math.min(1, threatAmt + coax * 0.4 + (lungeActive ? 0.45 : 0))) - U.moK.value) * Math.min(1, dt * 2.5);
+      U.moAmp.value = Math.min(1.2, lerp(0.5, 0.85, Math.max(threatAmt, coax * 0.85)) + moFlash * 0.45) * (1 - deadAmt);
 
       U.close.value = camDist < 5.5 ? smoothstep(5.5, 2.2, camDist) : 0;
       U.flut.value = Math.max(burstAmt * 0.85, lungeActive ? 0.45 : 0);
 
       // Smooth fin spread & body upright pitch
-      var targetFin = deadFlag ? 0.02 : (hunt.on && hPh !== 'release' ? 0.0 : Math.max(finSetting, Math.max(threatAmt * 0.92, burstAmt * 0.65)));
+      var targetFin = deadFlag ? 0.02 : (hunt.on && hPh !== 'release' ? 0.0 : Math.max(finSetting, Math.max(threatAmt * 0.92, coax * 0.68, burstAmt * 0.65)));
       finSpread += (targetFin - finSpread) * Math.min(1, dt * (hunt.on ? 9 : 6));
       var targetPitch = (pose === 'upright' && !deadFlag) ? PITCH * 0.72 : (hunt.on && hPh === 'lunge' ? -0.09 : 0);
       bodyPitch += (targetPitch - bodyPitch) * Math.min(1, dt * 5);
@@ -2734,28 +2772,27 @@
 
       // Update muscle contraction array
       for (var mi = 0; mi < 32; mi++) {
-        U.act.value[mi] = (0.18 + 0.35 * Math.min(1, speed / 8) + 0.4 * threatAmt + (lungeActive ? 0.45 : 0) + 0.3 * Math.sin(t * 2.5 + mi * 0.7)) * (1 - deadAmt);
+        U.act.value[mi] = (0.18 + 0.35 * Math.min(1, speed / 8) + 0.4 * threatAmt + 0.28 * coax + (lungeActive ? 0.45 : 0) + 0.3 * Math.sin(t * 2.5 + mi * 0.7)) * (1 - deadAmt);
       }
 
-      // Magnetic dipole field lines (5 nested flux shells swelling synchronously with heartbeat)
+      // Time-varying propagating magnetic dipole field lines (retarded radial phase + conductive attenuation)
       var magVal = shared.uMag.value;
       if (magVal > 0.01) {
-        var fsc = 0.12 + 1.15 * pulse;
         crField.visible = true;
-        crField.scale.setScalar(fsc);
-        crFieldMat.opacity = magVal * (isHero ? 0.6 : 0.35) * Math.min(1, fsc / 0.35);
+        crFieldMat.uniforms.uCoax.value = coax;
+        crFieldMat.uniforms.uOpacity.value = magVal * (isHero ? 0.68 : 0.40);
       } else {
         crField.visible = false;
       }
 
-      var targetAtk = (lungeActive || threatAmt > 0.5) ? 1.0 : Math.max(0.2, Math.max(threatAmt, burstAmt * 0.5, strikeAmt));
+      var targetAtk = (lungeActive || threatAmt > 0.5) ? 1.0 : Math.max(0.2, Math.max(threatAmt, burstAmt * 0.5, strikeAmt) * (1 - coax * 0.6));
       atkLevel += (targetAtk - atkLevel) * Math.min(1, dt * (hunt.on ? 10 : 3.5));
 
       if (animateDetail) {
-        updatePetals(t, threatAmt, burstAmt);
+        updatePetals(t, threatAmt, burstAmt, coax);
         updateFins(t);
-        updateTents(t, dt, threatAmt, burstAmt, speed, hPh);
-        updateGrapplers(t, dt, threatAmt, strikeAmt, hPh);
+        updateTents(t, dt, threatAmt, burstAmt, speed, hPh, coax);
+        updateGrapplers(t, dt, threatAmt, strikeAmt, hPh, coax);
         updateSpikes(t, atkLevel, threatAmt);
       }
 
@@ -2771,15 +2808,6 @@
     function setCutaway(on) {
       cutawayFlag = !!on;
       U.cut.value = cutawayFlag ? 1 : 0;
-    }
-
-    function setClassic(on) {
-      classicFlag = !!on;
-      U.mo.value = classicFlag ? 0 : 1;
-      if (isHero) {
-        preyNew.visible = !classicFlag;
-        preyOld.visible = !!classicFlag;
-      }
     }
 
     function setVanes(v01) {
@@ -2813,6 +2841,7 @@
         arch: arch,
         planLabel: Genome.PLAN_MAP[arch] || arch,
         nChambers: nCh,
+        hitRadius: creatureHitRadius,
         heatLevel: heatLevel,
         magFreq: magFreq,
         upMin: upMin
@@ -2823,7 +2852,6 @@
       update: update,
       setPose: setPose,
       setCutaway: setCutaway,
-      setClassic: setClassic,
       setVanes: setVanes,
       getJetWorldPositions: getJetWorldPositions,
       dispose: dispose

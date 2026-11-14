@@ -1,8 +1,8 @@
 /**
- * XenoWorld — Lanse Viziteh 68m truncated-icosahedron cavern basin (Three.js r160),
- * Studio -> Roster -> Hunt workflow, multispectral Headlamp / IR / MAG optics,
- * full 7x4 B-field loops, Voronoi radiolarian + classic sulfur jellies,
- * worm balls, hydrothermal vents, mobile virtual joystick, and full lunge-digest strike.
+ * XenoWorld — Lanse Viziteh 160m truncated-icosahedron cavern basin (Three.js r160),
+ * Studio -> Hunt workflow, multispectral Headlamp / True Ambient / IR / MAG optics,
+ * propagating Alfvén B-field loops, Voronoi radiolarian sulfur jellies, tubeworm stalks,
+ * drifting worm balls, hydrothermal vents, twin mobile pads, and aimed hitbox strike.
  */
 (function (global) {
   'use strict';
@@ -12,6 +12,7 @@
   var ROUT = 196;
   var FLOOR_Y = -58;
   var QUARRY_COUNT = 10;
+  var CREATURE_FWD_Q = null; // initialized lazily once THREE is available
 
   var GLSL_WORLD_SENSE = [
     'vec3 w_heatCol(float h){h=clamp(h,0.0,1.0);',
@@ -41,8 +42,8 @@
     var isTendril = !!opts.isTendril;
     var isJelly = !!opts.isJelly;
     var isVoronoi = !!opts.isVoronoi;
-    var isClassicBell = !!opts.isClassicBell;
     var isWorm = !!opts.isWorm;
+    var isKelp = !!opts.isKelp;
     var defaultJ = opts.poreScale || 4.2;
 
     mat.onBeforeCompile = function (sh) {
@@ -78,10 +79,10 @@
           '#include <color_fragment>',
           '#include <color_fragment>\ndiffuseColor.rgb*=0.75+0.5*smoothstep(0.0,0.17,_ve);'
         );
-      } else if (isClassicBell) {
+      } else if (isKelp) {
         sh.fragmentShader = sh.fragmentShader.replace(
           '#include <color_fragment>',
-          '#include <color_fragment>\ndiffuseColor.rgb*=mix(0.85,1.15,smoothstep(0.1,0.45,length(vXrLocalP.xz)));'
+          '#include <color_fragment>\nfloat _kh=clamp(vXrLocalP.y/8.5,0.0,1.0);\nvec3 _kcol=mix(vec3(0.48,0.27,0.07),vec3(0.62,0.40,0.11),_kh);\nfloat _kseg=smoothstep(0.09,0.0,abs(fract(_kh*10.0)-0.5));\ndiffuseColor.rgb=mix(_kcol,vec3(0.18,0.11,0.03),_kseg*0.72);'
         );
       } else if (isWorm) {
         sh.fragmentShader = sh.fragmentShader.replace(
@@ -125,10 +126,10 @@
     };
 
     mat.customProgramCacheKey = function () {
-      return 'xr_w3_' + baseHeat + '_' + baseMag +
+      return 'xr_w4_' + baseHeat + '_' + baseMag +
         (isVent ? 'v' : '') + (isShell ? 's' : '') + (isPort ? 'p' : '') +
         (isIce ? 'i' : '') + (isTendril ? 't' : '') + (isJelly ? 'j' : '') +
-        (isClassicBell ? 'c' : '') + (isWorm ? 'w' : '') +
+        (isKelp ? 'k' : '') + (isWorm ? 'w' : '') +
         (isVoronoi ? ('r' + defaultJ) : '');
     };
     return mat;
@@ -331,12 +332,25 @@
     var stage = document.getElementById('stage');
     if (!stage) return;
 
+    function hideLoader() {
+      if (global.__xrSpin) {
+        clearInterval(global.__xrSpin);
+        global.__xrSpin = 0;
+      }
+      var ld = document.getElementById('xr-loader');
+      if (ld && !ld.hidden) {
+        ld.classList.add('is-hidden');
+        setTimeout(function () { if (ld.parentNode) ld.hidden = true; }, 260);
+      }
+    }
+
     var THREE = global.CHOMP_THREE;
     var OrbitControls = global.CHOMP_OrbitControls;
     var Genome = global.XenoGenome;
     var Creature = global.XenoCreature;
 
     if (!THREE || !OrbitControls || !Genome || !Creature) {
+      hideLoader();
       showError(stage, 'CORE MODULES UNAVAILABLE');
       return;
     }
@@ -352,9 +366,12 @@
         alpha: false
       });
     } catch (_) {
+      hideLoader();
       showError(stage, 'WEBGL CONTEXT UNAVAILABLE');
       return;
     }
+
+    CREATURE_FWD_Q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -Math.PI * 0.5);
 
     renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, 1.5));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -367,8 +384,16 @@
     var errEl = document.getElementById('err');
     if (errEl) errEl.hidden = true;
 
+    // Defer heavy WebGL scene/mesh initialization one frame so the braille loader paints immediately
+    requestAnimationFrame(function () {
+      initWorld(THREE, OrbitControls, Genome, Creature, stage, renderer, hideLoader);
+    });
+  }
+
+  function initWorld(THREE, OrbitControls, Genome, Creature, stage, renderer, hideLoader) {
     var scene = new THREE.Scene();
 
+    var envMapTex = null;
     (function setupEnvMap() {
       var envScene = new THREE.Scene();
       var g = new THREE.SphereGeometry(20, 24, 12);
@@ -392,7 +417,8 @@
       panel(11, 4, -9, 10, 4, 0.5, 0.7, 1.0);
       panel(0, -12, 0, 14, 14, 0.05, 0.06, 0.08);
       var pmrem = new THREE.PMREMGenerator(renderer);
-      scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+      envMapTex = pmrem.fromScene(envScene, 0.04).texture;
+      scene.environment = envMapTex;
       pmrem.dispose();
     })();
 
@@ -406,6 +432,7 @@
 
     var fogColorVis = new THREE.Color(0.047, 0.043, 0.027);
     var fogColorLightVis = new THREE.Color(0.075, 0.088, 0.092);
+    var fogColorBioVis = new THREE.Color(0.004, 0.006, 0.014);
     var fogColorIR = new THREE.Color(0.13, 0.012, 0.20);
     var fogColorMag = new THREE.Color(0.0, 0.0, 0.025);
     scene.background = fogColorVis.clone();
@@ -420,6 +447,9 @@
     controls.minDistance = 1.5;
     controls.maxDistance = 18;
     controls.enablePan = false;
+    var isOrbitDragging = false;
+    controls.addEventListener('start', function () { isOrbitDragging = true; });
+    controls.addEventListener('end', function () { isOrbitDragging = false; });
 
     var hemi = new THREE.HemisphereLight(0x3a4a58, 0x07090b, 0.55);
     scene.add(hemi);
@@ -441,19 +471,23 @@
     portLight.position.set(0, 18, -RIN + 18);
     scene.add(portLight);
 
+    var bioPlayerLight = new THREE.PointLight(0x3ad8ff, 0, 26, 1.4);
+    scene.add(bioPlayerLight);
+
     var env = buildEnvironment(THREE, scene, shared);
 
     // State
     var playmode = 'creator'; // 'creator' | 'hunt'
     var spectrum = 'vis';
+    var trueAmbient = false;
     var targetIR = 0;
     var targetMag = 0;
     var currentGenome = Genome.safeNormalize(Genome.DEFAULT_GENOME);
     var currentPose = 'swim';
     var finsVal = 0.15;
     var cutawayOn = false;
-    var classicOn = false;
     var threatToggle = false;
+    var coaxToggle = false;
     var autoCruise = false;
     var reducedMotion = !!(global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
@@ -465,6 +499,7 @@
     var playerBank = 0;
     var burstTimer = 0;
     var threatTimer = 0;
+    var coaxTimer = 0;
     var strikeRing = createShockwaveRing(THREE, scene);
 
     var jetSystem = createJetExhaust(THREE, scene, shared);
@@ -474,28 +509,35 @@
     var waveCleared = 0;
     var waveNumber = 1;
     var quarryPool = [];
+    var currentAimTarget = null;
 
     var joyX = 0;
     var joyY = 0;
+    var lookX = 0;
+    var lookY = 0;
     var holdRise = false;
     var holdDive = false;
 
     var fwdVec = new THREE.Vector3();
+    var rightVec = new THREE.Vector3();
     var desiredFwd = new THREE.Vector3();
+    var desiredCamOffset = new THREE.Vector3();
+    var rayOrigin = new THREE.Vector3();
+    var rayDir = new THREE.Vector3();
+    var toTargetVec = new THREE.Vector3();
+    var closestPt = new THREE.Vector3();
     var tmpVec = new THREE.Vector3();
-    var tmpVec2 = new THREE.Vector3();
     var camDelta = new THREE.Vector3();
     var eulerTmp = new THREE.Euler(0, 0, 0, 'YXZ');
     var invPlayerQuat = new THREE.Quaternion();
+    var UPV = new THREE.Vector3(0, 1, 0);
     var keys = Object.create(null);
 
     function applyCreatureFlags() {
       if (!playerCreature) return;
       playerCreature.setPose(currentPose);
       playerCreature.setCutaway(cutawayOn);
-      playerCreature.setClassic(classicOn);
       playerCreature.setVanes(finsVal);
-      if (env && env.setJellyClassic) env.setJellyClassic(classicOn);
     }
 
     function rebuildPlayer(genome, keepNameInput) {
@@ -510,6 +552,8 @@
       scene.add(playerCreature.group);
       syncCreatorInputs(keepNameInput);
     }
+
+    var TEMPERAMENTS = ['bold', 'curious', 'timid'];
 
     function spawnQuarryWave() {
       for (var i = 0; i < quarryPool.length; i++) {
@@ -537,16 +581,20 @@
           id: q + 1,
           code: cr.traits.planLabel.toUpperCase(),
           creature: cr,
+          hitRadius: cr.traits.hitRadius || 1.65,
+          temperament: TEMPERAMENTS[(q + waveNumber) % TEMPERAMENTS.length],
+          state: 'forage',
           pos: pos,
           vel: new THREE.Vector3((Math.random() - 0.5) * 2, (Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 2),
           yaw: Math.random() * TWO_PI,
           turnBias: (Math.random() - 0.5) * 0.45,
           speedBase: 1.9 + Math.random() * 1.8,
           threat: 0,
+          coax: 0,
+          stateTimer: 0,
           alive: true
         });
       }
-      renderQuarryList();
       updateHudReadouts(0, 60);
     }
 
@@ -572,60 +620,114 @@
       burstTimer = Math.max(burstTimer, 1.0);
     }
 
+    function testTargetHit(kind, id, pos, hitR, weightBias, rayO, rayD, maxReach, best) {
+      var distFromPlayer = playerPos.distanceTo(pos);
+      if (distFromPlayer > maxReach + hitR) return best;
+
+      toTargetVec.subVectors(pos, rayO);
+      var tProj = toTargetVec.dot(rayD);
+      if (tProj < 1.0) return best;
+
+      closestPt.copy(rayO).addScaledVector(rayD, tProj);
+      var perp = closestPt.distanceTo(pos);
+      var effectiveR = hitR + 0.68;
+      var closeForward = distFromPlayer <= hitR + 1.8 &&
+        tmpVec.subVectors(pos, playerPos).normalize().dot(rayD) > 0.42;
+
+      if (perp > effectiveR && !closeForward) return best;
+
+      var normScore = (closeForward ? (perp * 0.45) : perp) / effectiveR * weightBias;
+      if (!best || normScore < best.score) {
+        return {
+          kind: kind,
+          id: id,
+          pos: pos,
+          hitR: hitR,
+          dist: distFromPlayer,
+          score: normScore
+        };
+      }
+      return best;
+    }
+
+    function findAimedTarget(maxReach) {
+      var reach = maxReach || 16.5;
+      rayOrigin.copy(camera.position);
+      camera.getWorldDirection(rayDir).normalize();
+      var best = null;
+
+      for (var i = 0; i < quarryPool.length; i++) {
+        var q = quarryPool[i];
+        if (!q.alive) continue;
+        var res = testTargetHit('quarry', i, q.pos, q.hitRadius, 0.86, rayOrigin, rayDir, reach, best);
+        if (res && res !== best) {
+          res.quarry = q;
+          res.label = q.code;
+          best = res;
+        }
+      }
+
+      if (env && env.forEachHitTarget) {
+        env.forEachHitTarget(function (kind, idx, pos, hitR, label) {
+          var res2 = testTargetHit(kind, idx, pos, hitR, kind === 'jelly' ? 1.0 : 1.06, rayOrigin, rayDir, reach, best);
+          if (res2 && res2 !== best) {
+            res2.label = label;
+            best = res2;
+          }
+        });
+      }
+      return best;
+    }
+
     function triggerStrike() {
       if (currentPose === 'dead' || !playerCreature) return;
       threatTimer = Math.max(threatTimer, 1.1);
       burstTimer = Math.max(burstTimer, 0.45);
       strikeRing.trigger(playerPos);
 
-      // Find nearest quarry (<= 13.5m) OR nearest live sulfur jelly (<= 12.5m)
-      var targetQuarry = null;
-      var qDist = 13.5;
-      for (var i = 0; i < quarryPool.length; i++) {
-        var q = quarryPool[i];
-        if (!q.alive) continue;
-        var d = q.pos.distanceTo(playerPos);
-        if (d < qDist) {
-          qDist = d;
-          targetQuarry = q;
-        }
-      }
-
+      var aimed = findAimedTarget(16.5);
       var targetPos = null;
-      var capturedJelly = null;
-      if (targetQuarry) {
-        targetPos = targetQuarry.pos.clone();
-        captureQuarry(targetQuarry);
-      } else {
-        capturedJelly = env.captureNearestJelly(playerPos, 12.5);
-        if (capturedJelly) {
-          targetPos = capturedJelly.clone();
+      if (aimed) {
+        targetPos = aimed.pos.clone();
+        if (aimed.kind === 'quarry' && aimed.quarry) {
+          captureQuarry(aimed.quarry);
+        } else if (aimed.kind === 'jelly' && env.captureJellyByIndex) {
+          env.captureJellyByIndex(aimed.id);
+          huntedTotal += 1;
+          stage.setAttribute('data-hunted', String(huntedTotal));
+        } else if (aimed.kind === 'worm' && env.captureWormByIndex) {
+          env.captureWormByIndex(aimed.id);
           huntedTotal += 1;
           stage.setAttribute('data-hunted', String(huntedTotal));
         }
-      }
-
-      if (!targetQuarry) {
+      } else {
+        // Missed lunge still startles nearby quarry creatures within acoustic shock radius
         for (var j = 0; j < quarryPool.length; j++) {
           var q2 = quarryPool[j];
           if (q2.alive && q2.pos.distanceTo(playerPos) < 28) {
             q2.threat = 1.0;
+            q2.state = q2.temperament === 'bold' ? 'threat' : 'flee';
           }
         }
       }
 
-      // Compute creature-local attack direction and fire multi-phase lunge/seize/digest animation
+      // Steer player nose + local lunge direction toward exact aimed point (or reticle ray)
       var localDir = new THREE.Vector3(1, 0, 0);
       if (targetPos) {
         tmpVec.subVectors(targetPos, playerPos);
         if (tmpVec.lengthSq() > 0.01) {
-          eulerTmp.set(-playerPitch, playerYaw, playerBank, 'YXZ');
-          invPlayerQuat.setFromEuler(eulerTmp).invert();
-          localDir.copy(tmpVec).applyQuaternion(invPlayerQuat).normalize();
           playerYaw = Math.atan2(tmpVec.x, tmpVec.z);
+          var hD = Math.hypot(tmpVec.x, tmpVec.z) || 1;
+          playerPitch = Math.max(-1.05, Math.min(1.05, Math.atan2(tmpVec.y, hD)));
+          invPlayerQuat.copy(playerCreature.group.quaternion).multiply(CREATURE_FWD_Q).invert();
+          localDir.copy(tmpVec).applyQuaternion(invPlayerQuat).normalize();
         }
+      } else {
+        camera.getWorldDirection(rayDir).normalize();
+        playerYaw = Math.atan2(rayDir.x, rayDir.z);
+        playerPitch = Math.max(-1.05, Math.min(1.05, Math.asin(Math.max(-1, Math.min(1, rayDir.y)))));
       }
-      playerCreature.triggerAttack(localDir, classicOn, true);
+      playerCreature.triggerAttack(localDir, !!aimed);
     }
 
     function captureQuarry(q) {
@@ -638,7 +740,6 @@
       waveCleared += 1;
       strikeRing.trigger(q.pos);
       stage.setAttribute('data-hunted', String(huntedTotal));
-      renderQuarryList();
       if (typeof updateHudReadouts === 'function') {
         updateHudReadouts(playerVel.length(), smoothedFps || 60);
       }
@@ -650,11 +751,12 @@
 
     // ---------- Studio <-> Hunt Mode Controller
     var paneCreator = document.getElementById('pane-creator');
-    var paneArena = document.getElementById('pane-arena');
     var btnModeCreator = document.getElementById('btn-mode-creator');
     var btnModeHunt = document.getElementById('btn-mode-hunt');
     var barCreator = document.getElementById('bar-creator');
     var barHunt = document.getElementById('bar-hunt');
+    var barHuntAux = document.getElementById('bar-hunt-aux');
+    var hudCenterAttack = document.getElementById('hud-center-attack');
     var huntReticle = document.getElementById('hunt-reticle');
     var btnEnterHunt = document.getElementById('btn-enter-hunt');
     var btnPanelHunt = document.getElementById('btn-panel-hunt');
@@ -686,6 +788,8 @@
 
       if (barCreator) barCreator.hidden = isHunt;
       if (barHunt) barHunt.hidden = !isHunt;
+      if (barHuntAux) barHuntAux.hidden = !isHunt;
+      if (hudCenterAttack) hudCenterAttack.hidden = !isHunt;
       if (huntReticle) huntReticle.hidden = !isHunt;
       if (btnModeCreator) {
         btnModeCreator.classList.toggle('is-active', !isHunt);
@@ -702,12 +806,12 @@
         } else if (paneCreator) {
           paneCreator.hidden = true;
         }
-        controls.minDistance = 2.6;
+        controls.minDistance = 2.8;
         controls.maxDistance = 30;
         eulerTmp.set(-playerPitch, playerYaw, 0, 'YXZ');
         fwdVec.set(0, 0, 1).applyEuler(eulerTmp).normalize();
-        camera.position.copy(playerPos).addScaledVector(fwdVec, -7.2);
-        camera.position.y += 2.2;
+        camera.position.copy(playerPos).addScaledVector(fwdVec, -7.8);
+        camera.position.y += 1.45;
       } else {
         playerVel.set(0, 0, 0);
         if (global.MapWindow && paneCreator && paneCreator.hidden) {
@@ -734,11 +838,6 @@
         if (playmode !== 'creator') setGameMode('creator');
       });
     }
-    if (paneArena) {
-      paneArena.addEventListener('pane:open', function () {
-        renderQuarryList();
-      });
-    }
 
     function resize() {
       var rect = stage.getBoundingClientRect();
@@ -754,7 +853,7 @@
     }
     global.addEventListener('resize', resize);
 
-    // ---------- DOM Bindings (Creator + Vault + Scanner + HUD + Mobile Pad)
+    // ---------- DOM Bindings (Creator + Vault + HUD + Twin Mobile Pads)
     var hudHunt = document.getElementById('hud-hunt');
     var hudTrg = document.getElementById('hud-trg');
     var hudSpeed = document.getElementById('hud-speed');
@@ -768,16 +867,21 @@
     var gFile = document.getElementById('g-file');
     var gMsgTimer = 0;
 
-    var quarryBox = document.getElementById('quarry-list');
+    var btnAmbient = document.getElementById('btn-ambient');
     var btnCruise = document.getElementById('btn-cruise');
     var btnThreat = document.getElementById('btn-threat');
     var btnThreatStudio = document.getElementById('btn-threat-studio');
     var btnThreatChip = document.getElementById('btn-threat-chip');
+    var btnCoax = document.getElementById('btn-coax');
+    var btnCoaxStudio = document.getElementById('btn-coax-studio');
+    var btnCoaxChip = document.getElementById('btn-coax-chip');
     var btnPadToggle = document.getElementById('btn-pad-toggle');
     var btnRise = document.getElementById('btn-rise');
     var btnDive = document.getElementById('btn-dive');
     var swimPad = document.getElementById('swim-pad');
     var swimKnob = document.getElementById('swim-knob');
+    var lookPad = document.getElementById('look-pad');
+    var lookKnob = document.getElementById('look-knob');
 
     function sayVault(msg) {
       if (!gMsg) return;
@@ -860,52 +964,24 @@
       });
     }
 
-    function renderQuarryList() {
-      if (!quarryBox) return;
-      quarryBox.textContent = '';
-      for (var i = 0; i < quarryPool.length; i++) {
-        (function (q) {
-          var btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'xr-quarry-item' + (q.alive ? '' : ' is-cleared');
-          if (!q.alive) {
-            btn.disabled = true;
-            btn.textContent = '0' + q.id + ' · ' + q.code + ' · CLEARED';
-          } else {
-            var d = Math.round(q.pos.distanceTo(playerPos));
-            var tK = Math.round(240 + q.creature.traits.heatLevel * 75);
-            btn.textContent = '0' + q.id + ' · ' + q.code + ' · ' + d + 'm · ' + tK + 'K · ' + q.creature.traits.magFreq + 'Hz';
-            btn.addEventListener('click', function () {
-              tmpVec.subVectors(q.pos, playerPos);
-              playerYaw = Math.atan2(tmpVec.x, tmpVec.z);
-              var hDist = Math.hypot(tmpVec.x, tmpVec.z) || 1;
-              playerPitch = Math.max(-1.1, Math.min(1.1, Math.atan2(tmpVec.y, hDist)));
-              if (playmode !== 'hunt') setGameMode('hunt');
-            });
-          }
-          quarryBox.appendChild(btn);
-        })(quarryPool[i]);
-      }
-    }
+    // Reusable Pointer-Event Virtual Joystick binder (swim + camera angle)
+    function bindJoystick(padEl, knobEl, onMove) {
+      if (!padEl || !knobEl) return;
+      var active = false;
+      var ptrId = null;
 
-    // Virtual Joystick (mouse + touch via Pointer Events)
-    if (swimPad && swimKnob) {
-      var padActive = false;
-      var padPtrId = null;
-
-      function resetPad() {
-        padActive = false;
-        padPtrId = null;
-        joyX = 0;
-        joyY = 0;
-        swimKnob.style.transform = 'translate3d(0px, 0px, 0)';
+      function reset() {
+        active = false;
+        ptrId = null;
+        onMove(0, 0);
+        knobEl.style.transform = 'translate3d(0px, 0px, 0)';
       }
 
-      function updatePadFromEvent(e) {
-        var rect = swimPad.getBoundingClientRect();
+      function updateFromEvent(e) {
+        var rect = padEl.getBoundingClientRect();
         var cx = rect.left + rect.width * 0.5;
         var cy = rect.top + rect.height * 0.5;
-        var maxR = Math.max(18, rect.width * 0.34);
+        var maxR = Math.max(16, rect.width * 0.34);
         var dx = e.clientX - cx;
         var dy = e.clientY - cy;
         var dist = Math.hypot(dx, dy);
@@ -913,39 +989,57 @@
           dx = (dx / dist) * maxR;
           dy = (dy / dist) * maxR;
         }
-        joyX = dx / maxR;
-        joyY = -dy / maxR; // up is positive thrust
-        swimKnob.style.transform = 'translate3d(' + dx.toFixed(1) + 'px, ' + dy.toFixed(1) + 'px, 0)';
+        onMove(dx / maxR, -dy / maxR);
+        knobEl.style.transform = 'translate3d(' + dx.toFixed(1) + 'px, ' + dy.toFixed(1) + 'px, 0)';
       }
 
-      swimPad.addEventListener('pointerdown', function (e) {
+      padEl.addEventListener('pointerdown', function (e) {
         e.preventDefault();
         e.stopPropagation();
-        padActive = true;
-        padPtrId = e.pointerId;
-        if (swimPad.setPointerCapture) {
-          try { swimPad.setPointerCapture(e.pointerId); } catch (_) {}
+        active = true;
+        ptrId = e.pointerId;
+        if (padEl.setPointerCapture) {
+          try { padEl.setPointerCapture(e.pointerId); } catch (_) {}
         }
-        updatePadFromEvent(e);
+        updateFromEvent(e);
       });
-      swimPad.addEventListener('pointermove', function (e) {
-        if (!padActive || e.pointerId !== padPtrId) return;
+      padEl.addEventListener('pointermove', function (e) {
+        if (!active || e.pointerId !== ptrId) return;
         e.stopPropagation();
-        updatePadFromEvent(e);
+        updateFromEvent(e);
       });
-      swimPad.addEventListener('pointerup', function (e) {
-        if (e.pointerId === padPtrId) resetPad();
+      padEl.addEventListener('pointerup', function (e) {
+        if (e.pointerId === ptrId) reset();
       });
-      swimPad.addEventListener('pointercancel', function (e) {
-        if (e.pointerId === padPtrId) resetPad();
+      padEl.addEventListener('pointercancel', function (e) {
+        if (e.pointerId === ptrId) reset();
       });
     }
+
+    bindJoystick(swimPad, swimKnob, function (nx, ny) {
+      joyX = nx;
+      joyY = ny;
+    });
+    bindJoystick(lookPad, lookKnob, function (nx, ny) {
+      lookX = nx;
+      lookY = ny;
+    });
 
     if (btnPadToggle) {
       btnPadToggle.addEventListener('click', function () {
         var on = stage.classList.toggle('is-pad-open');
         this.classList.toggle('is-active', on);
         this.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+    }
+
+    if (btnAmbient) {
+      btnAmbient.addEventListener('click', function () {
+        trueAmbient = !trueAmbient;
+        this.classList.toggle('is-active', trueAmbient);
+        this.setAttribute('aria-pressed', trueAmbient ? 'true' : 'false');
+        stage.setAttribute('data-ambient', trueAmbient ? 'bio' : 'lit');
+        updateBackgroundAndLights();
       });
     }
 
@@ -976,12 +1070,20 @@
       });
     });
 
+    var dialRafId = 0;
     Genome.DIAL_KEYS.forEach(function (key) {
       var inp = document.getElementById('rng-' + key);
       if (!inp) return;
       inp.addEventListener('input', function () {
         var vEl = document.getElementById('val-' + key);
         if (vEl) vEl.textContent = String(this.value);
+        currentGenome.P[key] = Number(this.value) / 100;
+        if (!dialRafId) {
+          dialRafId = requestAnimationFrame(function () {
+            dialRafId = 0;
+            rebuildPlayer(currentGenome, true);
+          });
+        }
       });
       inp.addEventListener('change', function () {
         currentGenome.P[key] = Number(this.value) / 100;
@@ -1019,16 +1121,6 @@
         this.classList.toggle('is-active', cutawayOn);
         this.setAttribute('aria-pressed', cutawayOn ? 'true' : 'false');
         if (playerCreature) playerCreature.setCutaway(cutawayOn);
-      });
-    }
-
-    var chkClassic = document.getElementById('chk-classic');
-    if (chkClassic) {
-      chkClassic.addEventListener('click', function () {
-        classicOn = !classicOn;
-        this.classList.toggle('is-active', classicOn);
-        this.setAttribute('aria-pressed', classicOn ? 'true' : 'false');
-        applyCreatureFlags();
       });
     }
 
@@ -1147,31 +1239,43 @@
       });
     }
 
-    var btnReseedQuarry = document.getElementById('btn-reseed-quarry');
-    if (btnReseedQuarry) {
-      btnReseedQuarry.addEventListener('click', function () {
-        waveNumber += 1;
-        spawnQuarryWave();
-      });
-    }
-
     var btnBurst = document.getElementById('btn-burst');
     if (btnBurst) btnBurst.addEventListener('click', triggerBurst);
 
     var btnStrike = document.getElementById('btn-strike');
     if (btnStrike) btnStrike.addEventListener('click', triggerStrike);
 
-    function toggleThreat() {
-      threatToggle = !threatToggle;
+    function syncDisplayButtons() {
       [btnThreat, btnThreatStudio, btnThreatChip].forEach(function (b) {
         if (!b) return;
         b.classList.toggle('is-active', threatToggle);
         b.setAttribute('aria-pressed', threatToggle ? 'true' : 'false');
       });
+      [btnCoax, btnCoaxStudio, btnCoaxChip].forEach(function (b) {
+        if (!b) return;
+        b.classList.toggle('is-active', coaxToggle);
+        b.setAttribute('aria-pressed', coaxToggle ? 'true' : 'false');
+      });
+      stage.setAttribute('data-display', coaxToggle ? 'coax' : (threatToggle ? 'threat' : 'neutral'));
+    }
+
+    function toggleThreat() {
+      threatToggle = !threatToggle;
+      if (threatToggle) coaxToggle = false;
+      syncDisplayButtons();
     }
     if (btnThreat) btnThreat.addEventListener('click', toggleThreat);
     if (btnThreatStudio) btnThreatStudio.addEventListener('click', toggleThreat);
     if (btnThreatChip) btnThreatChip.addEventListener('click', toggleThreat);
+
+    function toggleCoax() {
+      coaxToggle = !coaxToggle;
+      if (coaxToggle) threatToggle = false;
+      syncDisplayButtons();
+    }
+    if (btnCoax) btnCoax.addEventListener('click', toggleCoax);
+    if (btnCoaxStudio) btnCoaxStudio.addEventListener('click', toggleCoax);
+    if (btnCoaxChip) btnCoaxChip.addEventListener('click', toggleCoax);
 
     if (btnCruise) {
       btnCruise.addEventListener('click', function () {
@@ -1196,6 +1300,8 @@
         triggerStrike();
       } else if (k === 'c') {
         toggleThreat();
+      } else if (k === 'x') {
+        toggleCoax();
       }
     });
     global.addEventListener('keyup', function (e) {
@@ -1204,23 +1310,39 @@
 
     function updateBackgroundAndLights() {
       var isLight = document.body.classList.contains('light-mode');
-      var baseVis = isLight ? fogColorLightVis : fogColorVis;
+      var baseVis = trueAmbient ? fogColorBioVis : (isLight ? fogColorLightVis : fogColorVis);
       var irW = shared.uIR.value;
       var magW = shared.uMag.value;
       var fv = Math.max(0, 1 - irW - magW);
 
       scene.background.copy(baseVis).lerp(fogColorIR, irW).lerp(fogColorMag, magW);
       scene.fog.color.copy(scene.background);
-      scene.fog.density = 0.0078 * fv + 0.024 * irW + 0.013 * magW;
+      scene.fog.density = (trueAmbient ? 0.0052 : 0.0078) * fv + 0.024 * irW + 0.013 * magW;
 
-      headlamp.intensity = 48 * fv;
-      keyLight.intensity = 2.0 * fv + 0.3 * (1 - fv);
-      rimLight.intensity = 2.2 * fv + 0.2 * (1 - fv);
-      hemi.intensity = 0.55 * fv + 0.12;
-      portLight.intensity = 8.5 * fv;
+      if (trueAmbient) {
+        headlamp.intensity = 0;
+        keyLight.intensity = 0.04 * (1 - fv);
+        rimLight.intensity = 0.03 * (1 - fv);
+        hemi.intensity = 0.015;
+        portLight.intensity = 10.5 * fv;
+        scene.environment = fv > 0.4 ? null : envMapTex;
+        var playerGlow = coaxToggle ? 2.4 : (threatToggle ? 2.2 : (0.9 + shared.uPulse.value * 0.9));
+        bioPlayerLight.intensity = playerGlow * fv;
+      } else {
+        headlamp.intensity = 48 * fv;
+        keyLight.intensity = 2.0 * fv + 0.3 * (1 - fv);
+        rimLight.intensity = 2.2 * fv + 0.2 * (1 - fv);
+        hemi.intensity = 0.55 * fv + 0.12;
+        portLight.intensity = 8.5 * fv;
+        scene.environment = envMapTex;
+        bioPlayerLight.intensity = 0;
+      }
 
-      env.fieldMat.opacity = (0.52 + 0.24 * shared.uPulse.value) * magW;
-      env.plumeMat.opacity = 0.26 * fv + 0.72 * irW;
+      if (env.setTrueAmbient) env.setTrueAmbient(trueAmbient, fv);
+      if (env.fieldMat.uniforms) {
+        env.fieldMat.uniforms.uOpacity.value = (0.56 + 0.34 * shared.uPulse.value) * magW;
+      }
+      env.plumeMat.opacity = (trueAmbient ? 0.18 : 0.26) * fv + 0.72 * irW;
     }
 
     global.addEventListener('acidburn-mode-change', updateBackgroundAndLights);
@@ -1237,8 +1359,11 @@
           nearest = q;
         }
       }
-      var jellyLockDist = env.nearestJellyDistance(playerPos);
-      var lockDist = Math.min(nearestDist, jellyLockDist);
+
+      currentAimTarget = playmode === 'hunt' ? findAimedTarget(16.5) : null;
+      if (huntReticle) {
+        huntReticle.classList.toggle('is-locked', !!currentAimTarget);
+      }
 
       if (hudHunt) {
         hudHunt.textContent = playmode === 'creator'
@@ -1246,11 +1371,12 @@
           : 'HUNT ' + String(waveCleared).padStart(2, '0') + '/' + String(QUARRY_COUNT).padStart(2, '0') + ' · W' + waveNumber;
       }
       if (hudTrg) {
-        if (lockDist <= 13.5) {
-          hudTrg.textContent = 'LOCK ' + Math.round(lockDist) + 'm · STRIKE';
+        if (currentAimTarget) {
+          hudTrg.textContent = 'LOCK ' + currentAimTarget.label + ' · ' + Math.round(currentAimTarget.dist) + 'm';
           hudTrg.classList.add('is-locked');
         } else if (nearest) {
-          hudTrg.textContent = 'TRG ' + Math.round(nearestDist) + 'm · ' + nearest.creature.traits.magFreq + 'Hz';
+          var stTag = nearest.state === 'forage' ? (nearest.creature.traits.magFreq + 'Hz') : nearest.state.toUpperCase();
+          hudTrg.textContent = 'TRG ' + Math.round(nearestDist) + 'm · ' + stTag;
           hudTrg.classList.remove('is-locked');
         } else {
           hudTrg.textContent = 'TRG NONE';
@@ -1277,6 +1403,7 @@
     var smoothedFps = 60;
     var uiTimer = 0;
     var jetEmitAcc = 0;
+    var firstRendered = false;
 
     function frame(now) {
       requestAnimationFrame(frame);
@@ -1303,8 +1430,9 @@
       shared.uMag.value += (targetMag - shared.uMag.value) * specSpeed;
       updateBackgroundAndLights();
 
-      // Swim steering (only active in 'hunt' mode; 'creator' stays posed in studio)
+      // Twin-pad & keyboard swim steering (only active in 'hunt' mode; 'creator' stays posed in studio)
       var thrust = 0;
+      var strafe = 0;
       var yawRate = 0;
       var pitchRate = 0;
       if (playmode === 'hunt' && currentPose !== 'dead') {
@@ -1315,8 +1443,17 @@
         if (keys['e']) pitchRate += 1;
         if (keys['q']) pitchRate -= 1;
 
-        if (Math.abs(joyX) > 0.08) yawRate -= joyX * 1.15;
-        if (Math.abs(joyY) > 0.08) thrust += joyY * 1.1;
+        // Left joystick (#swim-pad): Y = forward/back swim, X = turn/strafe
+        if (Math.abs(joyX) > 0.08) {
+          strafe += joyX * 0.85;
+          yawRate -= joyX * 0.65;
+        }
+        if (Math.abs(joyY) > 0.08) thrust += joyY * 1.15;
+
+        // Right joystick (#look-pad): camera angle yaw + pitch
+        if (Math.abs(lookX) > 0.05) yawRate -= lookX * 1.25;
+        if (Math.abs(lookY) > 0.05) pitchRate += lookY * 1.15;
+
         if (holdRise) pitchRate += 1;
         if (holdDive) pitchRate -= 1;
 
@@ -1332,17 +1469,29 @@
         burstTimer = 0;
       }
       if (threatTimer > 0) threatTimer = Math.max(0, threatTimer - dt);
+      if (coaxTimer > 0) coaxTimer = Math.max(0, coaxTimer - dt);
 
       if (playmode === 'hunt') {
-        playerYaw += yawRate * 2.1 * dt;
-        playerPitch = Math.max(-1.05, Math.min(1.05, playerPitch + pitchRate * 1.45 * dt));
-        playerBank += (-yawRate * 0.32 - playerBank) * Math.min(1, dt * 5);
+        var manualTurn = Math.abs(yawRate) > 0.01 || Math.abs(pitchRate) > 0.01;
+        if (isOrbitDragging && !manualTurn) {
+          camera.getWorldDirection(rayDir).normalize();
+          playerYaw = Math.atan2(rayDir.x, rayDir.z);
+          playerPitch = Math.max(-1.05, Math.min(1.05, Math.asin(Math.max(-1, Math.min(1, rayDir.y))) + 0.10));
+        } else {
+          playerYaw += yawRate * 2.15 * dt;
+          playerPitch = Math.max(-1.05, Math.min(1.05, playerPitch + pitchRate * 1.5 * dt));
+        }
+        playerBank += (-(yawRate * 0.30 + strafe * 0.16) - playerBank) * Math.min(1, dt * 5);
 
         eulerTmp.set(-playerPitch, playerYaw, playerBank, 'YXZ');
         fwdVec.set(0, 0, 1).applyEuler(eulerTmp).normalize();
+        rightVec.crossVectors(UPV, fwdVec).normalize();
 
-        var accel = (currentPose === 'crawl' || currentPose === 'upright' ? 11.0 : 23.0) * thrust;
-        playerVel.addScaledVector(fwdVec, accel * dt);
+        var accel = currentPose === 'crawl' || currentPose === 'upright' ? 11.0 : 23.0;
+        playerVel.addScaledVector(fwdVec, accel * thrust * dt);
+        if (Math.abs(strafe) > 0.01) {
+          playerVel.addScaledVector(rightVec, -accel * 0.55 * strafe * dt);
+        }
         playerVel.multiplyScalar(Math.exp(-2.8 * dt));
 
         camDelta.copy(playerVel).multiplyScalar(dt);
@@ -1365,6 +1514,15 @@
           playerPos.y = FLOOR_Y + 2.0;
         }
         camera.position.add(camDelta);
+
+        if (!isOrbitDragging) {
+          var curCamDist = Math.max(3.5, Math.min(26, camera.position.distanceTo(playerPos)));
+          desiredCamOffset.copy(fwdVec).multiplyScalar(-curCamDist);
+          desiredCamOffset.y += 1.25;
+          tmpVec.copy(playerPos).add(desiredCamOffset);
+          var followK = manualTurn ? Math.min(1, dt * 9.5) : Math.min(1, dt * 2.4);
+          camera.position.lerp(tmpVec, followK);
+        }
       } else {
         playerVel.set(0, 0, 0);
         eulerTmp.set(-playerPitch, playerYaw, 0, 'YXZ');
@@ -1374,7 +1532,7 @@
         stage.clientWidth <= 600 && stage.clientHeight > 500;
       controls.target.set(
         playerPos.x,
-        playerPos.y - (portraitStudio ? 0.85 : 0),
+        playerPos.y + (playmode === 'hunt' ? 0.55 : (portraitStudio ? -0.85 : 0)),
         playerPos.z
       );
       controls.update();
@@ -1382,16 +1540,18 @@
       headlamp.position.copy(camera.position);
       headlamp.target.position.copy(playerPos);
       headlamp.target.updateMatrixWorld();
+      bioPlayerLight.position.copy(playerPos);
 
       var camDist = camera.position.distanceTo(playerPos);
       var speed = playerVel.length();
       var threatAmt = threatToggle ? 1.0 : Math.min(1, threatTimer);
+      var coaxAmt = coaxToggle ? 1.0 : Math.min(1, coaxTimer);
       var burstAmt = Math.min(1, burstTimer);
 
       if (playerCreature) {
         playerCreature.group.position.copy(playerPos);
         playerCreature.group.quaternion.setFromEuler(eulerTmp);
-        var pPulse = playerCreature.update(dt, simTime, speed, yawRate, threatAmt, burstAmt, 0, camDist, true);
+        var pPulse = playerCreature.update(dt, simTime, speed, yawRate, threatAmt, burstAmt, 0, camDist, true, coaxAmt);
         shared.uPulse.value = pPulse;
 
         if (!reducedMotion && playmode === 'hunt' && (burstAmt > 0.05 || speed > 3.0)) {
@@ -1404,26 +1564,70 @@
         }
       }
 
+      // Quarry AI: Threat, Coaxing, Stalking, Fleeing & Inter-specimen displays
       for (var qi = 0; qi < quarryPool.length; qi++) {
         var q = quarryPool[qi];
         if (!q.alive) continue;
         var toPlayer = tmpVec.subVectors(playerPos, q.pos);
         var distToPlayer = toPlayer.length();
+        var tgtSpd = q.speedBase;
 
-        if (playmode === 'hunt' && distToPlayer < 4.0) {
-          captureQuarry(q);
-          continue;
-        }
-
-        if (distToPlayer < 16 && speed > 4.2) {
-          q.threat = Math.min(1, q.threat + dt * 2.5);
-          q.yaw = Math.atan2(-toPlayer.x, -toPlayer.z);
+        if (playmode === 'hunt' && distToPlayer < 36 && (threatAmt > 0.35 || burstAmt > 0.25 || speed > 5.5)) {
+          if (q.temperament === 'bold') {
+            q.state = distToPlayer < 13 ? 'stalk' : 'threat';
+            q.threat = Math.min(1, q.threat + dt * 2.6);
+            q.coax = Math.max(0, q.coax - dt * 2.5);
+            q.yaw = Math.atan2(toPlayer.x, toPlayer.z);
+            tgtSpd = q.speedBase * (q.state === 'stalk' ? 1.45 : 0.72);
+            if (distToPlayer < 4.4 && q.stateTimer <= 0) {
+              q.stateTimer = 2.2;
+              strikeRing.trigger(q.pos);
+              playerVel.addScaledVector(toPlayer.normalize(), 6.5);
+            }
+          } else {
+            q.state = 'flee';
+            q.threat = Math.min(1, q.threat + dt * 2.5);
+            q.coax = Math.max(0, q.coax - dt * 2.5);
+            q.yaw = Math.atan2(-toPlayer.x, -toPlayer.z);
+            tgtSpd = q.speedBase * 1.85;
+          }
+        } else if (playmode === 'hunt' && coaxAmt > 0.35 && distToPlayer < 38) {
+          q.state = 'coax';
+          q.threat = Math.max(0, q.threat - dt * 2.2);
+          var coaxGain = q.temperament === 'timid' ? 0.65 : 1.0;
+          q.coax = Math.min(coaxGain, q.coax + dt * 1.9);
+          var orbitAng = Math.atan2(toPlayer.x, toPlayer.z) + (distToPlayer < 9.5 ? Math.PI * 0.42 : 0);
+          q.yaw = orbitAng;
+          tgtSpd = distToPlayer < 7.5 ? 0.55 : q.speedBase * 0.72;
         } else {
-          q.threat = Math.max(0, q.threat - dt * 0.8);
+          // Check neighboring xenolithodes for organic territorial threat / coax displays
+          var rival = null;
+          var rivalD = 15;
+          for (var qj = 0; qj < quarryPool.length; qj++) {
+            if (qj === qi || !quarryPool[qj].alive) continue;
+            var nd = q.pos.distanceTo(quarryPool[qj].pos);
+            if (nd < rivalD) { rivalD = nd; rival = quarryPool[qj]; }
+          }
+          if (rival && rivalD < 12) {
+            if ((qi + rival.id) % 2 === 0) {
+              q.state = 'threat';
+              q.threat = Math.min(0.9, q.threat + dt * 1.4);
+              q.coax = Math.max(0, q.coax - dt * 1.5);
+            } else {
+              q.state = 'coax';
+              q.coax = Math.min(0.85, q.coax + dt * 1.3);
+              q.threat = Math.max(0, q.threat - dt * 1.5);
+            }
+          } else {
+            q.state = 'forage';
+            q.threat = Math.max(0, q.threat - dt * 0.8);
+            q.coax = Math.max(0, q.coax - dt * 0.9);
+          }
           q.yaw += (q.turnBias + Math.sin(simTime * 0.4 + q.id) * 0.35) * dt;
         }
 
-        var tgtSpd = q.speedBase * (1.0 + q.threat * 0.9);
+        if (q.stateTimer > 0) q.stateTimer = Math.max(0, q.stateTimer - dt);
+
         desiredFwd.set(
           Math.sin(q.yaw),
           Math.sin(simTime * 0.55 + q.id * 1.7) * 0.2,
@@ -1441,7 +1645,7 @@
 
         q.creature.group.position.copy(q.pos);
         q.creature.group.lookAt(q.pos.x + q.vel.x, q.pos.y + q.vel.y, q.pos.z + q.vel.z);
-        q.creature.update(dt, simTime, q.vel.length(), 0, q.threat, 0, 0, distToPlayer, distToPlayer < 48);
+        q.creature.update(dt, simTime, q.vel.length(), 0, q.threat, 0, 0, distToPlayer, distToPlayer < 48, q.coax);
       }
 
       env.update(dt, simTime);
@@ -1449,12 +1653,16 @@
       strikeRing.update(dt);
 
       uiTimer += dt;
-      if (uiTimer >= 0.25) {
+      if (uiTimer >= 0.15) {
         uiTimer = 0;
         updateHudReadouts(speed, smoothedFps);
       }
 
       renderer.render(scene, camera);
+      if (!firstRendered) {
+        firstRendered = true;
+        hideLoader();
+      }
     }
 
     requestAnimationFrame(frame);
@@ -1462,11 +1670,43 @@
     global.XenoRockDebug = {
       setSpectrum: setSpectrum,
       getSpectrum: function () { return spectrum; },
+      setTrueAmbient: function (on) {
+        trueAmbient = !!on;
+        if (btnAmbient) {
+          btnAmbient.classList.toggle('is-active', trueAmbient);
+          btnAmbient.setAttribute('aria-pressed', trueAmbient ? 'true' : 'false');
+        }
+        stage.setAttribute('data-ambient', trueAmbient ? 'bio' : 'lit');
+        updateBackgroundAndLights();
+      },
+      getTrueAmbient: function () { return trueAmbient; },
       setGameMode: setGameMode,
       getGameMode: function () { return playmode; },
       triggerStrike: triggerStrike,
       isAttacking: function () { return playerCreature ? playerCreature.isAttacking() : false; },
       getAttackPhase: function () { return playerCreature ? playerCreature.getAttackPhase() : 'idle'; },
+      aimAtNearestQuarry: function () {
+        var bestQ = null;
+        var bestD = 9999;
+        for (var i = 0; i < quarryPool.length; i++) {
+          if (!quarryPool[i].alive) continue;
+          var d = quarryPool[i].pos.distanceTo(playerPos);
+          if (d < bestD) { bestD = d; bestQ = quarryPool[i]; }
+        }
+        if (!bestQ) return false;
+        tmpVec.subVectors(bestQ.pos, playerPos);
+        var dir = tmpVec.clone().normalize();
+        playerPos.copy(bestQ.pos).addScaledVector(dir, -7.5);
+        playerYaw = Math.atan2(dir.x, dir.z);
+        playerPitch = Math.max(-1.05, Math.min(1.05, Math.asin(Math.max(-1, Math.min(1, dir.y)))));
+        camera.position.copy(playerPos).addScaledVector(dir, -7.5);
+        camera.position.y += 1.25;
+        camera.lookAt(playerPos.x, playerPos.y + 0.55, playerPos.z);
+        controls.target.set(playerPos.x, playerPos.y + 0.55, playerPos.z);
+        controls.update();
+        updateHudReadouts(0, smoothedFps || 60);
+        return !!currentAimTarget;
+      },
       captureNearest: function () {
         for (var i = 0; i < quarryPool.length; i++) {
           if (quarryPool[i].alive) {
@@ -1477,8 +1717,19 @@
         return false;
       },
       getStats: function () {
+        var qStates = { forage: 0, threat: 0, coax: 0, flee: 0, stalk: 0 };
+        for (var i = 0; i < quarryPool.length; i++) {
+          if (quarryPool[i].alive && qStates[quarryPool[i].state] !== undefined) {
+            qStates[quarryPool[i].state] += 1;
+          }
+        }
         return {
           playmode: playmode,
+          trueAmbient: trueAmbient,
+          threatToggle: threatToggle,
+          coaxToggle: coaxToggle,
+          aimLocked: !!currentAimTarget,
+          quarryStates: qStates,
           tankRadius: RIN,
           outerIceRadius: ROUT,
           jelliesCount: env.jelliesCount,
@@ -1489,6 +1740,7 @@
           fps: smoothedFps,
           arch: playerCreature ? playerCreature.traits.arch : (currentGenome.P.arch || ''),
           nChambers: playerCreature ? playerCreature.traits.nChambers : 0,
+          hitRadius: playerCreature ? playerCreature.traits.hitRadius : 0,
           seed: currentGenome.seed,
           code: Genome.encode(currentGenome)
         };
@@ -1761,6 +2013,7 @@
     subVentGeo.translate(0, 4.6, 0);
 
     var vents = [];
+    var ventLights = [];
     var plumePts = [];
     for (var v = 0; v < 9; v++) {
       var va = (v / 9) * TWO_PI + 0.32;
@@ -1786,7 +2039,15 @@
         vg.add(sm);
       }
       scene.add(vg);
-      vents.push({ x: vx, y: vy + 16.5 * vScale, z: vz });
+      var vTopY = vy + 16.5 * vScale;
+      vents.push({ x: vx, y: vTopY, z: vz });
+
+      if (v < 3) {
+        var vL = new THREE.PointLight(0xff6b1a, 2.2, 76, 1.3);
+        vL.position.set(vx, vTopY + 2.5, vz);
+        scene.add(vL);
+        ventLights.push(vL);
+      }
 
       for (var p = 0; p < 120; p++) {
         plumePts.push(vx + (rng() - 0.5) * 4.2, vy + 16 + rng() * 72, vz + (rng() - 0.5) * 4.2);
@@ -1831,35 +2092,28 @@
     };
     scene.add(new THREE.Points(plumeGeo, plumeMat));
 
-    // 4. GPU-Swaying Sulfur Kelp Forest (2600 tapered ribbons across 152m basin)
+    // 4. GPU-Swaying Amber-Ochre Hydrothermal Tubeworm Colony (2600 segmented stalks across 152m basin)
     var kelpCount = 2600;
-    var kelpGeo = new THREE.PlaneGeometry(0.42, 10.5, 1, 5);
-    var kp = kelpGeo.attributes.position;
-    for (var ki0 = 0; ki0 < kp.count; ki0++) {
-      var ky = kp.getY(ki0) + 5.25;
-      var frac = ky / 10.5;
-      kp.setY(ki0, ky);
-      kp.setX(ki0, kp.getX(ki0) * (1.0 - frac * 0.72));
-    }
+    var kelpGeo = new THREE.CylinderGeometry(0.032, 0.135, 8.5, 5, 6);
+    kelpGeo.translate(0, 4.25, 0);
     kelpGeo.computeVertexNormals();
     var kelpAK = new Float32Array(kelpCount * 3);
     kelpGeo.setAttribute('aK', new THREE.InstancedBufferAttribute(kelpAK, 3));
 
     var kelpMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
-      color: 0x26381f,
-      emissive: 0x091206,
-      roughness: 0.62,
-      side: THREE.DoubleSide
-    }), shared, { heat: 0.14, mag: 0.14 });
+      color: 0x8a5418,
+      emissive: 0x1a0c02,
+      roughness: 0.68
+    }), shared, { heat: 0.24, mag: 0.18, isKelp: true });
     var origKelpCompile = kelpMat.onBeforeCompile;
     kelpMat.onBeforeCompile = function (sh) {
       origKelpCompile(sh);
       sh.vertexShader = 'uniform float uTime;\nattribute vec3 aK;\n' + sh.vertexShader.replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nfloat hFrac=clamp(position.y/10.5,0.0,1.0);\nvec3 iPos=vec3(0.0);\n#ifdef USE_INSTANCING\niPos=vec3(instanceMatrix[3][0],instanceMatrix[3][1],instanceMatrix[3][2]);\n#endif\ntransformed.x+=sin(uTime*aK.y+aK.x+iPos.x*0.09+hFrac*2.6)*hFrac*aK.z;\ntransformed.z+=cos(uTime*aK.y*0.85+aK.x+iPos.z*0.09+hFrac*2.2)*hFrac*aK.z*0.85;\n'
+        '#include <begin_vertex>\nfloat hFrac=clamp(position.y/8.5,0.0,1.0);\nvec3 iPos=vec3(0.0);\n#ifdef USE_INSTANCING\niPos=vec3(instanceMatrix[3][0],instanceMatrix[3][1],instanceMatrix[3][2]);\n#endif\ntransformed.x+=sin(uTime*aK.y+aK.x+iPos.x*0.09+hFrac*2.6)*hFrac*aK.z;\ntransformed.z+=cos(uTime*aK.y*0.85+aK.x+iPos.z*0.09+hFrac*2.2)*hFrac*aK.z*0.85;\n'
       );
     };
-    kelpMat.customProgramCacheKey = function () { return 'xr_w3_kelp'; };
+    kelpMat.customProgramCacheKey = function () { return 'xr_w4_tubeworms'; };
     var kelpMesh = new THREE.InstancedMesh(kelpGeo, kelpMat, kelpCount);
     var kd = new THREE.Object3D();
     for (var ki = 0; ki < kelpCount; ki++) {
@@ -1867,7 +2121,7 @@
       var kr = 8 + Math.sqrt(rng()) * 124;
       var kx = Math.cos(ka) * kr;
       var kz = Math.sin(ka) * kr;
-      kd.position.set(kx, floorHeight(kx, kz) - 0.4, kz);
+      kd.position.set(kx, floorHeight(kx, kz) - 0.35, kz);
       kd.rotation.set(0, rng() * TWO_PI, 0);
       var ks = 0.65 + rng() * 1.45;
       kd.scale.set(ks, ks * (0.75 + rng() * 0.95), ks);
@@ -1983,11 +2237,12 @@
         quat: new THREE.Quaternion().setFromEuler(new THREE.Euler(rng() * TWO_PI, rng() * TWO_PI, rng() * TWO_PI)),
         axis: new THREE.Vector3(rng() - 0.5, rng() - 0.5, rng() - 0.5).normalize(),
         spin: 0.25 + rng() * 0.55,
-        scale: 1.05 + rng() * 0.7
+        scale: 1.05 + rng() * 0.7,
+        eatenTimer: 0
       });
     }
 
-    // 7. 10 Intertwined 3-Strand Plasma Tendrils + Oblong Ferrofluid Beads + FULL 7x4 B-Field Loops (280 loops)
+    // 7. 10 Intertwined 3-Strand Plasma Tendrils + Oblong Ferrofluid Beads + FULL 7x4 Propagating B-Field Loops
     var tendrilMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
       color: 0x161c22,
       roughness: 0.32,
@@ -2002,12 +2257,46 @@
     var beadMesh = new THREE.InstancedMesh(beadGeo, tendrilMat, TENDRIL_N * BEADS_PER_TENDRIL);
     var beadIdx = 0;
 
-    var fieldMat = new THREE.LineBasicMaterial({
-      color: 0x56e0ff,
+    var fieldMat = new THREE.ShaderMaterial({
       transparent: true,
-      opacity: 0,
+      depthWrite: false,
       blending: THREE.AdditiveBlending,
-      depthWrite: false
+      uniforms: {
+        uTime: shared.uTime,
+        uPulse: shared.uPulse,
+        uOpacity: { value: 0 }
+      },
+      vertexShader: [
+        'attribute vec3 aLoop;', // (arcU 0..1, shellK, phaseSeed)
+        'attribute vec3 aRadial;',
+        'uniform float uTime;',
+        'uniform float uPulse;',
+        'varying float vArc;',
+        'varying float vShell;',
+        'varying float vWave;',
+        'void main(){',
+        '  vArc = aLoop.x;',
+        '  vShell = aLoop.y;',
+        '  float omega = 2.8 + vShell * 0.45;',
+        '  float kPhase = uTime * omega - vShell * 1.15 - vArc * 12.56637 + aLoop.z;',
+        '  float alfven = sin(kPhase) * (0.38 + 0.22 * vShell + 0.28 * uPulse) * abs(sin(vArc * 3.14159265));',
+        '  vec3 displaced = position + aRadial * alfven;',
+        '  vWave = 0.5 + 0.5 * sin(uTime * 3.6 - vShell * 1.35 - vArc * 6.283185 + aLoop.z * 0.5);',
+        '  gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);',
+        '}'
+      ].join('\n'),
+      fragmentShader: [
+        'uniform float uOpacity;',
+        'varying float vArc;',
+        'varying float vShell;',
+        'varying float vWave;',
+        'void main(){',
+        '  float skin = exp(-vShell * 0.26);',
+        '  float packet = 0.35 + 0.65 * pow(vWave, 1.8);',
+        '  vec3 col = mix(vec3(0.08, 0.52, 0.92), vec3(0.72, 0.98, 1.0), packet);',
+        '  gl_FragColor = vec4(col, uOpacity * skin * (0.42 + 0.58 * packet));',
+        '}'
+      ].join('\n')
     });
 
     var SHELL_KS = [0.35, 0.6, 0.9, 1.3, 1.8, 2.5, 3.3];
@@ -2070,7 +2359,7 @@
         beadMesh.setMatrixAt(beadIdx++, kd.matrix);
       }
 
-      // 7 concentric flux shells x 4 lateral azimuthal offsets per tendril
+      // 7 concentric flux shells x 4 lateral azimuthal offsets per tendril with propagating Alfvén wave attributes
       var topY = baseY + tendrilH;
       var midY = (baseY + topY) * 0.5;
       var halfH = tendrilH * 0.5;
@@ -2080,22 +2369,31 @@
       var tanDirZ = Math.cos(ta);
 
       for (var sk = 0; sk < SHELL_KS.length; sk++) {
-        var kShell = SHELL_KS[sk] * 4.2;
+        var shellK = SHELL_KS[sk];
+        var kShell = shellK * 4.2;
         for (var lo = 0; lo < LAT_OFFS.length; lo++) {
           var lat = LAT_OFFS[lo] * 4.4;
           var fPts = [];
+          var fLoop = [];
+          var fRad = [];
           for (var s = 0; s <= 32; s++) {
-            var th = (s / 32) * TWO_PI;
+            var arcU = s / 32;
+            var th = arcU * TWO_PI;
             var sinT = Math.sin(th);
             var cosT = Math.cos(th);
             var rx = kShell * sinT;
-            var px = tx + rx * radDirX + lat * sinT * tanDirX;
-            var pz = tz + rx * radDirZ + lat * sinT * tanDirZ;
-            var py = midY + halfH * cosT * (1.0 + 0.08 * SHELL_KS[sk]);
-            fPts.push(px, py, pz);
+            var ox = rx * radDirX + lat * sinT * tanDirX;
+            var oz = rx * radDirZ + lat * sinT * tanDirZ;
+            var oy = halfH * cosT * (1.0 + 0.08 * shellK);
+            fPts.push(tx + ox, midY + oy, tz + oz);
+            fLoop.push(arcU, shellK, ti * 0.7 + lo * 0.45);
+            var rLen = Math.hypot(ox, oz) || 1;
+            fRad.push(ox / rLen, 0.25 * cosT, oz / rLen);
           }
           var fg = new THREE.BufferGeometry();
           fg.setAttribute('position', new THREE.Float32BufferAttribute(fPts, 3));
+          fg.setAttribute('aLoop', new THREE.Float32BufferAttribute(fLoop, 3));
+          fg.setAttribute('aRadial', new THREE.Float32BufferAttribute(fRad, 3));
           scene.add(new THREE.Line(fg, fieldMat));
           fieldLoopsCount += 1;
         }
@@ -2104,10 +2402,9 @@
     beadMesh.instanceMatrix.needsUpdate = true;
     scene.add(beadMesh);
 
-    // 8. 520 Instanced Sulfur Jellies (Exact 4 Voronoi Trabecular Radiolarian Orders + Hollow-Bell Classic w/ 10 Fringe Tentacles)
+    // 8. 520 Instanced Sulfur Jellies (Exact 4 Voronoi Trabecular Radiolarian Orders)
     var JEL_N = 520;
     var ORDER_COUNTS = [198, 140, 104, 78]; // 38% / 27% / 20% / 15%
-    var JEL_NF = 10;
 
     var orderSpecs = [
       { thrust: 1.0, gel: [1.0, 1.0, 1.0] },      // 0: Spined Sphere
@@ -2256,46 +2553,6 @@
     scene.add(rGelMesh);
     scene.add(gutMesh);
 
-    // Classic jellies (hidden until Classic toggled ON): hollow double-walled bell + SO2 sac + 10 thin tentacles
-    var bellPts = [];
-    for (var bo = 0; bo <= 15; bo++) {
-      var btOut = bo / 15;
-      var angOut = btOut * Math.PI * 0.56;
-      bellPts.push(new THREE.Vector2(Math.sin(angOut) * 0.48, Math.cos(angOut) * 0.44 - 0.10));
-    }
-    bellPts.push(new THREE.Vector2(0.44, -0.15));
-    for (var bin = 15; bin >= 0; bin--) {
-      var btIn = bin / 15;
-      var angIn = btIn * Math.PI * 0.54;
-      bellPts.push(new THREE.Vector2(Math.sin(angIn) * 0.39, Math.cos(angIn) * 0.34 - 0.08));
-    }
-    var bellGeo = new THREE.LatheGeometry(bellPts, 22);
-    var bellMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
-      color: 0xd8d6b2,
-      emissive: 0x161408,
-      roughness: 0.22,
-      transparent: true,
-      opacity: 0.58,
-      side: THREE.DoubleSide
-    }), shared, { heat: 0.34, mag: 0.24, isJelly: true, isClassicBell: true });
-    var sacMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
-      color: 0x8d969c,
-      roughness: 0.14,
-      metalness: 0.88
-    }), shared, { heat: 0.28, mag: 0.42, isJelly: true });
-    var frGeo = new THREE.CylinderGeometry(0.006, 0.002, 1, 4, 1);
-    frGeo.translate(0, -0.5, 0);
-
-    var classicBellMesh = new THREE.InstancedMesh(bellGeo, bellMat, JEL_N);
-    var classicSacMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.1, 10, 8), sacMat, JEL_N);
-    var classicFringeMesh = new THREE.InstancedMesh(frGeo, bellMat, JEL_N * JEL_NF);
-    classicBellMesh.visible = false;
-    classicSacMesh.visible = false;
-    classicFringeMesh.visible = false;
-    scene.add(classicBellMesh);
-    scene.add(classicSacMesh);
-    scene.add(classicFringeMesh);
-
     var jelData = [];
     var orderIdx = 0;
     var orderLocalK = 0;
@@ -2345,24 +2602,43 @@
     };
     scene.add(new THREE.Points(moteGeo, moteMat));
 
-    var isClassic = false;
-
     return {
       fieldMat: fieldMat,
       plumeMat: plumeMat,
       jelliesCount: JEL_N,
       fieldLoopsCount: fieldLoopsCount,
       portholesCount: ico.pentagons.length,
-      setJellyClassic: function (on) {
-        isClassic = !!on;
-        for (var i = 0; i < 4; i++) {
-          radOrders[i].shell.visible = !isClassic;
-          radOrders[i].spk.visible = !isClassic;
+      setTrueAmbient: function (on, fv) {
+        var bioBoost = (on && fv > 0.2) ? fv : 0;
+        for (var vi = 0; vi < ventLights.length; vi++) {
+          ventLights[vi].intensity = (2.2 + 7.5 * bioBoost) * Math.max(0.25, fv);
         }
-        rGelMesh.visible = !isClassic;
-        classicBellMesh.visible = isClassic;
-        classicSacMesh.visible = isClassic;
-        classicFringeMesh.visible = isClassic;
+        mossMat.emissiveIntensity = 1.0 + 1.8 * bioBoost;
+        gutMat.emissiveIntensity = 1.0 + 3.2 * bioBoost;
+        rGelMat.emissiveIntensity = 1.0 + 2.4 * bioBoost;
+        sporeMat.emissiveIntensity = 1.0 + 2.6 * bioBoost;
+        cryMat.emissiveIntensity = 1.0 + 1.5 * bioBoost;
+        plumeMat.color.setHex(bioBoost > 0.5 ? 0xe07024 : 0xff6b2b);
+      },
+      forEachHitTarget: function (cb) {
+        for (var i = 0; i < JEL_N; i++) {
+          if (jelData[i].eatenTimer > 0) continue;
+          cb('jelly', i, jelData[i].p, Math.max(0.85, jelData[i].s * 0.78), 'JELLY');
+        }
+        for (var w = 0; w < worms.length; w++) {
+          if (worms[w].eatenTimer > 0) continue;
+          cb('worm', w, worms[w].pos, worms[w].scale * 0.72, 'WORM');
+        }
+      },
+      captureJellyByIndex: function (idx) {
+        if (idx < 0 || idx >= JEL_N || jelData[idx].eatenTimer > 0) return null;
+        jelData[idx].eatenTimer = 6.0;
+        return jelData[idx].p.clone();
+      },
+      captureWormByIndex: function (idx) {
+        if (idx < 0 || idx >= worms.length || worms[idx].eatenTimer > 0) return null;
+        worms[idx].eatenTimer = 8.0;
+        return worms[idx].pos.clone();
       },
       nearestJellyDistance: function (fromPos) {
         var best = 9999;
@@ -2373,27 +2649,21 @@
         }
         return best;
       },
-      captureNearestJelly: function (fromPos, maxDist) {
-        var best = -1;
-        var bestD = maxDist;
-        for (var i = 0; i < JEL_N; i++) {
-          if (jelData[i].eatenTimer > 0) continue;
-          var d = jelData[i].p.distanceTo(fromPos);
-          if (d < bestD) {
-            bestD = d;
-            best = i;
-          }
-        }
-        if (best >= 0) {
-          jelData[best].eatenTimer = 6.0;
-          return jelData[best].p.clone();
-        }
-        return null;
-      },
       update: function (dt, t) {
         // Update tumbling drifting biological worm balls via 2 instanced meshes
         for (var wi = 0; wi < worms.length; wi++) {
           var wb = worms[wi];
+          if (wb.eatenTimer > 0) {
+            wb.eatenTimer = Math.max(0, wb.eatenTimer - dt);
+            M4.makeScale(0, 0, 0);
+            wormBodiesMesh.setMatrixAt(wi, M4);
+            wormSporesMesh.setMatrixAt(wi, M4);
+            if (wb.eatenTimer === 0) {
+              var vw = vents[wi % vents.length];
+              wb.pos.set(vw.x + (rng() - 0.5) * 14, vw.y + 6 + rng() * 18, vw.z + (rng() - 0.5) * 14);
+            }
+            continue;
+          }
           qa.setFromAxisAngle(wb.axis, dt * wb.spin);
           wb.quat.premultiply(qa);
           wb.pos.x += Math.sin(t * 0.25 + wi) * dt * 0.55;
@@ -2405,22 +2675,16 @@
         wormBodiesMesh.instanceMatrix.needsUpdate = true;
         wormSporesMesh.instanceMatrix.needsUpdate = true;
 
-        // Update 520 pulsing sulfur jellies
+        // Update 520 pulsing radiolarian sulfur jellies
         for (var i = 0; i < JEL_N; i++) {
           var j = jelData[i];
           if (j.eatenTimer > 0) {
             j.eatenTimer = Math.max(0, j.eatenTimer - dt);
             M4.makeScale(0, 0, 0);
-            if (!isClassic) {
-              var RF0 = radOrders[j.order];
-              RF0.shell.setMatrixAt(j.k, M4);
-              RF0.spk.setMatrixAt(j.k, M4);
-              rGelMesh.setMatrixAt(i, M4);
-            } else {
-              classicBellMesh.setMatrixAt(i, M4);
-              classicSacMesh.setMatrixAt(i, M4);
-              for (var ff0 = 0; ff0 < JEL_NF; ff0++) classicFringeMesh.setMatrixAt(i * JEL_NF + ff0, M4);
-            }
+            var RF0 = radOrders[j.order];
+            RF0.shell.setMatrixAt(j.k, M4);
+            RF0.spk.setMatrixAt(j.k, M4);
+            rGelMesh.setMatrixAt(i, M4);
             gutMesh.setMatrixAt(i, M4);
             if (j.eatenTimer === 0) {
               var vSpawn = vents[i % vents.length];
@@ -2432,7 +2696,7 @@
           j.ph += dt * j.f;
           var c = j.ph % 1;
           var contract = c < 0.28 ? Math.sin((c / 0.28) * Math.PI) : 0;
-          var thrustScale = isClassic ? 1.0 : radOrders[j.order].spec.thrust;
+          var thrustScale = radOrders[j.order].spec.thrust;
           j.v.addScaledVector(j.dir, contract * 0.9 * dt * thrustScale);
 
           // Gently swirl around center of tank & damp
@@ -2459,48 +2723,26 @@
           }
 
           q.setFromUnitVectors(UPV, j.dir);
-          var sr = j.s * (1 - 0.22 * contract);
-          var sy = j.s * (1 + 0.12 * contract);
 
           M4.compose(pv.copy(j.p).addScaledVector(j.dir, 0.04 * j.s), q, sv.set(j.s, j.s * 0.8, j.s));
           gutMesh.setMatrixAt(i, M4);
 
-          if (!isClassic) {
-            var RF = radOrders[j.order];
-            var ss = j.s * (1 + 0.03 * contract);
-            M4.compose(j.p, q, sv.set(ss, ss, ss));
-            RF.shell.setMatrixAt(j.k, M4);
-            RF.spk.setMatrixAt(j.k, M4);
-            var gs = RF.spec.gel;
-            M4.compose(j.p, q, sv.set(j.s * gs[0] * (1 - 0.16 * contract), j.s * gs[1] * (1 - 0.08 * contract), j.s * gs[2] * (1 - 0.16 * contract)));
-            rGelMesh.setMatrixAt(i, M4);
-          } else {
-            M4.compose(j.p, q, sv.set(sr, sy, sr));
-            classicBellMesh.setMatrixAt(i, M4);
-            M4.compose(pv.copy(j.p).addScaledVector(j.dir, 0.28 * j.s), q, sv.setScalar(j.s * (1 - 0.35 * contract)));
-            classicSacMesh.setMatrixAt(i, M4);
-            for (var f = 0; f < JEL_NF; f++) {
-              var a = (f / JEL_NF) * TWO_PI;
-              pv.set(Math.cos(a) * 0.42 * sr, -0.07 * j.s, Math.sin(a) * 0.42 * sr).applyQuaternion(q).add(j.p);
-              q2.copy(q).multiply(qa.setFromAxisAngle(sv.set(-Math.sin(a), 0, Math.cos(a)), 0.25 + 0.35 * contract));
-              M4.compose(pv, q2, sv.set(1, j.s * (0.55 + 0.2 * Math.sin(t * 2.2 + f)), 1));
-              classicFringeMesh.setMatrixAt(i * JEL_NF + f, M4);
-            }
-          }
+          var RF = radOrders[j.order];
+          var ss = j.s * (1 + 0.03 * contract);
+          M4.compose(j.p, q, sv.set(ss, ss, ss));
+          RF.shell.setMatrixAt(j.k, M4);
+          RF.spk.setMatrixAt(j.k, M4);
+          var gs = RF.spec.gel;
+          M4.compose(j.p, q, sv.set(j.s * gs[0] * (1 - 0.16 * contract), j.s * gs[1] * (1 - 0.08 * contract), j.s * gs[2] * (1 - 0.16 * contract)));
+          rGelMesh.setMatrixAt(i, M4);
         }
 
         gutMesh.instanceMatrix.needsUpdate = true;
-        if (!isClassic) {
-          for (var ro = 0; ro < 4; ro++) {
-            radOrders[ro].shell.instanceMatrix.needsUpdate = true;
-            radOrders[ro].spk.instanceMatrix.needsUpdate = true;
-          }
-          rGelMesh.instanceMatrix.needsUpdate = true;
-        } else {
-          classicBellMesh.instanceMatrix.needsUpdate = true;
-          classicSacMesh.instanceMatrix.needsUpdate = true;
-          classicFringeMesh.instanceMatrix.needsUpdate = true;
+        for (var ro = 0; ro < 4; ro++) {
+          radOrders[ro].shell.instanceMatrix.needsUpdate = true;
+          radOrders[ro].spk.instanceMatrix.needsUpdate = true;
         }
+        rGelMesh.instanceMatrix.needsUpdate = true;
       }
     };
   }

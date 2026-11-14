@@ -30,7 +30,7 @@
     stout: 'barrel'
   };
 
-  var DIAL_KEYS = ['orn', 'geo', 'scl', 'len', 'neck', 'flare', 'taper'];
+  var DIAL_KEYS = ['orn', 'geo', 'scl', 'rad', 'len', 'neck', 'flare', 'taper'];
 
   function mulberry32(seed) {
     var a = seed | 0;
@@ -65,6 +65,7 @@
       orn: 0.5,
       geo: 0.5,
       scl: 0.4,
+      rad: 0.5,
       len: 0.5,
       neck: 0.5,
       flare: 0.5,
@@ -83,6 +84,7 @@
       orn: clamp01(P0.orn, 0.5),
       geo: clamp01(P0.geo, 0.5),
       scl: clamp01(P0.scl, 0.4),
+      rad: clamp01(P0.rad, 0.5),
       len: clamp01(P0.len, 0.5),
       neck: clamp01(P0.neck, 0.5),
       flare: clamp01(P0.flare, 0.5),
@@ -124,6 +126,7 @@
       orn: Number(r().toFixed(2)),
       geo: Number(r().toFixed(2)),
       scl: Number(r().toFixed(2)),
+      rad: preserveShapeP && preserveShapeP.rad !== undefined ? clamp01(preserveShapeP.rad, 0.5) : 0.5,
       len: preserveShapeP && preserveShapeP.len !== undefined ? clamp01(preserveShapeP.len, 0.5) : 0.5,
       neck: preserveShapeP && preserveShapeP.neck !== undefined ? clamp01(preserveShapeP.neck, 0.5) : 0.5,
       flare: preserveShapeP && preserveShapeP.flare !== undefined ? clamp01(preserveShapeP.flare, 0.5) : 0.5,
@@ -134,6 +137,7 @@
     } else if (!preserveShapeP) {
       // For quarry NPCs without explicit shape lock, give subtle natural variety in proportions too
       var rq = mulberry32(seed + 911);
+      P.rad = Number((0.36 + rq() * 0.44).toFixed(2));
       P.len = Number((0.28 + rq() * 0.52).toFixed(2));
       P.neck = Number((0.22 + rq() * 0.58).toFixed(2));
       P.flare = Number((0.18 + rq() * 0.68).toFixed(2));
@@ -159,6 +163,7 @@
       geo: Number(g.P.geo.toFixed(3)),
       scl: Number(g.P.scl.toFixed(3))
     };
+    if (g.P.rad !== 0.5) Pout.rad = Number(g.P.rad.toFixed(3));
     if (g.P.len !== 0.5) Pout.len = Number(g.P.len.toFixed(3));
     if (g.P.neck !== 0.5) Pout.neck = Number(g.P.neck.toFixed(3));
     if (g.P.flare !== 0.5) Pout.flare = Number(g.P.flare.toFixed(3));

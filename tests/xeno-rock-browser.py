@@ -189,9 +189,17 @@ def main():
             page.goto(f"{base_url}/xeno-rock.html", wait_until="networkidle")
             page.wait_for_function(
                 "() => window.XenoRockDebug && window.XenoRockDebug.getStats().code",
-                timeout=10000,
+                timeout=15000,
             )
             page.wait_for_timeout(800)
+
+            loader_hidden = page.evaluate(
+                "() => { const el = document.getElementById('xr-loader'); return !el || el.hidden || el.classList.contains('is-hidden'); }"
+            )
+            assert loader_hidden, "Braille loader #xr-loader did not hide after first render"
+            assert page.locator("#btn-scan-toggle").count() == 0, "SCAN tab button should be removed"
+            assert page.locator("#pane-arena").count() == 0, "Scanner drawer #pane-arena should be removed"
+            assert page.locator("#chk-classic").count() == 0, "Classic toggle #chk-classic should be removed"
 
             # Webfonts & CSS inheritance probe
             font_info = page.evaluate(
@@ -246,11 +254,15 @@ def main():
             page.screenshot(path=str(cut_shot))
             page.click("#chk-cutaway")
 
-            # Test Classic jelly/specimen toggle
-            page.click("#chk-classic")
+            # Test RADIUS slider (overall radial size + hitbox)
+            page.locator("#rng-rad").fill("92")
+            page.locator("#rng-rad").dispatch_event("change")
             page.wait_for_timeout(200)
-            page.click("#chk-classic")
-            page.wait_for_timeout(150)
+            rad_stats = page.evaluate("() => window.XenoRockDebug.getStats()")
+            assert rad_stats["hitRadius"] > before_stats["hitRadius"], (
+                f"Expected RADIUS slider to enlarge hitRadius ({before_stats['hitRadius']} -> {rad_stats['hitRadius']})"
+            )
+            assert rad_stats["code"] != before_stats["code"], "RADIUS slider did not update genome code"
 
             page.click("#btn-reseed-self")
             page.wait_for_timeout(250)
@@ -322,45 +334,62 @@ def main():
             page.click('[data-spec="vis"]')
             page.wait_for_timeout(300)
 
-            # Escape closes pane, expand + Escape collapses cleanly
-            page.click('#btn-scan-toggle')
-            page.wait_for_timeout(150)
-            assert not page.locator("#pane-arena").is_hidden(), "Scanner toggle did not open #pane-arena"
-            page.keyboard.press("Escape")
-            page.wait_for_timeout(150)
-            assert page.locator("#pane-arena").is_hidden(), "Escape did not close Scanner pane"
+            # Test True Ambient Light ('BIO') toggle in Hunt mode
+            bio_shot = SHOT_DIR / "xeno-bio-ambient.png"
+            page.click("#btn-ambient")
+            page.wait_for_timeout(350)
+            assert page.evaluate("() => window.XenoRockDebug.getTrueAmbient() === true"), "BIO trueAmbient did not enable"
+            page.screenshot(path=str(bio_shot))
+            assert bio_shot.read_bytes() != hunt_shot.read_bytes(), "BIO true ambient toggle produced identical render to lit VIS"
+            page.click("#btn-ambient")
+            page.wait_for_timeout(250)
 
+            # Expand + Escape collapses cleanly
             exp_btn = page.locator("[data-window-expand]")
             exp_btn.focus()
             exp_btn.click()
             page.wait_for_timeout(250)
-            page.click('#btn-scan-toggle')
-            page.wait_for_timeout(200)
-            page.keyboard.press("Escape")
-            page.wait_for_timeout(150)
-            assert page.locator("#pane-arena").is_hidden(), "First Escape in expanded window should close pane"
-            assert exp_btn.get_attribute("aria-pressed") == "true", "First Escape should not collapse expanded window"
+            assert exp_btn.get_attribute("aria-pressed") == "true", "Expand button did not activate"
             page.keyboard.press("Escape")
             page.wait_for_timeout(200)
-            assert exp_btn.get_attribute("aria-pressed") == "false", "Second Escape should collapse expanded window"
+            assert exp_btn.get_attribute("aria-pressed") == "false", "Escape should collapse expanded window"
 
-            # Mobile virtual swim pad toggle + drag, RISE/DIVE hold, Threat, Burst, Strike Attack Animation
+            # Twin mobile touch joysticks (SWIM + CAM), Coax, Threat, Burst, Aimed Hitbox Strike Attack
             page.click("#btn-pad-toggle")
             page.wait_for_timeout(150)
             pad_box = page.locator("#swim-pad").bounding_box()
-            assert pad_box and pad_box["width"] >= 70, f"Swim pad not visible after PAD toggle: {pad_box}"
+            look_box = page.locator("#look-pad").bounding_box()
+            assert pad_box and pad_box["width"] >= 60, f"Swim pad not visible after PAD toggle: {pad_box}"
+            assert look_box and look_box["width"] >= 60, f"Look pad not visible after PAD toggle: {look_box}"
             page.mouse.move(pad_box["x"] + pad_box["width"] / 2, pad_box["y"] + pad_box["height"] / 2)
             page.mouse.down()
             page.mouse.move(pad_box["x"] + pad_box["width"] * 0.78, pad_box["y"] + pad_box["height"] * 0.25, steps=4)
-            page.wait_for_timeout(250)
+            page.wait_for_timeout(200)
+            page.mouse.up()
+            page.mouse.move(look_box["x"] + look_box["width"] / 2, look_box["y"] + look_box["height"] / 2)
+            page.mouse.down()
+            page.mouse.move(look_box["x"] + look_box["width"] * 0.28, look_box["y"] + look_box["height"] * 0.35, steps=4)
+            page.wait_for_timeout(200)
             page.mouse.up()
             page.click("#btn-pad-toggle")
 
+            page.click("#btn-coax")
+            page.wait_for_timeout(200)
+            assert page.evaluate("() => window.XenoRockDebug.getStats().coaxToggle === true"), "Coax toggle failed"
             page.click("#btn-threat")
             page.wait_for_timeout(200)
+            thr_stats = page.evaluate("() => window.XenoRockDebug.getStats()")
+            assert thr_stats["threatToggle"] is True and thr_stats["coaxToggle"] is False, "Threat/Coax toggle mismatch"
             page.click("#btn-threat")
             page.click("#btn-burst")
-            page.wait_for_timeout(180)
+            page.wait_for_timeout(160)
+
+            # Aim at nearest quarry hitbox, confirm reticle lock, click center ATTACK
+            locked = page.evaluate("() => window.XenoRockDebug.aimAtNearestQuarry()")
+            assert locked, "aimAtNearestQuarry did not achieve reticle hitbox lock"
+            page.wait_for_timeout(120)
+            assert page.locator("#hunt-reticle.is-locked").count() == 1, "#hunt-reticle did not show .is-locked"
+            hunted_before = page.evaluate("() => window.XenoRockDebug.getStats().hunted")
             page.click("#btn-strike")
             page.wait_for_timeout(160)
             is_atk = page.evaluate("() => window.XenoRockDebug.isAttacking()")
@@ -369,11 +398,8 @@ def main():
             assert is_atk, f"Expected full strike attack animation to start, got phase={atk_phase}"
             page.wait_for_timeout(320)
             page.screenshot(path=str(atk_shot))
-
-            page.evaluate("() => window.XenoRockDebug.captureNearest()")
-            page.wait_for_timeout(350)
-            hunt_text = page.locator("#hud-hunt").text_content()
-            assert any(tag in hunt_text for tag in ("01/10", "02/10", "03/10")), f"Expected >=1 hunted after capture, got {hunt_text}"
+            hunted_after = page.evaluate("() => window.XenoRockDebug.getStats().hunted")
+            assert hunted_after >= hunted_before + 1, f"Aimed strike did not capture locked quarry ({hunted_before} -> {hunted_after})"
 
             fps_val = page.evaluate("() => window.XenoRockDebug.getStats().fps")
             print(f"Measured FPS under SwiftShader headless: {fps_val:.1f}")
@@ -397,15 +423,11 @@ def main():
                 page.click('#pane-creator [data-pane-close]')
                 page.wait_for_timeout(150)
 
-                # Expanded + Scanner
+                # Expanded Hunt view
                 page.evaluate("() => window.XenoRockDebug.setGameMode('hunt')")
                 page.click("[data-window-expand]")
                 page.wait_for_timeout(250)
                 all_errors.extend(check_geometry(page, f"{vname}:expanded"))
-                page.click('[data-pane-toggle="pane-arena"]')
-                page.wait_for_timeout(200)
-                all_errors.extend(check_geometry(page, f"{vname}:expanded_scan"))
-                page.click('#pane-arena [data-pane-close]')
                 page.click("[data-window-expand]")
                 page.wait_for_timeout(200)
 
