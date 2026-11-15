@@ -177,7 +177,7 @@
                 </span>
               </div>
 
-              <div class="xr-chip-row" role="group" aria-label="View options">
+              <div class="xr-action-grid" role="group" aria-label="View options">
                 <button type="button" class="xr-chip" id="chk-cutaway" aria-pressed="false">CUTAWAY</button>
                 <button type="button" class="xr-chip" id="btn-coax-chip" aria-pressed="false">COAX</button>
                 <button type="button" class="xr-chip" id="btn-threat-chip" aria-pressed="false">THREAT</button>
@@ -281,7 +281,7 @@
           <div class="map-pane-body">
             <div class="xr-sec-label"><span>CLICK KEY OR CANVAS TO ACT</span></div>
             <div class="xr-chip-row">
-              <button type="button" class="xr-chip xr-strike-btn xr-help-wide" id="help-key-attack" data-key-act="attack">SPACE / F / CLICK · ATTACK</button>
+              <button type="button" class="xr-chip xr-strike-btn xr-help-wide" id="help-key-attack" data-key-act="attack" title="Attack locked prey in Hunt, or preview lunge in Studio">ATTACK · SPACE / F / TAP</button>
               <button type="button" class="xr-chip" data-key-act="burst">SHIFT · BURST</button>
             </div>
 
@@ -297,18 +297,18 @@
 
             <div class="xr-sec-label"><span>MODES · OPTICS · CAMERA</span></div>
             <div class="xr-chip-row">
-              <button type="button" class="xr-chip" data-key-act="cruise">R · CRUISE</button>
-              <button type="button" class="xr-chip" data-key-act="coax">X · COAX</button>
-              <button type="button" class="xr-chip" data-key-act="threat">C · THREAT</button>
-              <button type="button" class="xr-chip" data-key-act="vis">1 · LAMP</button>
-              <button type="button" class="xr-chip" data-key-act="ir">2 · IR</button>
-              <button type="button" class="xr-chip" data-key-act="mag">3 · MAG</button>
-              <button type="button" class="xr-chip" data-key-act="bio">BIO</button>
+              <button type="button" class="xr-chip" data-key-act="cruise" aria-pressed="false">R · CRUISE</button>
+              <button type="button" class="xr-chip" data-key-act="coax" aria-pressed="false">X · COAX</button>
+              <button type="button" class="xr-chip" data-key-act="threat" aria-pressed="false">C · THREAT</button>
+              <button type="button" class="xr-chip is-active" data-key-act="vis" aria-pressed="true">1 · LAMP</button>
+              <button type="button" class="xr-chip" data-key-act="ir" aria-pressed="false">2 · IR</button>
+              <button type="button" class="xr-chip" data-key-act="mag" aria-pressed="false">3 · MAG</button>
+              <button type="button" class="xr-chip" data-key-act="bio" aria-pressed="false">BIO</button>
               <button type="button" class="xr-chip" id="help-reset-cam" data-key-act="resetcam">RESET CAM</button>
             </div>
 
             <div class="xr-keys-hint">
-              DRAG: Orbit / Aim · WHEEL / PINCH: Zoom · TAP / CLICK: Strike locked target · ?: Toggle help
+              DRAG: Orbit / Steer · WHEEL / PINCH: Zoom · TAP / CLICK: Strike · ?: Toggle help
             </div>
           </div>
         </aside>

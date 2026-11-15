@@ -508,6 +508,7 @@
     controls.minPolarAngle = 0.08;
     controls.enablePan = false;
     var isOrbitDragging = false;
+    var orbitCoastTimer = 0;
     var huntPreferredDist = 9.8;
     var activeCanvasPtrIds = [];
 
@@ -520,7 +521,11 @@
     }
     function releaseStuckOrbitPointers() {
       isOrbitDragging = false;
-      if (typeof ptrClick !== 'undefined') ptrClick.down = false;
+      orbitCoastTimer = 0;
+      if (typeof ptrClick !== 'undefined') {
+        ptrClick.down = false;
+        ptrClick.multi = false;
+      }
       if (!activeCanvasPtrIds.length) return;
       var stale = activeCanvasPtrIds.slice();
       activeCanvasPtrIds.length = 0;
@@ -555,9 +560,14 @@
         });
       }
     }, { passive: true });
-    controls.addEventListener('start', function () { isOrbitDragging = true; });
+    controls.addEventListener('start', function () {
+      isOrbitDragging = true;
+      orbitCoastTimer = 0;
+      attackCam.timer = 0;
+    });
     controls.addEventListener('end', function () {
       isOrbitDragging = false;
+      orbitCoastTimer = 0.55;
       if (playmode === 'hunt' && !freeRoam && attackCam.timer <= 0) {
         huntPreferredDist = Math.max(4.2, Math.min(24, camera.position.distanceTo(playerPos)));
       }
@@ -958,6 +968,7 @@
         btns[i].setAttribute('aria-pressed', active ? 'true' : 'false');
       }
       stage.setAttribute('data-ambient', trueAmbient ? 'bio' : 'lit');
+      if (typeof syncControlsHelpUI === 'function') syncControlsHelpUI();
     }
 
     function setSpectrum(mode, keepAmbient) {
@@ -1352,6 +1363,7 @@
       }
       freeRoam = want;
       autoCruise = want;
+      orbitCoastTimer = 0;
       if (btnCruise) {
         btnCruise.classList.toggle('is-active', freeRoam);
         btnCruise.setAttribute('aria-pressed', freeRoam ? 'true' : 'false');
@@ -1360,6 +1372,7 @@
         btnRoamStudio.classList.toggle('is-active', freeRoam);
         btnRoamStudio.setAttribute('aria-pressed', freeRoam ? 'true' : 'false');
       }
+      if (typeof syncControlsHelpUI === 'function') syncControlsHelpUI();
       stage.setAttribute('data-roam', freeRoam ? '1' : '0');
 
       if (playmode === 'hunt') {
@@ -1432,8 +1445,12 @@
         } else {
           eulerTmp.set(-playerPitch, playerYaw, 0, 'YXZ');
           fwdVec.set(0, 0, 1).applyEuler(eulerTmp).normalize();
-          camera.position.copy(playerPos).addScaledVector(fwdVec, -7.8);
-          camera.position.y += 1.75;
+          camera.position.copy(playerPos).addScaledVector(fwdVec, -huntPreferredDist);
+          camera.position.y += 1.55;
+          if (env && env.clampToDome) env.clampToDome(camera.position, 5.2, 2.6);
+          controls.target.set(playerPos.x, playerPos.y + HUNT_TARGET_Y, playerPos.z);
+          camera.lookAt(controls.target);
+          controls.update();
         }
       } else {
         if (freeRoam) {
@@ -1492,10 +1509,33 @@
     if (btnPanelHunt) btnPanelHunt.addEventListener('click', function () { setFreeRoam(false); setGameMode('hunt'); });
     if (btnModeHunt) btnModeHunt.addEventListener('click', function () { setGameMode('hunt'); });
     if (btnRoamStudio) btnRoamStudio.addEventListener('click', function () { setFreeRoam(true); });
+    var paneControls = document.getElementById('pane-controls');
+    var btnHelp = document.getElementById('btn-help');
+    function syncControlsHelpUI() {
+      if (!paneControls) return;
+      paneControls.querySelectorAll('[data-key-act]').forEach(function (b) {
+        var act = b.getAttribute('data-key-act');
+        var active = false;
+        if (act === 'cruise') active = !!freeRoam;
+        else if (act === 'coax') active = !!coaxToggle;
+        else if (act === 'threat') active = !!threatToggle;
+        else if (act === 'bio') active = !!trueAmbient;
+        else if (act === 'vis' || act === 'ir' || act === 'mag') {
+          active = act === spectrum && !(trueAmbient && act === 'vis');
+        } else {
+          return;
+        }
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+    }
+
     function resetCameraView() {
       releaseStuckOrbitPointers();
       attackCam.timer = 0;
+      orbitCoastTimer = 0;
       if (playmode === 'creator') {
+        studioHasFitted = false;
         frameStudioCamera(false);
         return;
       }
@@ -1507,7 +1547,7 @@
       } else {
         huntPreferredDist = 9.8;
         camera.position.copy(playerPos).addScaledVector(fwdVec, -huntPreferredDist);
-        camera.position.y += 1.75;
+        camera.position.y += 1.55;
         if (env && env.clampToDome) env.clampToDome(camera.position, 5.2, 2.6);
         controls.target.set(playerPos.x, playerPos.y + HUNT_TARGET_Y, playerPos.z);
         camera.lookAt(controls.target);
@@ -1515,11 +1555,10 @@
       }
     }
 
-    var paneControls = document.getElementById('pane-controls');
-    var btnHelp = document.getElementById('btn-help');
     if (paneControls) {
       paneControls.addEventListener('pane:open', function () {
         releaseStuckOrbitPointers();
+        syncControlsHelpUI();
       });
       paneControls.addEventListener('pane:close', function () {
         if (playmode === 'creator') {
@@ -1554,19 +1593,33 @@
       });
       paneControls.querySelectorAll('[data-key-hold]').forEach(function (btn) {
         var keyName = btn.getAttribute('data-key-hold');
+        var holdPtrId = null;
         function setHold(on) {
           if (on && playmode !== 'hunt') setGameMode('hunt');
           keys[keyName] = !!on;
           btn.classList.toggle('is-active', !!on);
         }
+        function releaseHold(e) {
+          if (holdPtrId !== null && e && e.pointerId !== undefined && e.pointerId !== holdPtrId) return;
+          holdPtrId = null;
+          setHold(false);
+        }
         btn.addEventListener('pointerdown', function (e) {
           e.preventDefault();
+          holdPtrId = e.pointerId;
+          if (btn.setPointerCapture) {
+            try { btn.setPointerCapture(e.pointerId); } catch (_) {}
+          }
           setHold(true);
         });
-        btn.addEventListener('pointerup', function () { setHold(false); });
-        btn.addEventListener('pointerleave', function () { setHold(false); });
-        btn.addEventListener('pointercancel', function () { setHold(false); });
+        btn.addEventListener('pointerup', releaseHold);
+        btn.addEventListener('pointercancel', releaseHold);
+        btn.addEventListener('lostpointercapture', function () {
+          holdPtrId = null;
+          setHold(false);
+        });
       });
+      syncControlsHelpUI();
     }
 
     if (paneCreator) {
@@ -1802,12 +1855,30 @@
 
     function bindHoldButton(btn, onChange) {
       if (!btn) return;
-      function down(e) { e.preventDefault(); onChange(true); btn.classList.add('is-active'); }
-      function up() { onChange(false); btn.classList.remove('is-active'); }
+      var holdId = null;
+      function down(e) {
+        e.preventDefault();
+        holdId = e.pointerId;
+        if (btn.setPointerCapture) {
+          try { btn.setPointerCapture(e.pointerId); } catch (_) {}
+        }
+        onChange(true);
+        btn.classList.add('is-active');
+      }
+      function up(e) {
+        if (holdId !== null && e && e.pointerId !== undefined && e.pointerId !== holdId) return;
+        holdId = null;
+        onChange(false);
+        btn.classList.remove('is-active');
+      }
       btn.addEventListener('pointerdown', down);
       btn.addEventListener('pointerup', up);
-      btn.addEventListener('pointerleave', up);
       btn.addEventListener('pointercancel', up);
+      btn.addEventListener('lostpointercapture', function () {
+        holdId = null;
+        onChange(false);
+        btn.classList.remove('is-active');
+      });
     }
     bindHoldButton(btnRise, function (v) { holdRise = v; });
     bindHoldButton(btnDive, function (v) { holdDive = v; });
@@ -2027,6 +2098,7 @@
         b.setAttribute('aria-pressed', coaxToggle ? 'true' : 'false');
       });
       stage.setAttribute('data-display', coaxToggle ? 'coax' : (threatToggle ? 'threat' : 'neutral'));
+      if (typeof syncControlsHelpUI === 'function') syncControlsHelpUI();
     }
 
     function toggleThreat() {
@@ -2053,23 +2125,33 @@
       });
     }
 
-    var ptrClick = { down: false, x: 0, y: 0, t: 0, id: null };
+    var ptrClick = { down: false, multi: false, x: 0, y: 0, t: 0, id: null };
     renderer.domElement.addEventListener('pointerdown', function (e) {
       if (playmode !== 'hunt' || currentPose === 'dead') return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (ptrClick.down || activeCanvasPtrIds.length > 1) {
+        ptrClick.multi = true;
+        return;
+      }
       ptrClick.down = true;
+      ptrClick.multi = false;
       ptrClick.x = e.clientX;
       ptrClick.y = e.clientY;
       ptrClick.t = performance.now();
       ptrClick.id = e.pointerId;
     });
     renderer.domElement.addEventListener('pointerup', function (e) {
-      if (!ptrClick.down || e.pointerId !== ptrClick.id) return;
-      ptrClick.down = false;
+      var wasMulti = ptrClick.multi;
+      var matched = ptrClick.down && e.pointerId === ptrClick.id;
+      if (matched) ptrClick.down = false;
+      if (activeCanvasPtrIds.length <= 1) ptrClick.multi = false;
+      if (!matched || wasMulti) return;
       if (playmode !== 'hunt' || currentPose === 'dead') return;
       var moveD = Math.hypot(e.clientX - ptrClick.x, e.clientY - ptrClick.y);
       var durMs = performance.now() - ptrClick.t;
-      if (moveD <= 7 && durMs <= 340) {
+      var maxMove = e.pointerType === 'touch' ? 16 : 7;
+      var maxMs = e.pointerType === 'touch' ? 450 : 340;
+      if (moveD <= maxMove && durMs <= maxMs) {
         var rect = renderer.domElement.getBoundingClientRect();
         if (rect.width > 1 && rect.height > 1) {
           clickNdc.set(
@@ -2089,6 +2171,7 @@
     });
     renderer.domElement.addEventListener('pointercancel', function () {
       ptrClick.down = false;
+      ptrClick.multi = false;
     });
 
     function clearHeldKeys() {
@@ -2519,12 +2602,17 @@
 
       if (playmode === 'hunt') {
         var manualTurn = Math.abs(yawRate) > 0.01 || Math.abs(pitchRate) > 0.01;
-        if (!freeRoam && isOrbitDragging && !manualTurn) {
+        var activeMove = manualTurn || Math.abs(thrust) > 0.08 || Math.abs(strafe) > 0.08;
+        if (activeMove) orbitCoastTimer = 0;
+        else if (orbitCoastTimer > 0) orbitCoastTimer = Math.max(0, orbitCoastTimer - dt);
+
+        if (!freeRoam && (isOrbitDragging || orbitCoastTimer > 0) && !manualTurn) {
           camera.getWorldDirection(rayDir).normalize();
           if (Math.hypot(rayDir.x, rayDir.z) > 0.22) {
             playerYaw = Math.atan2(rayDir.x, rayDir.z);
           }
-          playerPitch = Math.max(-1.05, Math.min(1.05, Math.asin(Math.max(-1, Math.min(1, rayDir.y))) + 0.10));
+          var chaseTiltBias = Math.atan2(1.55 - HUNT_TARGET_Y, Math.max(4.2, huntPreferredDist));
+          playerPitch = Math.max(-1.05, Math.min(1.05, Math.asin(Math.max(-1, Math.min(1, rayDir.y))) + chaseTiltBias));
         } else {
           playerYaw += yawRate * (freeRoam ? 1.55 : 2.15) * dt;
           playerPitch = Math.max(-1.05, Math.min(1.05, playerPitch + pitchRate * 1.5 * dt));
@@ -2582,7 +2670,7 @@
               .addScaledVector(UPV, 1.15);
             if (env && env.clampToDome) env.clampToDome(tmpVec, 5.2);
             camera.position.lerp(tmpVec, Math.min(1, dt * (7.5 * sideAlpha + 2.2)));
-          } else if (!isOrbitDragging) {
+          } else if (!isOrbitDragging && orbitCoastTimer <= 0) {
             var curCamDist = huntPreferredDist;
             desiredCamOffset.copy(fwdVec).multiplyScalar(-curCamDist);
             desiredCamOffset.y += 1.55;

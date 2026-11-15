@@ -213,6 +213,12 @@ def main():
                 "() => { const el = document.getElementById('xr-loader'); return !el || el.hidden || el.classList.contains('is-hidden'); }"
             )
             assert loader_hidden, "Braille loader #xr-loader did not hide after first render"
+            loader_z = page.evaluate("""() => {
+                const l = document.getElementById('xr-loader');
+                const p = document.getElementById('pane-creator');
+                return { loaderZ: Number(getComputedStyle(l).zIndex || 0), paneZ: Number(getComputedStyle(p).zIndex || 0) };
+            }""")
+            assert loader_z["loaderZ"] > loader_z["paneZ"], f"Loader z-index must exceed pane z-index to avoid clipping: {loader_z}"
             assert page.locator("#btn-scan-toggle").count() == 0, "SCAN tab button should be removed"
             assert page.locator("#pane-arena").count() == 0, "Scanner drawer #pane-arena should be removed"
             assert page.locator("#chk-classic").count() == 0, "Classic toggle #chk-classic should be removed"
@@ -568,11 +574,16 @@ def main():
                 f"Captured jelly drifted away from predator jaws: {cap1}"
             )
 
-            # Test '?' controls panel + clickable SPACE/F ATTACK button + pointer unstick recovery
+            # Test '?' controls panel + active state sync + clickable SPACE/F ATTACK button + pointer unstick recovery
             page.click("#btn-help")
             page.wait_for_timeout(160)
             assert not page.locator("#pane-controls").is_hidden(), "#pane-controls should open when clicking '?'"
             assert all_errors == [] and not check_geometry(page, "desktop_1366:help_hunt"), "Geometry error with #pane-controls open"
+            page.click('#pane-controls [data-key-act="ir"]')
+            page.wait_for_timeout(120)
+            assert page.locator('#pane-controls [data-key-act="ir"].is-active').count() == 1, "Controls drawer IR button did not sync active state"
+            page.click('#pane-controls [data-key-act="vis"]')
+            page.wait_for_timeout(120)
             locked3 = page.evaluate("() => window.XenoRockDebug.aimAtNearestQuarry()")
             assert locked3, "Third aimAtNearestQuarry did not achieve reticle lock"
             hunted_help_before = page.evaluate("() => window.XenoRockDebug.getStats().hunted")
@@ -641,6 +652,11 @@ def main():
                 all_errors.extend(check_geometry(page, f"{vname}:hunt"))
                 if vname in ("phone_portrait_320", "phone_landscape_568"):
                     page.screenshot(path=str(SHOT_DIR / f"xeno-{vname}-hunt.png"))
+                    page.click("#btn-help")
+                    page.wait_for_timeout(180)
+                    all_errors.extend(check_geometry(page, f"{vname}:help_hunt"))
+                    page.click('#pane-controls [data-pane-close]')
+                    page.wait_for_timeout(140)
 
                 # Open studio pane (switches into creator mode cleanly)
                 page.click('[data-pane-toggle="pane-creator"]')
