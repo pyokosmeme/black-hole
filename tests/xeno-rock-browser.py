@@ -568,6 +568,31 @@ def main():
                 f"Captured jelly drifted away from predator jaws: {cap1}"
             )
 
+            # Test '?' controls panel + clickable SPACE/F ATTACK button + pointer unstick recovery
+            page.click("#btn-help")
+            page.wait_for_timeout(160)
+            assert not page.locator("#pane-controls").is_hidden(), "#pane-controls should open when clicking '?'"
+            assert all_errors == [] and not check_geometry(page, "desktop_1366:help_hunt"), "Geometry error with #pane-controls open"
+            locked3 = page.evaluate("() => window.XenoRockDebug.aimAtNearestQuarry()")
+            assert locked3, "Third aimAtNearestQuarry did not achieve reticle lock"
+            hunted_help_before = page.evaluate("() => window.XenoRockDebug.getStats().hunted")
+            page.click("#help-key-attack")
+            page.wait_for_timeout(180)
+            hunted_help_after = page.evaluate("() => window.XenoRockDebug.getStats().hunted")
+            assert hunted_help_after >= hunted_help_before + 1, (
+                f"Clicking ATTACK key inside '?' controls pane did not strike target ({hunted_help_before} -> {hunted_help_after})"
+            )
+            # Simulate interrupted pointer drag (pointerdown + window blur) and confirm camera unsticks & wheel zoom still works
+            page.mouse.move(st_box["x"] + st_box["width"] * 0.5, st_box["y"] + st_box["height"] * 0.5)
+            page.mouse.down()
+            page.evaluate("() => window.dispatchEvent(new Event('blur'))")
+            page.wait_for_timeout(120)
+            assert page.evaluate("() => window.XenoRockDebug.getStats().isOrbitDragging") is False, "blur did not release stuck orbit drag"
+            page.mouse.up()
+            page.click("#pane-controls [data-pane-close]")
+            page.wait_for_timeout(140)
+            assert page.locator("#pane-controls").is_hidden(), "#pane-controls close button did not close drawer"
+
             # Verify Cruise watch mode ('CRUISE': swim, walk, crawl & threat on algo + free side camera & zoom)
             assert page.locator("#btn-cruise").inner_text().strip() == "CRUISE", "Expected #btn-cruise label CRUISE"
             page.click("#btn-cruise")

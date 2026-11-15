@@ -505,10 +505,63 @@
     controls.dampingFactor = 0.08;
     controls.minDistance = 1.5;
     controls.maxDistance = 18;
+    controls.minPolarAngle = 0.08;
     controls.enablePan = false;
     var isOrbitDragging = false;
+    var huntPreferredDist = 9.8;
+    var activeCanvasPtrIds = [];
+
+    function trackPtrDown(e) {
+      if (activeCanvasPtrIds.indexOf(e.pointerId) === -1) activeCanvasPtrIds.push(e.pointerId);
+    }
+    function untrackPtr(id) {
+      var idx = activeCanvasPtrIds.indexOf(id);
+      if (idx >= 0) activeCanvasPtrIds.splice(idx, 1);
+    }
+    function releaseStuckOrbitPointers() {
+      isOrbitDragging = false;
+      if (typeof ptrClick !== 'undefined') ptrClick.down = false;
+      if (!activeCanvasPtrIds.length) return;
+      var stale = activeCanvasPtrIds.slice();
+      activeCanvasPtrIds.length = 0;
+      for (var pi = 0; pi < stale.length; pi++) {
+        try {
+          renderer.domElement.dispatchEvent(new PointerEvent('pointercancel', {
+            pointerId: stale[pi],
+            pointerType: 'mouse',
+            bubbles: false
+          }));
+        } catch (_) {}
+      }
+    }
+    renderer.domElement.addEventListener('pointerdown', trackPtrDown, true);
+    renderer.domElement.addEventListener('pointerup', function (e) { untrackPtr(e.pointerId); }, true);
+    renderer.domElement.addEventListener('pointercancel', function (e) {
+      untrackPtr(e.pointerId);
+      isOrbitDragging = false;
+    }, true);
+    renderer.domElement.addEventListener('lostpointercapture', function (e) {
+      if (activeCanvasPtrIds.indexOf(e.pointerId) >= 0) {
+        releaseStuckOrbitPointers();
+      }
+    });
+    renderer.domElement.addEventListener('contextmenu', releaseStuckOrbitPointers);
+    renderer.domElement.addEventListener('wheel', function () {
+      if (playmode === 'hunt' && !freeRoam && attackCam.timer <= 0) {
+        requestAnimationFrame(function () {
+          if (playmode === 'hunt' && !freeRoam && attackCam.timer <= 0) {
+            huntPreferredDist = Math.max(4.2, Math.min(24, camera.position.distanceTo(playerPos)));
+          }
+        });
+      }
+    }, { passive: true });
     controls.addEventListener('start', function () { isOrbitDragging = true; });
-    controls.addEventListener('end', function () { isOrbitDragging = false; });
+    controls.addEventListener('end', function () {
+      isOrbitDragging = false;
+      if (playmode === 'hunt' && !freeRoam && attackCam.timer <= 0) {
+        huntPreferredDist = Math.max(4.2, Math.min(24, camera.position.distanceTo(playerPos)));
+      }
+    });
 
     var hemi = new THREE.HemisphereLight(0x3a4a58, 0x07090b, 0.55);
     scene.add(hemi);
@@ -1329,6 +1382,7 @@
 
     function setGameMode(nextMode) {
       var wasHunt = prevPlaymode === 'hunt';
+      releaseStuckOrbitPointers();
       playmode = nextMode === 'hunt' ? 'hunt' : 'creator';
       prevPlaymode = playmode;
       var isHunt = playmode === 'hunt';
@@ -1438,6 +1492,83 @@
     if (btnPanelHunt) btnPanelHunt.addEventListener('click', function () { setFreeRoam(false); setGameMode('hunt'); });
     if (btnModeHunt) btnModeHunt.addEventListener('click', function () { setGameMode('hunt'); });
     if (btnRoamStudio) btnRoamStudio.addEventListener('click', function () { setFreeRoam(true); });
+    function resetCameraView() {
+      releaseStuckOrbitPointers();
+      attackCam.timer = 0;
+      if (playmode === 'creator') {
+        frameStudioCamera(false);
+        return;
+      }
+      eulerTmp.set(-playerPitch, playerYaw, 0, 'YXZ');
+      fwdVec.set(0, 0, 1).applyEuler(eulerTmp).normalize();
+      rightVec.crossVectors(UPV, fwdVec).normalize();
+      if (freeRoam) {
+        placeSideCruiseCamera();
+      } else {
+        huntPreferredDist = 9.8;
+        camera.position.copy(playerPos).addScaledVector(fwdVec, -huntPreferredDist);
+        camera.position.y += 1.75;
+        if (env && env.clampToDome) env.clampToDome(camera.position, 5.2, 2.6);
+        controls.target.set(playerPos.x, playerPos.y + HUNT_TARGET_Y, playerPos.z);
+        camera.lookAt(controls.target);
+        controls.update();
+      }
+    }
+
+    var paneControls = document.getElementById('pane-controls');
+    var btnHelp = document.getElementById('btn-help');
+    if (paneControls) {
+      paneControls.addEventListener('pane:open', function () {
+        releaseStuckOrbitPointers();
+      });
+      paneControls.addEventListener('pane:close', function () {
+        if (playmode === 'creator') {
+          requestAnimationFrame(function () {
+            if (playmode === 'creator') frameStudioCamera(true);
+          });
+        }
+      });
+      paneControls.querySelectorAll('[data-key-act]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var act = this.getAttribute('data-key-act');
+          if (act === 'attack') {
+            if (playmode === 'hunt') triggerStrike({ suppressSideCam: freeRoam });
+            else triggerStudioAttack();
+          } else if (act === 'burst') {
+            if (playmode !== 'hunt') setGameMode('hunt');
+            triggerBurst();
+          } else if (act === 'cruise') {
+            setFreeRoam(!freeRoam);
+          } else if (act === 'coax') {
+            toggleCoax();
+          } else if (act === 'threat') {
+            toggleThreat();
+          } else if (act === 'vis' || act === 'ir' || act === 'mag') {
+            setSpectrum(act);
+          } else if (act === 'bio') {
+            if (btnAmbient) btnAmbient.click();
+          } else if (act === 'resetcam') {
+            resetCameraView();
+          }
+        });
+      });
+      paneControls.querySelectorAll('[data-key-hold]').forEach(function (btn) {
+        var keyName = btn.getAttribute('data-key-hold');
+        function setHold(on) {
+          if (on && playmode !== 'hunt') setGameMode('hunt');
+          keys[keyName] = !!on;
+          btn.classList.toggle('is-active', !!on);
+        }
+        btn.addEventListener('pointerdown', function (e) {
+          e.preventDefault();
+          setHold(true);
+        });
+        btn.addEventListener('pointerup', function () { setHold(false); });
+        btn.addEventListener('pointerleave', function () { setHold(false); });
+        btn.addEventListener('pointercancel', function () { setHold(false); });
+      });
+    }
+
     if (paneCreator) {
       paneCreator.addEventListener('pane:open', function () {
         if (playmode !== 'creator') {
@@ -1964,6 +2095,12 @@
       for (var k in keys) {
         if (Object.prototype.hasOwnProperty.call(keys, k)) keys[k] = false;
       }
+      if (paneControls) {
+        paneControls.querySelectorAll('[data-key-hold].is-active').forEach(function (b) {
+          b.classList.remove('is-active');
+        });
+      }
+      releaseStuckOrbitPointers();
     }
     global.addEventListener('blur', clearHeldKeys);
     document.addEventListener('visibilitychange', function () {
@@ -1975,7 +2112,14 @@
       var k = e.key.toLowerCase();
       keys[k] = true;
       var isRepeat = !!e.repeat;
-      if (k === '1' && !isRepeat) setSpectrum('vis');
+      if (e.key === '?' && !isRepeat) {
+        if (global.MapWindow && paneControls) {
+          if (global.MapWindow.isOpen(paneControls)) global.MapWindow.closePane(paneControls);
+          else global.MapWindow.openPane(paneControls, { opener: btnHelp, focus: true });
+        } else if (paneControls) {
+          paneControls.hidden = !paneControls.hidden;
+        }
+      } else if (k === '1' && !isRepeat) setSpectrum('vis');
       else if (k === '2' && !isRepeat) setSpectrum('ir');
       else if (k === '3' && !isRepeat) setSpectrum('mag');
       else if ((k === ' ' || k === 'f') && playmode === 'hunt' && !isRepeat) {
@@ -2377,7 +2521,9 @@
         var manualTurn = Math.abs(yawRate) > 0.01 || Math.abs(pitchRate) > 0.01;
         if (!freeRoam && isOrbitDragging && !manualTurn) {
           camera.getWorldDirection(rayDir).normalize();
-          playerYaw = Math.atan2(rayDir.x, rayDir.z);
+          if (Math.hypot(rayDir.x, rayDir.z) > 0.22) {
+            playerYaw = Math.atan2(rayDir.x, rayDir.z);
+          }
           playerPitch = Math.max(-1.05, Math.min(1.05, Math.asin(Math.max(-1, Math.min(1, rayDir.y))) + 0.10));
         } else {
           playerYaw += yawRate * (freeRoam ? 1.55 : 2.15) * dt;
@@ -2437,7 +2583,7 @@
             if (env && env.clampToDome) env.clampToDome(tmpVec, 5.2);
             camera.position.lerp(tmpVec, Math.min(1, dt * (7.5 * sideAlpha + 2.2)));
           } else if (!isOrbitDragging) {
-            var curCamDist = Math.max(3.5, Math.min(26, camera.position.distanceTo(playerPos)));
+            var curCamDist = huntPreferredDist;
             desiredCamOffset.copy(fwdVec).multiplyScalar(-curCamDist);
             desiredCamOffset.y += 1.55;
             tmpVec.copy(playerPos).add(desiredCamOffset);
@@ -2706,6 +2852,7 @@
       triggerStudioAttack: triggerStudioAttack,
       frameStudioCamera: frameStudioCamera,
       getStudioScreenBounds: getStudioScreenBounds,
+      resetCameraView: resetCameraView,
       isAttacking: function () { return playerCreature ? playerCreature.isAttacking() : false; },
       getAttackPhase: function () { return playerCreature ? playerCreature.getAttackPhase() : 'idle'; },
       teleportNearWall: function () {
@@ -2720,6 +2867,7 @@
         if (env && env.clampToDome) env.clampToDome(camera.position, 5.2);
       },
       aimAtNearestQuarry: function () {
+        attackCam.timer = 0;
         var bestQ = null;
         var bestD = 9999;
         for (var i = 0; i < quarryPool.length; i++) {
@@ -2751,6 +2899,7 @@
         return false;
       },
       aimAtNearestJelly: function () {
+        attackCam.timer = 0;
         var bestPos = null;
         var bestD = 9999;
         if (env && env.forEachHitTarget) {
@@ -2835,6 +2984,7 @@
           cameraSideDot: sideDot,
           controlsZoomEnabled: !!controls.enableZoom,
           controlsMaxDist: controls.maxDistance,
+          isOrbitDragging: isOrbitDragging,
           quarryStates: qStates,
           tankRadius: RIN,
           outerIceRadius: ROUT,

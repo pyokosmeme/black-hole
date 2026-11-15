@@ -101,6 +101,7 @@
             <button type="button" class="xr-hud-btn" id="btn-ambient" aria-pressed="false" title="True ambient light: bioluminescence and vents only">BIO</button>
             <button type="button" class="xr-hud-btn is-active" id="btn-mode-creator" data-pane-toggle="pane-creator" aria-expanded="true" aria-controls="pane-creator" aria-pressed="true">STUDIO</button>
             <button type="button" class="xr-hud-btn xr-cta-btn" id="btn-mode-hunt" aria-pressed="false">HUNT</button>
+            <button type="button" class="xr-hud-btn xr-help-btn" id="btn-help" data-pane-toggle="pane-controls" aria-expanded="false" aria-controls="pane-controls" title="Controls &amp; clickable keys (?)">?</button>
           </div>
         </div>
 
@@ -266,6 +267,48 @@
                 <button type="button" class="xr-chip" id="g-load">LOAD</button>
               </div>
               <div class="xr-vault-msg" id="g-msg" aria-live="polite"></div>
+            </div>
+          </div>
+        </aside>
+
+        <aside class="author-card map-pane xr-pane xr-help-pane" id="pane-controls" data-map-pane hidden aria-label="Controls and clickable keys">
+          <div class="section-header window-toolbar">
+            <h2>CONTROLS · KEYS</h2>
+            <div class="window-actions">
+              <button type="button" class="acidburn-button" data-pane-close aria-label="Close controls">✕</button>
+            </div>
+          </div>
+          <div class="map-pane-body">
+            <div class="xr-sec-label"><span>CLICK KEY OR CANVAS TO ACT</span></div>
+            <div class="xr-chip-row">
+              <button type="button" class="xr-chip xr-strike-btn xr-help-wide" id="help-key-attack" data-key-act="attack">SPACE / F / CLICK · ATTACK</button>
+              <button type="button" class="xr-chip" data-key-act="burst">SHIFT · BURST</button>
+            </div>
+
+            <div class="xr-sec-label"><span>HOLD KEYS TO SWIM &amp; STEER</span></div>
+            <div class="xr-key-grid" role="group" aria-label="Swim and steering keys">
+              <button type="button" class="xr-chip xr-key-cap" data-key-hold="q" title="Hold Q to dive">Q · DIVE</button>
+              <button type="button" class="xr-chip xr-key-cap" data-key-hold="w" title="Hold W to swim forward">W · FWD</button>
+              <button type="button" class="xr-chip xr-key-cap" data-key-hold="e" title="Hold E to rise">E · RISE</button>
+              <button type="button" class="xr-chip xr-key-cap" data-key-hold="a" title="Hold A to turn left">A · LEFT</button>
+              <button type="button" class="xr-chip xr-key-cap" data-key-hold="s" title="Hold S to reverse">S · BACK</button>
+              <button type="button" class="xr-chip xr-key-cap" data-key-hold="d" title="Hold D to turn right">D · RIGHT</button>
+            </div>
+
+            <div class="xr-sec-label"><span>MODES · OPTICS · CAMERA</span></div>
+            <div class="xr-chip-row">
+              <button type="button" class="xr-chip" data-key-act="cruise">R · CRUISE</button>
+              <button type="button" class="xr-chip" data-key-act="coax">X · COAX</button>
+              <button type="button" class="xr-chip" data-key-act="threat">C · THREAT</button>
+              <button type="button" class="xr-chip" data-key-act="vis">1 · LAMP</button>
+              <button type="button" class="xr-chip" data-key-act="ir">2 · IR</button>
+              <button type="button" class="xr-chip" data-key-act="mag">3 · MAG</button>
+              <button type="button" class="xr-chip" data-key-act="bio">BIO</button>
+              <button type="button" class="xr-chip" id="help-reset-cam" data-key-act="resetcam">RESET CAM</button>
+            </div>
+
+            <div class="xr-keys-hint">
+              DRAG: Orbit / Aim · WHEEL / PINCH: Zoom · TAP / CLICK: Strike locked target · ?: Toggle help
             </div>
           </div>
         </aside>

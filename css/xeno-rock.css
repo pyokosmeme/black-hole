@@ -666,6 +666,36 @@ body.light-mode .xr-vault-msg {
   color: #1b2f42;
 }
 
+.xr-help-btn {
+  font-weight: 900;
+  color: var(--cyan);
+}
+
+.xr-key-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.xr-key-cap {
+  justify-content: center;
+  text-align: center;
+}
+
+.xr-help-wide {
+  flex: 1 1 100%;
+  justify-content: center;
+}
+
+.map-viewport.pane-reaches-bottom .map-hud-hunt-aux,
+.map-viewport.pane-reaches-bottom .map-hud-bc {
+  right: calc(var(--pane-w) + 2 * var(--hud-inset));
+}
+
+.map-viewport[data-playmode="hunt"].has-pane .map-hud-hunt-aux {
+  right: calc(min(360px, calc(100% - 24px)) + 20px);
+}
+
 /* Compact phones portrait: keep drawers sleek and clear; anchor HUD to corners cleanly */
 @media (max-width: 600px) and (min-height: 501px) {
   .xr-hud-btn {
@@ -694,7 +724,11 @@ body.light-mode .xr-vault-msg {
     gap: 5px 10px;
   }
 
-  .map-viewport[data-playmode="creator"].has-pane .map-hud-br {
+  .map-viewport[data-playmode="creator"].has-pane .map-hud-br,
+  .map-viewport[data-playmode="hunt"].has-pane .map-hud-br,
+  .map-viewport[data-playmode="hunt"].has-pane .map-hud-bl,
+  .map-viewport[data-playmode="hunt"].has-pane .map-hud-bc,
+  .map-viewport[data-playmode="hunt"].has-pane .map-hud-hunt-aux {
     display: none;
   }
 
@@ -778,7 +812,11 @@ body.light-mode .xr-vault-msg {
     max-height: calc(100% - 68px);
   }
 
-  .map-viewport[data-playmode="creator"].has-pane .map-hud-br {
+  .map-viewport[data-playmode="creator"].has-pane .map-hud-br,
+  .map-viewport[data-playmode="hunt"].has-pane .map-hud-br,
+  .map-viewport[data-playmode="hunt"].has-pane .map-hud-bl,
+  .map-viewport[data-playmode="hunt"].has-pane .map-hud-bc,
+  .map-viewport[data-playmode="hunt"].has-pane .map-hud-hunt-aux {
     display: none;
   }
 
