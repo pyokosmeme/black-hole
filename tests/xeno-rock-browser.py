@@ -640,6 +640,28 @@ def main():
             print(f"Camera radius near wall after clamp: {cam_dist_near_wall:.1f}m")
             assert cam_dist_near_wall <= 144.0, f"Camera escaped dome wall planes: {cam_dist_near_wall}"
 
+            # Verify Studio CRAWL -> Hunt entry lands cleanly above seabed without clipping near ridge walls
+            page.evaluate("() => window.XenoRockDebug.setGameMode('creator')")
+            page.wait_for_timeout(160)
+            page.locator("#panel-morph button[data-pose='crawl']").click()
+            page.wait_for_timeout(120)
+            page.click("#btn-enter-hunt")
+            page.wait_for_timeout(240)
+            crawl_floor = page.evaluate("() => window.XenoRockDebug.getFloorMetrics()")
+            print("Crawl entry floor clearance:", crawl_floor)
+            assert crawl_floor["playerY"] >= crawl_floor["playerFloorY"] + crawl_floor["minPlayerClear"] - 0.15, (
+                f"Predator clipped into seabed floor on CRAWL entry: {crawl_floor}"
+            )
+            assert crawl_floor["cameraY"] >= crawl_floor["camFloorY"] + 2.45, (
+                f"Camera clipped near seabed floor on CRAWL entry: {crawl_floor}"
+            )
+            page.evaluate("() => window.XenoRockDebug.setGameMode('creator')")
+            page.wait_for_timeout(140)
+            page.locator("#panel-morph button[data-pose='swim']").click()
+            page.wait_for_timeout(100)
+            page.evaluate("() => window.XenoRockDebug.setGameMode('hunt')")
+            page.wait_for_timeout(140)
+
             fps_val = page.evaluate("() => window.XenoRockDebug.getStats().fps")
             print(f"Measured FPS under SwiftShader headless: {fps_val:.1f}")
 

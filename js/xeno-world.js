@@ -686,10 +686,36 @@
 
     function getPlayerFloorClearance(poseName) {
       var b = playerCreature && playerCreature.traits && playerCreature.traits.boundsOuter;
+      if (poseName === 'upright') {
+        var upDrop = b ? -(b.uprightMinY !== undefined ? b.uprightMinY : b.yMin) : 1.1;
+        return Math.max(2.1, upDrop + 0.45);
+      }
+      if (poseName === 'crawl') {
+        var crDrop = b ? -(b.crawlMinY !== undefined ? b.crawlMinY : b.yMin) : 1.1;
+        return Math.max(1.55, crDrop + 0.35);
+      }
       var bottomClear = b ? Math.max(1.0, -b.yMin) : 1.1;
-      if (poseName === 'upright') return Math.max(1.9, bottomClear + 0.85);
-      if (poseName === 'crawl') return Math.max(1.45, bottomClear + 0.40);
-      return Math.max(2.4, bottomClear + 1.25);
+      var pitchReach = (b && b.footprintR ? b.footprintR * 0.45 : 1.1) * Math.abs(Math.sin(playerPitch));
+      return Math.max(2.4, bottomClear + 1.05 + pitchReach);
+    }
+
+    function sampleCreatureFloor(pos, yaw) {
+      if (!env || (!env.sampleMaxFloor && !env.getFloorHeight)) return FLOOR_Y;
+      var fn = env.sampleMaxFloor || env.getFloorHeight;
+      var b = playerCreature && playerCreature.traits && playerCreature.traits.boundsOuter;
+      var fpR = b && b.footprintR ? b.footprintR : 2.6;
+      var sRad = Math.max(2.6, Math.min(6.0, fpR));
+      var maxY = fn(pos.x, pos.z, sRad);
+      if (fpR > 2.2) {
+        var sy = Math.sin(yaw || 0);
+        var cy = Math.cos(yaw || 0);
+        var span = Math.min(5.5, fpR * 0.72);
+        var fY = fn(pos.x + sy * span, pos.z + cy * span, 1.6);
+        var rY = fn(pos.x - sy * span, pos.z - cy * span, 1.6);
+        if (fY > maxY) maxY = fY;
+        if (rY > maxY) maxY = rY;
+      }
+      return maxY;
     }
 
     function applyCreatureFlags() {
@@ -1422,6 +1448,11 @@
         }
         if (!wasHunt && hasSavedHuntPos) {
           playerPos.copy(huntSavedPos);
+        }
+        if (currentPose === 'crawl' || currentPose === 'upright') {
+          playerPitch = Math.max(-0.22, Math.min(0.28, playerPitch));
+          var entryFloor = sampleCreatureFloor(playerPos, playerYaw) + getPlayerFloorClearance(currentPose);
+          playerPos.y = entryFloor;
         }
         if (global.MapWindow && paneCreator && !paneCreator.hidden) {
           global.MapWindow.closePane(paneCreator, { silent: true, returnFocus: false });
@@ -2617,6 +2648,12 @@
           playerYaw += yawRate * (freeRoam ? 1.55 : 2.15) * dt;
           playerPitch = Math.max(-1.05, Math.min(1.05, playerPitch + pitchRate * 1.5 * dt));
         }
+        if (currentPose === 'crawl' || currentPose === 'upright') {
+          if (Math.abs(pitchRate) < 0.01 && !isOrbitDragging) {
+            playerPitch += (0 - playerPitch) * Math.min(1, dt * 5.0);
+          }
+          playerPitch = Math.max(-0.22, Math.min(0.28, playerPitch));
+        }
         playerBank += (-(yawRate * 0.30 + strafe * 0.16) - playerBank) * Math.min(1, dt * 5);
 
         eulerTmp.set(-playerPitch, playerYaw, playerBank, 'YXZ');
@@ -2634,12 +2671,16 @@
         camDelta.copy(playerVel).multiplyScalar(dt);
         playerPos.add(camDelta);
 
+        var floorClear = getPlayerFloorClearance(currentPose);
         if (currentPose === 'crawl' || currentPose === 'upright') {
-          var groundY = env && env.sampleMaxFloor
-            ? env.sampleMaxFloor(playerPos.x, playerPos.z, 2.4)
-            : (env && env.getFloorHeight ? env.getFloorHeight(playerPos.x, playerPos.z) : FLOOR_Y);
-          var targetFloor = groundY + getPlayerFloorClearance(currentPose);
-          playerPos.y += (targetFloor - playerPos.y) * Math.min(1, dt * 4.5);
+          var groundY = sampleCreatureFloor(playerPos, playerYaw);
+          var targetFloor = groundY + floorClear;
+          if (playerPos.y < targetFloor) {
+            playerPos.y = targetFloor;
+            if (playerVel.y < 0) playerVel.y = 0;
+          } else {
+            playerPos.y += (targetFloor - playerPos.y) * Math.min(1, dt * 5.5);
+          }
         }
 
         var r = playerPos.length();
@@ -2648,11 +2689,15 @@
           playerPos.copy(tmpVec).multiplyScalar(RIN - 14);
           playerVel.addScaledVector(tmpVec, -20 * dt);
         }
-        var floorClear = getPlayerFloorClearance(currentPose);
         if (env && env.clampToDome) {
           env.clampToDome(playerPos, 9.5, floorClear);
         } else if (playerPos.y < FLOOR_Y + floorClear) {
           playerPos.y = FLOOR_Y + floorClear;
+        }
+        var footprintMinY = sampleCreatureFloor(playerPos, playerYaw) + floorClear;
+        if (playerPos.y < footprintMinY) {
+          playerPos.y = footprintMinY;
+          if (playerVel.y < 0) playerVel.y = 0;
         }
         camDelta.subVectors(playerPos, prevPlayerPos);
         camera.position.add(camDelta);
@@ -2844,7 +2889,8 @@
           q.pos.multiplyScalar((RIN - 14) / qr);
           q.yaw += Math.PI * 0.65;
         }
-        if (q.pos.y < FLOOR_Y + 2.5) q.pos.y = FLOOR_Y + 2.5;
+        var qFloorMinY = (env && env.sampleMaxFloor ? env.sampleMaxFloor(q.pos.x, q.pos.z, 2.0) : FLOOR_Y) + Math.max(2.0, qHitR(q) + 0.8);
+        if (q.pos.y < qFloorMinY) q.pos.y = qFloorMinY;
 
         q.creature.group.position.copy(q.pos);
         q.creature.group.lookAt(q.pos.x + q.vel.x, q.pos.y + q.vel.y, q.pos.z + q.vel.z);
@@ -3024,9 +3070,7 @@
         };
       },
       getFloorMetrics: function () {
-        var pFloor = env && env.sampleMaxFloor
-          ? env.sampleMaxFloor(playerPos.x, playerPos.z, 2.4)
-          : (env && env.getFloorHeight ? env.getFloorHeight(playerPos.x, playerPos.z) : FLOOR_Y);
+        var pFloor = sampleCreatureFloor(playerPos, playerYaw);
         var midX = (camera.position.x + playerPos.x) * 0.5;
         var midZ = (camera.position.z + playerPos.z) * 0.5;
         var cFloor = env && env.sampleMaxFloor ? env.sampleMaxFloor(camera.position.x, camera.position.z, 2.8) : FLOOR_Y;
@@ -3547,19 +3591,49 @@
       scene.add(pg);
     }
 
-    // 2. Sculpted Sulfur / Greigite Seabed Floor (152m basin)
-    var floorGeo = new THREE.CircleGeometry(152, 64);
-    floorGeo.rotateX(-Math.PI / 2);
-    var fp = floorGeo.attributes.position;
-    for (var fi = 0; fi < fp.count; fi++) {
-      var fx = fp.getX(fi);
-      var fz = fp.getZ(fi);
-      var hr = Math.hypot(fx, fz);
-      var hill = Math.sin(fx * 0.05) * Math.cos(fz * 0.055) * 2.4 +
-        Math.cos(fx * 0.13 + fz * 0.11) * 0.95 +
-        Math.max(0, hr - 84) * 0.18;
-      fp.setY(fi, FLOOR_Y + hill);
+    // 2. Sculpted Sulfur / Greigite Seabed Floor (152m basin, radially subdivided to match floorHeight)
+    function floorHeight(x, z) {
+      var hr = Math.hypot(x, z);
+      return FLOOR_Y + Math.sin(x * 0.05) * Math.cos(z * 0.055) * 2.4 +
+        Math.cos(x * 0.13 + z * 0.11) * 0.95 + Math.max(0, hr - 84) * 0.18;
     }
+    var FLOOR_RINGS = 44;
+    var FLOOR_SEGS = 64;
+    var FLOOR_RAD = 152;
+    var fPosArr = [0, floorHeight(0, 0), 0];
+    var fUvArr = [0.5, 0.5];
+    var fIdxArr = [];
+    for (var fri = 1; fri <= FLOOR_RINGS; fri++) {
+      var fr = (fri / FLOOR_RINGS) * FLOOR_RAD;
+      for (var fsi = 0; fsi < FLOOR_SEGS; fsi++) {
+        var fa = (fsi / FLOOR_SEGS) * TWO_PI;
+        var fx = Math.cos(fa) * fr;
+        var fz = Math.sin(fa) * fr;
+        fPosArr.push(fx, floorHeight(fx, fz), fz);
+        fUvArr.push(0.5 + (fx / (FLOOR_RAD * 2)), 0.5 + (fz / (FLOOR_RAD * 2)));
+      }
+    }
+    for (var fs0 = 0; fs0 < FLOOR_SEGS; fs0++) {
+      var fs1 = (fs0 + 1) % FLOOR_SEGS;
+      fIdxArr.push(0, 1 + fs1, 1 + fs0);
+    }
+    for (var r0i = 1; r0i < FLOOR_RINGS; r0i++) {
+      var row0 = 1 + (r0i - 1) * FLOOR_SEGS;
+      var row1 = 1 + r0i * FLOOR_SEGS;
+      for (var sj = 0; sj < FLOOR_SEGS; sj++) {
+        var sj1 = (sj + 1) % FLOOR_SEGS;
+        var p00 = row0 + sj;
+        var p01 = row0 + sj1;
+        var p10 = row1 + sj;
+        var p11 = row1 + sj1;
+        fIdxArr.push(p00, p11, p01);
+        fIdxArr.push(p00, p10, p11);
+      }
+    }
+    var floorGeo = new THREE.BufferGeometry();
+    floorGeo.setAttribute('position', new THREE.Float32BufferAttribute(fPosArr, 3));
+    floorGeo.setAttribute('uv', new THREE.Float32BufferAttribute(fUvArr, 2));
+    floorGeo.setIndex(fIdxArr);
     floorGeo.computeVertexNormals();
     var floorMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
       color: 0x161813,
@@ -3569,12 +3643,6 @@
       side: THREE.DoubleSide
     }), shared, { heat: 0.17, mag: 0.14, isShell: true });
     scene.add(new THREE.Mesh(floorGeo, floorMat));
-
-    function floorHeight(x, z) {
-      var hr = Math.hypot(x, z);
-      return FLOOR_Y + Math.sin(x * 0.05) * Math.cos(z * 0.055) * 2.4 +
-        Math.cos(x * 0.13 + z * 0.11) * 0.95 + Math.max(0, hr - 84) * 0.18;
-    }
 
     function sampleMaxFloor(x, z, radius) {
       var rad = radius || 2.4;
@@ -4608,7 +4676,8 @@
           sv.set(Math.sin(i * 1.3 + t * 0.1), Math.cos(i * 0.7), Math.sin(i * 2.1 - t * 0.07)).normalize();
           j.dir.applyAxisAngle(sv, dt * 0.05);
 
-          if (j.p.y < FLOOR_Y + 3.5) { j.dir.y = Math.abs(j.dir.y) + 0.25; j.dir.normalize(); }
+          var jFloor = floorHeight(j.p.x, j.p.z) + 3.2;
+          if (j.p.y < jFloor) { j.p.y = jFloor; j.dir.y = Math.abs(j.dir.y) + 0.25; j.dir.normalize(); }
           if (j.p.y > 72) { j.dir.y = -Math.abs(j.dir.y) - 0.25; j.dir.normalize(); }
           var hr = Math.hypot(j.p.x, j.p.z);
           if (hr > RIN - 14) {

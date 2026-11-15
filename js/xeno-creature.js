@@ -2768,6 +2768,42 @@
     for (var fti = 0; fti < feet.length; fti++) {
       expandBodyPt(feet[fti].x, feet[fti].y, feet[fti].z, 0.06);
     }
+    var crawlMinY = bMinY;
+    var uTheta = PITCH * 0.72;
+    var uSin = Math.sin(uTheta);
+    var uCos = Math.cos(uTheta);
+    var uprightMinY = Math.min(bMinY, upMin);
+    for (var ciU = 0; ciU < ch.length; ciU++) {
+      var ccU = ch[ciU];
+      var rUY = ccU.ry * (hasCage ? cageK : 1.04) * (1 + (ccU.sk || 0));
+      var uxPts = [ccU.x - ccU.rx, ccU.x + ccU.rx];
+      var uyPts = [ccU.y - rUY, ccU.y + rUY];
+      for (var uxi = 0; uxi < 2; uxi++) {
+        for (var uyi = 0; uyi < 2; uyi++) {
+          var rotY = uxPts[uxi] * uSin + uyPts[uyi] * uCos - 0.05;
+          if (rotY < uprightMinY) uprightMinY = rotY;
+        }
+      }
+    }
+    for (var tiC = 0; tiC < tents.length; tiC++) {
+      var TC = tents[tiC];
+      var cDx = TC.n.x * 0.6 + 0.45;
+      var cDy = TC.n.y * 0.6 - 0.25;
+      var cDz = TC.n.z * 0.6;
+      var cNorm = Math.hypot(cDx, cDy, cDz) || 1;
+      var cTipY = TC.root.y + (cDy / cNorm) * (TC.len * 0.8) - 0.08;
+      if (cTipY < crawlMinY) crawlMinY = cTipY;
+      var rotRootY = TC.root.x * uSin + TC.root.y * uCos;
+      var rotReach = rotRootY - TC.len * (TC.ring === 'rear' ? 0.55 : 0.75) - 0.08;
+      if (rotReach < uprightMinY) uprightMinY = rotReach;
+    }
+    for (var ftiC = 0; ftiC < feet.length; ftiC++) {
+      var ftP = feet[ftiC];
+      if (ftP.y - 0.08 < crawlMinY) crawlMinY = ftP.y - 0.08;
+      var ftRotY = ftP.x * uSin + ftP.y * uCos - 0.08;
+      if (ftRotY < uprightMinY) uprightMinY = ftRotY;
+    }
+    var footprintR = Math.max(Math.abs(bMinX), Math.abs(bMaxX), Math.abs(bMinZ), Math.abs(bMaxZ)) * sizeScale;
     var bodyAxisM = (nose.x - tail.x) * sizeScale;
     var axisLengthM = (bMaxX - bMinX) * sizeScale;
     var totalDiameterM = Math.max(bMaxY - bMinY, bMaxZ - bMinZ) * sizeScale;
@@ -2777,7 +2813,10 @@
       yMin: bMinY * sizeScale,
       yMax: bMaxY * sizeScale,
       zMin: bMinX * sizeScale,
-      zMax: bMaxX * sizeScale
+      zMax: bMaxX * sizeScale,
+      crawlMinY: crawlMinY * sizeScale,
+      uprightMinY: uprightMinY * sizeScale,
+      footprintR: footprintR
     };
 
     var moFlash = 0;
