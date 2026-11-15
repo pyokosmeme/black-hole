@@ -675,6 +675,10 @@ body.light-mode .xr-vault-msg {
     font-size: 0.6rem;
   }
 
+  .xr-chip {
+    min-height: 40px;
+  }
+
   .author-card.map-pane.xr-pane {
     width: auto;
     max-height: 46%;
@@ -706,29 +710,44 @@ body.light-mode .xr-vault-msg {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 4px;
+    gap: 3px;
+    max-width: 98px;
   }
 
   .map-viewport[data-playmode="hunt"]:not(.has-pane) .xr-telemetry {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 3px;
+  }
+
+  .map-viewport[data-playmode="hunt"]:not(.has-pane) .xr-telemetry #hud-trg,
+  .map-viewport[data-playmode="hunt"]:not(.has-pane) .xr-telemetry #hud-speed {
     display: none;
+  }
+
+  .map-viewport[data-playmode="hunt"]:not(.has-pane) .xr-telemetry .xr-stat {
+    font-size: 0.5rem;
+    padding: 2px 5px;
+    min-height: 18px;
+    white-space: nowrap;
   }
 
   .xr-swim-pad {
     display: block;
-    width: 62px;
-    height: 62px;
+    width: 56px;
+    height: 56px;
   }
 
   .xr-pad-knob {
-    width: 22px;
-    height: 22px;
-    margin: -11px 0 0 -11px;
+    width: 20px;
+    height: 20px;
+    margin: -10px 0 0 -10px;
   }
 
   .map-viewport[data-playmode="hunt"]:not(.has-pane) .map-hud-hunt-aux {
     left: var(--hud-inset);
     right: var(--hud-inset);
-    bottom: calc(var(--hud-inset) + 68px);
+    bottom: calc(var(--hud-inset) + 86px);
     justify-content: flex-end;
   }
 
@@ -749,6 +768,10 @@ body.light-mode .xr-vault-msg {
     min-height: 40px;
     padding: 0 7px;
     font-size: 0.6rem;
+  }
+
+  .xr-chip {
+    min-height: 40px;
   }
 
   .xr-pane {

@@ -315,6 +315,28 @@ def main():
                 if pose == "dead":
                     page.screenshot(path=str(dead_shot))
 
+            # Verify DEAD pose auto-recovers when entering Hunt and accepts forward thrust
+            page.locator("#panel-morph button[data-pose='dead']").click()
+            page.wait_for_timeout(120)
+            page.click("#btn-enter-hunt")
+            page.wait_for_timeout(240)
+            dead_hunt = page.evaluate("() => window.XenoRockDebug.getStats()")
+            assert dead_hunt["playmode"] == "hunt" and dead_hunt["pose"] == "swim", (
+                f"Expected DEAD pose to recover to swim in Hunt, got {dead_hunt}"
+            )
+            page.keyboard.down("KeyW")
+            page.wait_for_function(
+                "() => window.XenoRockDebug.getFloorMetrics().speed > 0.25",
+                timeout=8000,
+            )
+            page.keyboard.up("KeyW")
+            dead_hunt_spd = page.evaluate("() => window.XenoRockDebug.getFloorMetrics().speed")
+            assert dead_hunt_spd > 0.25, f"Expected recovered predator to accelerate after DEAD->Hunt, got speed={dead_hunt_spd}"
+            page.evaluate("() => window.XenoRockDebug.setGameMode('creator')")
+            page.wait_for_timeout(180)
+            page.locator("#panel-morph button[data-pose='swim']").click()
+            page.wait_for_timeout(120)
+
             assert page.evaluate("() => window.XenoRockDebug.isAttacking()") is False, "Reseed should leave creature idle before #btn-attack-chip check"
             page.click("#btn-attack-chip")
             page.wait_for_timeout(140)
@@ -497,6 +519,38 @@ def main():
             hunted_click = page.evaluate("() => window.XenoRockDebug.getStats().hunted")
             assert hunted_click >= hunted_after + 1, f"Canvas click-to-attack did not capture quarry ({hunted_after} -> {hunted_click})"
 
+            # Verify aimed jelly strike captures & pulls jelly into live jaws with Voronoi/heteropoly dissolve
+            locked_j = page.evaluate("() => window.XenoRockDebug.aimAtNearestJelly()")
+            assert locked_j, "aimAtNearestJelly did not achieve reticle lock"
+            page.wait_for_timeout(120)
+            assert page.locator("#hunt-reticle.is-locked").count() == 1, "#hunt-reticle did not show .is-locked on jelly"
+            hunted_j_before = page.evaluate("() => window.XenoRockDebug.getStats().hunted")
+            page.click("#btn-strike")
+            page.wait_for_function(
+                "() => window.XenoRockDebug.getCaptureState().activeDissolveCount >= 1",
+                timeout=8000,
+            )
+            cap0 = page.evaluate("() => window.XenoRockDebug.getCaptureState()")
+            assert cap0["activeDissolveCount"] >= 1 and cap0["activeJellyDissolves"] >= 1, (
+                f"Expected captured jelly to enter dissolving jaw proxy, got {cap0}"
+            )
+            page.wait_for_function(
+                "() => window.XenoRockDebug.getCaptureState().maxDissolveUniform > 0.05",
+                timeout=20000,
+            )
+            cap1 = page.evaluate("() => window.XenoRockDebug.getCaptureState()")
+            hunted_j_after = page.evaluate("() => window.XenoRockDebug.getStats().hunted")
+            print("Jelly capture & dissolve:", cap1, "hunted:", hunted_j_before, "->", hunted_j_after)
+            assert hunted_j_after >= hunted_j_before + 1, (
+                f"Aimed jelly strike did not increment hunted count ({hunted_j_before} -> {hunted_j_after})"
+            )
+            assert cap1["activeDissolveCount"] >= 1 and cap1["maxDissolveUniform"] > 0.05, (
+                f"Expected jelly to actively dissolve in heteropoly acid lysis, got {cap1}"
+            )
+            assert cap1["minJawDist"] is not None and cap1["minJawDist"] < 1.35, (
+                f"Captured jelly drifted away from predator jaws: {cap1}"
+            )
+
             # Verify Cruise watch mode ('CRUISE': swim, walk, crawl & threat on algo + free side camera & zoom)
             assert page.locator("#btn-cruise").inner_text().strip() == "CRUISE", "Expected #btn-cruise label CRUISE"
             page.click("#btn-cruise")
@@ -510,7 +564,15 @@ def main():
             dist_before_zoom = roam_stats["cameraToPlayerDist"]
             page.mouse.move(st_box["x"] + st_box["width"] * 0.5, st_box["y"] + st_box["height"] * 0.5)
             page.mouse.wheel(0, 600)
-            page.wait_for_timeout(260)
+            page.wait_for_timeout(450)
+            cruise_floor = page.evaluate("() => window.XenoRockDebug.getFloorMetrics()")
+            print("Cruise walk floor clearance:", cruise_floor)
+            assert cruise_floor["playerY"] >= cruise_floor["playerFloorY"] + cruise_floor["minPlayerClear"] - 0.15, (
+                f"Predator clipped into seabed floor during Cruise walk: {cruise_floor}"
+            )
+            assert cruise_floor["cameraY"] >= cruise_floor["camFloorY"] + 2.45, (
+                f"Camera clipped near/below seabed floor during Cruise walk: {cruise_floor}"
+            )
             dist_after_zoom = page.evaluate("() => window.XenoRockDebug.getStats().cameraToPlayerDist")
             assert dist_after_zoom > dist_before_zoom + 1.5, f"Cruise zoom out did not persist ({dist_before_zoom:.2f} -> {dist_after_zoom:.2f})"
             page.click("#btn-cruise")

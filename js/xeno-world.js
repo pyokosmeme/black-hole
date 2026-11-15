@@ -46,6 +46,8 @@
     var isKelp = !!opts.isKelp;
     var kelpH = opts.kelpH || 0.72;
     var defaultJ = opts.poreScale || 4.2;
+    var dissolveUniform = opts.dissolveUniform || null;
+    var cacheTag = opts.cacheTag || '';
 
     mat.onBeforeCompile = function (sh) {
       sh.uniforms.uIR = shared.uIR;
@@ -53,6 +55,7 @@
       sh.uniforms.uTime = shared.uTime;
       sh.uniforms.uSens = shared.uSens;
       sh.uniforms.uPulse = shared.uPulse;
+      if (dissolveUniform) sh.uniforms.uDissolve = dissolveUniform;
 
       if (sh.vertexShader.indexOf('vXrWorldP;') === -1) {
         var vCommon = '#include <common>\nvarying vec3 vXrWorldP;\nvarying vec3 vXrLocalP;\n' +
@@ -66,34 +69,60 @@
       }
 
       var fragHead = '#include <common>\nuniform float uIR;\nuniform float uMag;\nuniform float uTime;\nuniform vec3 uSens;\nuniform float uPulse;\nvarying vec3 vXrWorldP;\nvarying vec3 vXrLocalP;\n' +
+        (dissolveUniform ? 'uniform float uDissolve;\n' : '') +
         (isVoronoi ? 'varying float vXrJellyJ;\n' : '') +
         GLSL_WORLD_SENSE + (isVoronoi ? '\n' + GLSL_VORONOI_JELLY : '');
 
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', fragHead);
 
       if (isVoronoi) {
+        var voronoiClip = dissolveUniform
+          ? '#include <clipping_planes_fragment>\nvec2 _vv=xr_vorj(normalize(vXrLocalP)*vXrJellyJ);\nfloat _ve=_vv.y-_vv.x;\nfloat _pLim=0.17*(1.0-clamp(uDissolve,0.0,1.0)*0.94);\nif(_ve>_pLim)discard;'
+          : '#include <clipping_planes_fragment>\nvec2 _vv=xr_vorj(normalize(vXrLocalP)*vXrJellyJ);\nfloat _ve=_vv.y-_vv.x;\nif(_ve>0.17)discard;';
         sh.fragmentShader = sh.fragmentShader.replace(
           '#include <clipping_planes_fragment>',
-          '#include <clipping_planes_fragment>\nvec2 _vv=xr_vorj(normalize(vXrLocalP)*vXrJellyJ);\nfloat _ve=_vv.y-_vv.x;\nif(_ve>0.17)discard;'
+          voronoiClip
         );
         sh.fragmentShader = sh.fragmentShader.replace(
           '#include <color_fragment>',
-          '#include <color_fragment>\ndiffuseColor.rgb*=0.75+0.5*smoothstep(0.0,0.17,_ve);'
+          '#include <color_fragment>\ndiffuseColor.rgb*=0.75+0.5*smoothstep(0.0,0.17,_ve);' +
+            (dissolveUniform ? '\ndiffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.08,0.74,1.0),smoothstep(0.04,0.62,uDissolve));' : '')
         );
-      } else if (isKelp) {
+      } else {
+        if (dissolveUniform) {
+          sh.fragmentShader = sh.fragmentShader.replace(
+            '#include <clipping_planes_fragment>',
+            '#include <clipping_planes_fragment>\nif(uDissolve>0.001){float _lysn=fract(sin(dot(vXrLocalP.xyz,vec3(12.9898,78.233,37.719)))*43758.5453);if(_lysn<uDissolve*0.92)discard;}'
+          );
+        }
+        if (isKelp) {
+          sh.fragmentShader = sh.fragmentShader.replace(
+            '#include <color_fragment>',
+            '#include <color_fragment>\nfloat _kh=clamp(vXrLocalP.y/' + kelpH.toFixed(2) + ',0.0,1.0);\nvec3 _kcol=mix(vec3(0.48,0.27,0.07),vec3(0.68,0.44,0.12),_kh);\nfloat _kseg=smoothstep(0.09,0.0,abs(fract(_kh*8.0)-0.5));\ndiffuseColor.rgb=mix(_kcol,vec3(0.18,0.11,0.03),_kseg*0.76);'
+          );
+        } else if (isWorm) {
+          sh.fragmentShader = sh.fragmentShader.replace(
+            '#include <color_fragment>',
+            '#include <color_fragment>\ndiffuseColor.rgb*=0.8+0.35*step(0.5,fract(vXrLocalP.y*60.0));' +
+              (dissolveUniform ? '\ndiffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.08,0.74,1.0),smoothstep(0.04,0.62,uDissolve));' : '')
+          );
+        } else if (isVent) {
+          sh.fragmentShader = sh.fragmentShader.replace(
+            '#include <color_fragment>',
+            '#include <color_fragment>\nfloat _band=fract(vXrLocalP.y*0.42+sin(vXrLocalP.x*0.9)*0.12);\nvec3 _vc=_band<0.34?vec3(0.78,0.68,0.22):(_band<0.68?vec3(0.42,0.34,0.20):vec3(0.15,0.16,0.18));\ndiffuseColor.rgb=mix(diffuseColor.rgb,_vc,0.62);'
+          );
+        } else if (dissolveUniform) {
+          sh.fragmentShader = sh.fragmentShader.replace(
+            '#include <color_fragment>',
+            '#include <color_fragment>\ndiffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.10,0.78,1.0),smoothstep(0.04,0.62,uDissolve));'
+          );
+        }
+      }
+
+      if (dissolveUniform) {
         sh.fragmentShader = sh.fragmentShader.replace(
-          '#include <color_fragment>',
-          '#include <color_fragment>\nfloat _kh=clamp(vXrLocalP.y/' + kelpH.toFixed(2) + ',0.0,1.0);\nvec3 _kcol=mix(vec3(0.48,0.27,0.07),vec3(0.68,0.44,0.12),_kh);\nfloat _kseg=smoothstep(0.09,0.0,abs(fract(_kh*8.0)-0.5));\ndiffuseColor.rgb=mix(_kcol,vec3(0.18,0.11,0.03),_kseg*0.76);'
-        );
-      } else if (isWorm) {
-        sh.fragmentShader = sh.fragmentShader.replace(
-          '#include <color_fragment>',
-          '#include <color_fragment>\ndiffuseColor.rgb*=0.8+0.35*step(0.5,fract(vXrLocalP.y*60.0));'
-        );
-      } else if (isVent) {
-        sh.fragmentShader = sh.fragmentShader.replace(
-          '#include <color_fragment>',
-          '#include <color_fragment>\nfloat _band=fract(vXrLocalP.y*0.42+sin(vXrLocalP.x*0.9)*0.12);\nvec3 _vc=_band<0.34?vec3(0.78,0.68,0.22):(_band<0.68?vec3(0.42,0.34,0.20):vec3(0.15,0.16,0.18));\ndiffuseColor.rgb=mix(diffuseColor.rgb,_vc,0.62);'
+          '#include <emissivemap_fragment>',
+          '#include <emissivemap_fragment>\ntotalEmissiveRadiance=mix(totalEmissiveRadiance,vec3(0.10,0.78,1.0)*(1.35+0.65*uDissolve),smoothstep(0.04,0.60,uDissolve));'
         );
       }
 
@@ -131,7 +160,7 @@
         (isVent ? 'v' : '') + (isShell ? 's' : '') + (isPort ? 'p' : '') +
         (isIce ? 'i' : '') + (isTendril ? 't' : '') + (isJelly ? 'j' : '') +
         (isKelp ? ('k' + kelpH.toFixed(2)) : '') + (isWorm ? 'w' : '') +
-        (isVoronoi ? ('r' + defaultJ) : '');
+        (isVoronoi ? ('r' + defaultJ) : '') + (dissolveUniform ? ('d' + cacheTag) : '');
     };
     return mat;
   }
@@ -586,10 +615,19 @@
     var studioCamDirTmp = new THREE.Vector3();
     var studioRightTmp = new THREE.Vector3();
     var studioUpTmp = new THREE.Vector3();
+    var jawWorldVec = new THREE.Vector3();
     var huntSavedPos = new THREE.Vector3(0, 12, 0);
     var hasSavedHuntPos = false;
     var prevPlaymode = 'creator';
     var keys = Object.create(null);
+
+    function getPlayerFloorClearance(poseName) {
+      var b = playerCreature && playerCreature.traits && playerCreature.traits.boundsOuter;
+      var bottomClear = b ? Math.max(1.0, -b.yMin) : 1.1;
+      if (poseName === 'upright') return Math.max(1.9, bottomClear + 0.85);
+      if (poseName === 'crawl') return Math.max(1.45, bottomClear + 0.40);
+      return Math.max(2.4, bottomClear + 1.25);
+    }
 
     function applyCreatureFlags() {
       if (!playerCreature) return;
@@ -721,13 +759,14 @@
       var tanH = tanV * camera.aspect;
       var fracW = Math.max(0.28, clear.width / w);
       var fracH = Math.max(0.26, clear.height / h);
-      var reqDistH = (halfExtentX * 1.24) / Math.max(0.08, tanH * fracW * 0.86) + frontZ;
-      var reqDistV = (halfExtentY * 1.24) / Math.max(0.08, tanV * fracH * 0.86) + frontZ;
+      var reqDistH = (halfExtentX * 1.16) / Math.max(0.08, tanH * fracW * 0.90) + frontZ;
+      var reqDistV = (halfExtentY * 1.16) / Math.max(0.08, tanV * fracH * 0.90) + frontZ;
       var fitDist = Math.max(3.6, reqDistH, reqDistV);
 
       studioTargetOffset.set(cxLocal, cyLocal, czLocal).applyQuaternion(playerCreature.group.quaternion);
       controls.minDistance = Math.max(1.5, Math.max(halfExtentX, halfExtentY) * 0.85);
       controls.maxDistance = Math.max(24, fitDist * 2.4);
+      controls.maxPolarAngle = Math.PI * 0.92;
       controls.target.copy(playerPos).add(studioTargetOffset);
       camera.position.copy(controls.target).addScaledVector(studioCamDirTmp, fitDist);
       camera.lookAt(controls.target);
@@ -1011,24 +1050,34 @@
         eulerTmp.set(-playerPitch, playerYaw, 0, 'YXZ');
         fwdVec.set(0, 0, 1).applyEuler(eulerTmp).normalize();
         rightVec.crossVectors(UPV, fwdVec).normalize();
-        attackCam.side = rightVec.dot(playerPos) > 0 ? -1 : 1;
+        camOffsetVec.subVectors(camera.position, playerPos);
+        attackCam.side = rightVec.dot(camOffsetVec) >= 0 ? 1 : -1;
         attackCam.dur = 3.1;
         attackCam.timer = 3.1;
       }
 
-      var jawTarget = tmpVec.subVectors(targetPos, playerPos).normalize().multiplyScalar(2.05).add(playerPos).clone();
+      var jawTarget = jawWorldVec;
+      if (playerCreature && playerCreature.getJawWorldPos) {
+        playerCreature.getJawWorldPos(jawTarget);
+      } else {
+        jawTarget.subVectors(targetPos, playerPos).normalize().multiplyScalar(2.3).add(playerPos);
+      }
       if (aimed.kind === 'quarry' && aimed.quarry) {
         captureQuarry(aimed.quarry);
       } else if (aimed.kind === 'jelly' && env && env.captureJellyByIndex) {
-        env.captureJellyByIndex(aimed.id, jawTarget);
-        if (debrisSystem) debrisSystem.emit(targetPos, 24, true);
-        huntedTotal += 1;
-        stage.setAttribute('data-hunted', String(huntedTotal));
+        var jCap = env.captureJellyByIndex(aimed.id, jawTarget);
+        if (jCap) {
+          if (debrisSystem) debrisSystem.emit(targetPos, 24, true);
+          huntedTotal += 1;
+          stage.setAttribute('data-hunted', String(huntedTotal));
+        }
       } else if (aimed.kind === 'worm' && env && env.captureWormByIndex) {
-        env.captureWormByIndex(aimed.id, jawTarget);
-        if (debrisSystem) debrisSystem.emit(targetPos, 20, true);
-        huntedTotal += 1;
-        stage.setAttribute('data-hunted', String(huntedTotal));
+        var wCap = env.captureWormByIndex(aimed.id, jawTarget);
+        if (wCap) {
+          if (debrisSystem) debrisSystem.emit(targetPos, 20, true);
+          huntedTotal += 1;
+          stage.setAttribute('data-hunted', String(huntedTotal));
+        }
       }
       if (strikeRing) strikeRing.trigger(targetPos);
       steerAndLungeToward(targetPos, null, false);
@@ -1069,7 +1118,13 @@
       q.deathTimer = 0;
       q.deathDur = 3.1;
       q.lastSpill = 0;
-      q.seizeOffset = 1.95 + (q.hitRadius || 1.2) * 0.35;
+      var pb = playerCreature && playerCreature.traits && playerCreature.traits.boundsOuter;
+      var qb = q.creature && q.creature.traits && q.creature.traits.boundsOuter;
+      var predReach = pb ? Math.max(1.6, pb.zMax) : 2.0;
+      var preyExtent = qb
+        ? Math.max(Math.abs(qb.xMax), Math.abs(qb.xMin), Math.abs(qb.zMax), Math.abs(qb.zMin)) * 0.78
+        : (q.hitRadius || 1.3);
+      q.seizeOffset = Math.max(3.4, predReach + preyExtent + 0.65);
       if (q.creature) {
         q.creature.setPose('dead');
       }
@@ -1143,8 +1198,8 @@
       camera.position.copy(playerPos)
         .addScaledVector(rightVec, sideSign * 7.8)
         .addScaledVector(fwdVec, 2.2)
-        .addScaledVector(UPV, 1.85);
-      if (env && env.clampToDome) env.clampToDome(camera.position, 5.2);
+        .addScaledVector(UPV, 2.15);
+      if (env && env.clampToDome) env.clampToDome(camera.position, 5.2, 3.0);
       controls.target.set(playerPos.x, playerPos.y + 0.65, playerPos.z);
       controls.update();
     }
@@ -1154,7 +1209,8 @@
       var ventsList = env && env.getVents ? env.getVents() : null;
       var gx = 0;
       var gz = 0;
-      var gy = FLOOR_Y + 2.0;
+      var gy = FLOOR_Y + 3.0;
+      var getFloor = env && (env.sampleMaxFloor || env.getFloorHeight);
 
       if (nextMode === 'walk') {
         roam.timer = 8.5 + Math.random() * 5.5;
@@ -1171,15 +1227,15 @@
           gx = Math.cos(wa) * wr;
           gz = Math.sin(wa) * wr;
         }
-        gy = (env && env.getFloorHeight ? env.getFloorHeight(gx, gz) : FLOOR_Y) + 1.1;
         applyPoseState('crawl');
+        gy = (getFloor ? getFloor(gx, gz, 1.8) : FLOOR_Y) + getPlayerFloorClearance('crawl') + 0.2;
       } else if (nextMode === 'threat') {
         roam.timer = 3.8 + Math.random() * 2.2;
         gx = playerPos.x;
         gz = playerPos.z;
         gy = playerPos.y;
         threatTimer = Math.max(threatTimer, roam.timer);
-        if (playerPos.y < FLOOR_Y + 4.0) {
+        if (playerPos.y < FLOOR_Y + 5.5) {
           applyPoseState(Math.random() < 0.55 ? 'upright' : 'crawl');
         } else {
           applyPoseState('swim');
@@ -1188,18 +1244,18 @@
         roam.timer = 4.0 + Math.random() * 2.5;
         gx = playerPos.x + (Math.random() - 0.5) * 3.0;
         gz = playerPos.z + (Math.random() - 0.5) * 3.0;
-        gy = (env && env.getFloorHeight ? env.getFloorHeight(gx, gz) : FLOOR_Y) + 1.25;
-        coaxTimer = Math.max(coaxTimer, roam.timer * 0.85);
         applyPoseState('upright');
+        gy = (getFloor ? getFloor(gx, gz, 1.8) : FLOOR_Y) + getPlayerFloorClearance('upright') + 0.2;
+        coaxTimer = Math.max(coaxTimer, roam.timer * 0.85);
       } else {
         roam.timer = 8.5 + Math.random() * 6.5;
         var sa = Math.random() * TWO_PI;
         var sr = 14 + Math.random() * 82;
         gx = Math.cos(sa) * sr;
         gz = Math.sin(sa) * sr;
-        gy = FLOOR_Y + 7 + Math.random() * 32;
+        gy = FLOOR_Y + 8 + Math.random() * 32;
         applyPoseState('swim');
-        if (playerPos.y < FLOOR_Y + 5) burstTimer = Math.max(burstTimer, 0.55);
+        if (playerPos.y < FLOOR_Y + 6) burstTimer = Math.max(burstTimer, 0.55);
       }
 
       var r2 = Math.hypot(gx, gz);
@@ -1282,6 +1338,9 @@
       }
 
       if (isHunt) {
+        if (currentPose === 'dead') {
+          applyPoseState('swim');
+        }
         if (!wasHunt && hasSavedHuntPos) {
           playerPos.copy(huntSavedPos);
         }
@@ -1809,7 +1868,7 @@
     }
 
     var btnStrike = document.getElementById('btn-strike');
-    if (btnStrike) btnStrike.addEventListener('click', triggerStrike);
+    if (btnStrike) btnStrike.addEventListener('click', function () { triggerStrike(); });
     if (btnAttackStudio) btnAttackStudio.addEventListener('click', triggerStudioAttack);
     if (btnAttackChip) btnAttackChip.addEventListener('click', triggerStudioAttack);
 
@@ -1889,24 +1948,34 @@
       ptrClick.down = false;
     });
 
+    function clearHeldKeys() {
+      for (var k in keys) {
+        if (Object.prototype.hasOwnProperty.call(keys, k)) keys[k] = false;
+      }
+    }
+    global.addEventListener('blur', clearHeldKeys);
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) clearHeldKeys();
+    });
     global.addEventListener('keydown', function (e) {
       var tag = e.target && e.target.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       var k = e.key.toLowerCase();
       keys[k] = true;
-      if (k === '1') setSpectrum('vis');
-      else if (k === '2') setSpectrum('ir');
-      else if (k === '3') setSpectrum('mag');
-      else if ((k === ' ' || k === 'f') && playmode === 'hunt') {
+      var isRepeat = !!e.repeat;
+      if (k === '1' && !isRepeat) setSpectrum('vis');
+      else if (k === '2' && !isRepeat) setSpectrum('ir');
+      else if (k === '3' && !isRepeat) setSpectrum('mag');
+      else if ((k === ' ' || k === 'f') && playmode === 'hunt' && !isRepeat) {
         e.preventDefault();
         triggerStrike({ suppressSideCam: freeRoam });
-      } else if (e.key === 'Shift' && playmode === 'hunt') {
+      } else if (e.key === 'Shift' && playmode === 'hunt' && !isRepeat) {
         triggerBurst();
-      } else if (k === 'r') {
+      } else if (k === 'r' && !isRepeat) {
         setFreeRoam(!freeRoam);
-      } else if (k === 'c') {
+      } else if (k === 'c' && !isRepeat) {
         toggleThreat();
-      } else if (k === 'x') {
+      } else if (k === 'x' && !isRepeat) {
         toggleCoax();
       } else if (freeRoam && (k === 'w' || k === 'a' || k === 's' || k === 'd' ||
         k === 'arrowup' || k === 'arrowdown' || k === 'arrowleft' || k === 'arrowright')) {
@@ -2059,10 +2128,15 @@
       roam.timer -= dt;
       if (roam.forageCooldown > 0) roam.forageCooldown = Math.max(0, roam.forageCooldown - dt);
 
-      var floorYHere = env && env.getFloorHeight ? env.getFloorHeight(playerPos.x, playerPos.z) : FLOOR_Y;
-      var goalFloorY = env && env.getFloorHeight ? env.getFloorHeight(roam.goal.x, roam.goal.z) : FLOOR_Y;
+      var walkClear = getPlayerFloorClearance(currentPose === 'upright' ? 'upright' : 'crawl');
+      var floorYHere = env && env.sampleMaxFloor
+        ? env.sampleMaxFloor(playerPos.x, playerPos.z, 2.4)
+        : (env && env.getFloorHeight ? env.getFloorHeight(playerPos.x, playerPos.z) : FLOOR_Y);
+      var goalFloorY = env && env.sampleMaxFloor
+        ? env.sampleMaxFloor(roam.goal.x, roam.goal.z, 2.4)
+        : (env && env.getFloorHeight ? env.getFloorHeight(roam.goal.x, roam.goal.z) : FLOOR_Y);
       if (roam.mode === 'walk') {
-        roam.goal.y = goalFloorY + 1.1;
+        roam.goal.y = goalFloorY + walkClear;
       }
 
       tmpVec.subVectors(roam.goal, playerPos);
@@ -2142,7 +2216,7 @@
       var yawErr = shortestAngleDelta(targetYaw, playerYaw);
       var hDist = Math.hypot(tmpVec.x, tmpVec.z) || 1;
       var desiredY = roam.mode === 'walk'
-        ? (floorYHere + 1.05 - playerPos.y) * 1.15
+        ? (floorYHere + walkClear - playerPos.y) * 1.6
         : tmpVec.y;
       var targetPitch = Math.max(-0.68, Math.min(0.68, Math.atan2(desiredY, Math.max(4.0, hDist))));
       var pitchErr = targetPitch - playerPitch;
@@ -2160,24 +2234,39 @@
 
     function tryMidLungeCapture() {
       var best = null;
-      var bestD = 999;
+      var bestScore = 999;
       eulerTmp.set(-playerPitch, playerYaw, 0, 'YXZ');
       fwdVec.set(0, 0, 1).applyEuler(eulerTmp).normalize();
       for (var i = 0; i < quarryPool.length; i++) {
         var q = quarryPool[i];
         if (!q.alive) continue;
-        var d = q.pos.distanceTo(playerPos);
-        if (d <= (q.hitRadius || 1.1) + 3.2 && d < bestD) {
-          bestD = d;
-          best = { kind: 'quarry', id: i, pos: q.pos, hitR: q.hitRadius, quarry: q, label: q.code, dist: d };
+        tmpVec.subVectors(q.pos, playerPos);
+        var d = tmpVec.length();
+        var maxR = (q.hitRadius || 1.1) + 2.4;
+        if (d <= maxR) {
+          var dot = d > 0.001 ? tmpVec.dot(fwdVec) / d : 1;
+          if (dot >= 0.55) {
+            var score = d * (1.25 - 0.25 * dot);
+            if (score < bestScore) {
+              bestScore = score;
+              best = { kind: 'quarry', id: i, pos: q.pos, hitR: q.hitRadius, quarry: q, label: q.code, dist: d };
+            }
+          }
         }
       }
       if (!best && env && env.forEachHitTarget) {
         env.forEachHitTarget(function (kind, idx, pos, hitR, label) {
-          var d2 = pos.distanceTo(playerPos);
-          if (d2 <= hitR + 3.0 && d2 < bestD) {
-            bestD = d2;
-            best = { kind: kind, id: idx, pos: pos, hitR: hitR, label: label, dist: d2 };
+          tmpVec.subVectors(pos, playerPos);
+          var d2 = tmpVec.length();
+          if (d2 <= hitR + 2.4) {
+            var dot2 = d2 > 0.001 ? tmpVec.dot(fwdVec) / d2 : 1;
+            if (dot2 >= 0.55) {
+              var score2 = d2 * (1.25 - 0.25 * dot2);
+              if (score2 < bestScore) {
+                bestScore = score2;
+                best = { kind: kind, id: idx, pos: pos, hitR: hitR, label: label, dist: d2 };
+              }
+            }
           }
         });
       }
@@ -2189,10 +2278,11 @@
     function frame(now) {
       requestAnimationFrame(frame);
 
-      var dt = Math.min(0.05, Math.max(0.001, (now - lastTime) * 0.001));
+      var rawDt = Math.max(0.001, (now - lastTime) * 0.001);
+      var dt = Math.min(0.05, rawDt);
       lastTime = now;
 
-      fpsAccum += dt;
+      fpsAccum += rawDt;
       fpsFrames += 1;
       if (fpsAccum >= 0.4) {
         smoothedFps = fpsFrames / fpsAccum;
@@ -2299,9 +2389,11 @@
         playerPos.add(camDelta);
 
         if (currentPose === 'crawl' || currentPose === 'upright') {
-          var groundY = env && env.getFloorHeight ? env.getFloorHeight(playerPos.x, playerPos.z) : FLOOR_Y;
-          var targetFloor = groundY + (currentPose === 'upright' ? 1.25 : 1.05);
-          playerPos.y += (targetFloor - playerPos.y) * Math.min(1, dt * 1.8);
+          var groundY = env && env.sampleMaxFloor
+            ? env.sampleMaxFloor(playerPos.x, playerPos.z, 2.4)
+            : (env && env.getFloorHeight ? env.getFloorHeight(playerPos.x, playerPos.z) : FLOOR_Y);
+          var targetFloor = groundY + getPlayerFloorClearance(currentPose);
+          playerPos.y += (targetFloor - playerPos.y) * Math.min(1, dt * 4.5);
         }
 
         var r = playerPos.length();
@@ -2310,7 +2402,7 @@
           playerPos.copy(tmpVec).multiplyScalar(RIN - 14);
           playerVel.addScaledVector(tmpVec, -20 * dt);
         }
-        var floorClear = (currentPose === 'crawl' || currentPose === 'upright') ? 1.02 : 2.4;
+        var floorClear = getPlayerFloorClearance(currentPose);
         if (env && env.clampToDome) {
           env.clampToDome(playerPos, 9.5, floorClear);
         } else if (playerPos.y < FLOOR_Y + floorClear) {
@@ -2369,9 +2461,35 @@
           playerPos.z
         );
       }
+      if (playmode === 'hunt') {
+        var seabedAtTarget = env && env.sampleMaxFloor
+          ? env.sampleMaxFloor(controls.target.x, controls.target.z, 4.0)
+          : FLOOR_Y;
+        var hAboveFloor = Math.max(0, controls.target.y - seabedAtTarget);
+        var lowBlend = Math.min(1, hAboveFloor / 14);
+        controls.maxPolarAngle = Math.PI * (0.56 + 0.36 * lowBlend);
+      } else {
+        controls.maxPolarAngle = Math.PI * 0.92;
+      }
       controls.update();
       if (playmode === 'hunt' && env && env.clampToDome) {
-        env.clampToDome(camera.position, 5.2);
+        env.clampToDome(camera.position, 5.2, 2.6);
+        var midX = (camera.position.x + playerPos.x) * 0.5;
+        var midZ = (camera.position.z + playerPos.z) * 0.5;
+        var q1X = camera.position.x * 0.75 + playerPos.x * 0.25;
+        var q1Z = camera.position.z * 0.75 + playerPos.z * 0.25;
+        var camSampleFn = env.sampleMaxFloor || env.getFloorHeight;
+        if (camSampleFn) {
+          var camFloor = camSampleFn(camera.position.x, camera.position.z, 2.8);
+          var q1Floor = camSampleFn(q1X, q1Z, 2.2);
+          var midFloor = camSampleFn(midX, midZ, 2.2);
+          var lineFloor = Math.max(camFloor + 2.6, Math.max(q1Floor, midFloor) + 2.1);
+          if (camera.position.y < lineFloor) {
+            camera.position.y = lineFloor;
+            env.clampToDome(camera.position, 5.2, 2.6);
+            camera.lookAt(controls.target);
+          }
+        }
       }
 
       headlamp.position.copy(camera.position);
@@ -2493,10 +2611,11 @@
         var dq = dyingQuarries[di];
         dq.deathTimer += dt;
         var dFrac = Math.min(1, dq.deathTimer / dq.deathDur);
+        var holdDist = Math.max(dq.seizeOffset || 3.4, 3.4);
         if (dq.deathTimer < 1.75) {
-          var wrench = dq.deathTimer >= 0.28 ? Math.sin(dq.deathTimer * 15.0) * 0.28 : 0;
+          var wrench = dq.deathTimer >= 0.28 ? Math.sin(dq.deathTimer * 15.0) * 0.34 : 0;
           tmpVec.copy(playerPos)
-            .addScaledVector(fwdVec, dq.seizeOffset || 2.1)
+            .addScaledVector(fwdVec, holdDist)
             .addScaledVector(rightVec, wrench);
           dq.pos.lerp(tmpVec, Math.min(1, dt * 8.5));
           if (dq.deathTimer >= 0.28 && dq.deathTimer - (dq.lastSpill || 0) >= 0.22 && debrisSystem) {
@@ -2506,12 +2625,21 @@
         } else {
           dq.pos.y -= dt * 0.48;
         }
+        var dqFloorY = env && env.sampleMaxFloor
+          ? env.sampleMaxFloor(dq.pos.x, dq.pos.z, 1.8)
+          : (env && env.getFloorHeight ? env.getFloorHeight(dq.pos.x, dq.pos.z) : FLOOR_Y);
+        if (dq.pos.y < dqFloorY + 1.15) dq.pos.y = dqFloorY + 1.15;
         if (dq.creature) {
           var tearP = dq.deathTimer >= 0.28 ? Math.min(1, (dq.deathTimer - 0.28) / 1.35) : 0;
           var lysP = dFrac > 0.56 ? Math.min(1, (dFrac - 0.56) / 0.44) : 0;
           if (dq.creature.setTorn) dq.creature.setTorn(tearP, simTime);
           dq.creature.setDissolve(lysP);
           dq.creature.group.position.copy(dq.pos);
+          dq.creature.group.lookAt(
+            dq.pos.x + rightVec.x * 2.4 + fwdVec.x * 0.45,
+            dq.pos.y + Math.sin(dq.deathTimer * 6.5) * 0.55,
+            dq.pos.z + rightVec.z * 2.4 + fwdVec.z * 0.45
+          );
           dq.creature.update(dt, simTime, 0, 0, 0, 0, 0, 6, true, 0);
         }
         if (dq.deathTimer >= dq.deathDur) {
@@ -2524,7 +2652,10 @@
         }
       }
 
-      env.update(dt, simTime);
+      var liveJaw = (playerCreature && playerCreature.getJawWorldPos)
+        ? playerCreature.getJawWorldPos(jawWorldVec)
+        : jawWorldVec.copy(playerPos).addScaledVector(fwdVec, 2.2);
+      env.update(dt, simTime, liveJaw, rightVec, debrisSystem);
       jetSystem.update(dt);
       if (debrisSystem) debrisSystem.update(dt);
       strikeRing.update(dt);
@@ -2606,6 +2737,61 @@
           }
         }
         return false;
+      },
+      aimAtNearestJelly: function () {
+        var bestPos = null;
+        var bestD = 9999;
+        if (env && env.forEachHitTarget) {
+          env.forEachHitTarget(function (kind, idx, pos) {
+            if (kind !== 'jelly') return;
+            var d = pos.distanceTo(playerPos);
+            if (d < bestD) { bestD = d; bestPos = pos.clone(); }
+          });
+        }
+        if (!bestPos) return false;
+        tmpVec.subVectors(bestPos, playerPos);
+        var dir = tmpVec.clone().normalize();
+        playerPos.copy(bestPos).addScaledVector(dir, -7.2);
+        playerYaw = Math.atan2(dir.x, dir.z);
+        playerPitch = Math.max(-1.05, Math.min(1.05, Math.asin(Math.max(-1, Math.min(1, dir.y)))));
+        camera.position.copy(playerPos).addScaledVector(dir, -7.2);
+        camera.position.y += 1.55;
+        camera.lookAt(playerPos.x, playerPos.y + HUNT_TARGET_Y, playerPos.z);
+        controls.target.set(playerPos.x, playerPos.y + HUNT_TARGET_Y, playerPos.z);
+        controls.update();
+        updateHudReadouts(0, smoothedFps || 60);
+        return !!currentAimTarget && currentAimTarget.kind === 'jelly';
+      },
+      getCaptureState: function () {
+        var jaw = (playerCreature && playerCreature.getJawWorldPos)
+          ? playerCreature.getJawWorldPos(jawWorldVec)
+          : playerPos;
+        return env && env.getCaptureState ? env.getCaptureState(jaw) : {
+          activeJellyDissolves: 0,
+          activeWormDissolves: 0,
+          activeDissolveCount: 0,
+          maxDissolveUniform: 0,
+          minJawDist: null
+        };
+      },
+      getFloorMetrics: function () {
+        var pFloor = env && env.sampleMaxFloor
+          ? env.sampleMaxFloor(playerPos.x, playerPos.z, 2.4)
+          : (env && env.getFloorHeight ? env.getFloorHeight(playerPos.x, playerPos.z) : FLOOR_Y);
+        var midX = (camera.position.x + playerPos.x) * 0.5;
+        var midZ = (camera.position.z + playerPos.z) * 0.5;
+        var cFloor = env && env.sampleMaxFloor ? env.sampleMaxFloor(camera.position.x, camera.position.z, 2.8) : FLOOR_Y;
+        var mFloor = env && env.sampleMaxFloor ? env.sampleMaxFloor(midX, midZ, 2.2) : FLOOR_Y;
+        var lineFloor = Math.max(cFloor + 2.6, mFloor + 2.1);
+        return {
+          playerY: playerPos.y,
+          playerFloorY: pFloor,
+          minPlayerClear: getPlayerFloorClearance(currentPose),
+          cameraY: camera.position.y,
+          camFloorY: cFloor,
+          lineFloorY: lineFloor,
+          speed: playerVel.length()
+        };
       },
       getStats: function () {
         var qStates = { forage: 0, threat: 0, coax: 0, flee: 0, stalk: 0 };
@@ -3128,7 +3314,8 @@
       color: 0x161813,
       roughness: 0.94,
       metalness: 0.15,
-      flatShading: true
+      flatShading: true,
+      side: THREE.DoubleSide
     }), shared, { heat: 0.17, mag: 0.14, isShell: true });
     scene.add(new THREE.Mesh(floorGeo, floorMat));
 
@@ -3136,6 +3323,21 @@
       var hr = Math.hypot(x, z);
       return FLOOR_Y + Math.sin(x * 0.05) * Math.cos(z * 0.055) * 2.4 +
         Math.cos(x * 0.13 + z * 0.11) * 0.95 + Math.max(0, hr - 84) * 0.18;
+    }
+
+    function sampleMaxFloor(x, z, radius) {
+      var rad = radius || 2.4;
+      var maxY = floorHeight(x, z);
+      for (var si = 0; si < 8; si++) {
+        var ang = (si / 8) * TWO_PI;
+        var cx = Math.cos(ang);
+        var cz = Math.sin(ang);
+        var h1 = floorHeight(x + cx * rad, z + cz * rad);
+        var h2 = floorHeight(x + cx * rad * 0.5, z + cz * rad * 0.5);
+        if (h1 > maxY) maxY = h1;
+        if (h2 > maxY) maxY = h2;
+      }
+      return maxY;
     }
 
     // 3. 9 Stratified Sulfur Hydrothermal Vents + Rising Plumes
@@ -3741,13 +3943,125 @@
       var spkMesh = new THREE.InstancedMesh(og.spkGeo, spkMat, cnt);
       scene.add(shMesh);
       scene.add(spkMesh);
-      radOrders.push({ shell: shMesh, spk: spkMesh, spec: os, count: cnt });
+      radOrders.push({ shell: shMesh, spk: spkMesh, shellGeo: og.shellGeo, spkGeo: og.spkGeo, spec: os, count: cnt });
     }
 
-    var rGelMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.4, 14, 10), rGelMat, JEL_N);
-    var gutMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.17, 1), gutMat, JEL_N);
+    var rGelGeo = new THREE.SphereGeometry(0.4, 14, 10);
+    var gutGeo = new THREE.IcosahedronGeometry(0.17, 1);
+    var rGelMesh = new THREE.InstancedMesh(rGelGeo, rGelMat, JEL_N);
+    var gutMesh = new THREE.InstancedMesh(gutGeo, gutMat, JEL_N);
     scene.add(rGelMesh);
     scene.add(gutMesh);
+
+    var jellyProxies = [];
+    function getFreeJellyProxy() {
+      for (var pi = 0; pi < jellyProxies.length; pi++) {
+        if (!jellyProxies[pi].active) return jellyProxies[pi];
+      }
+      if (jellyProxies.length >= 4) {
+        var oldest = jellyProxies[0];
+        for (var pj = 1; pj < jellyProxies.length; pj++) {
+          if (jellyProxies[pj].age > oldest.age) oldest = jellyProxies[pj];
+        }
+        return oldest;
+      }
+      var slotIdx = jellyProxies.length;
+      var uDiss = { value: 0 };
+      var dRadMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
+        color: 0xcfc49a, emissive: 0x100d07, roughness: 0.30, metalness: 0.22, side: THREE.DoubleSide
+      }), shared, { heat: 0.32, mag: 0.24, isJelly: true, isVoronoi: true, poreScale: 4.2, dissolveUniform: uDiss, cacheTag: 'jd' + slotIdx });
+      var dSpkMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
+        color: 0xcfc18a, emissive: 0x0c0a04, roughness: 0.24, metalness: 0.32, side: THREE.DoubleSide
+      }), shared, { heat: 0.26, mag: 0.32, isJelly: true, dissolveUniform: uDiss, cacheTag: 'js' + slotIdx });
+      var dGelMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
+        color: 0xd9cc7a, emissive: 0x38320a, roughness: 0.22, transparent: true, opacity: 0.42, depthWrite: false
+      }), shared, { heat: 0.46, mag: 0.28, isJelly: true, dissolveUniform: uDiss, cacheTag: 'jg' + slotIdx });
+      var dGutMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
+        color: 0x9a3d0c, emissive: 0x451604, roughness: 0.38
+      }), shared, { heat: 0.56, mag: 0.36, isJelly: true, dissolveUniform: uDiss, cacheTag: 'jc' + slotIdx });
+
+      var grp = new THREE.Group();
+      grp.visible = false;
+      var shM = new THREE.Mesh(radOrders[0].shellGeo, dRadMat);
+      var spM = new THREE.Mesh(radOrders[0].spkGeo, dSpkMat);
+      var geM = new THREE.Mesh(rGelGeo, dGelMat);
+      var guM = new THREE.Mesh(gutGeo, dGutMat);
+      grp.add(shM);
+      grp.add(spM);
+      grp.add(geM);
+      grp.add(guM);
+      scene.add(grp);
+
+      var slot = {
+        active: false,
+        kind: 'jelly',
+        group: grp,
+        shellMesh: shM,
+        spkMesh: spM,
+        gelMesh: geM,
+        gutMesh: guM,
+        gelMat: dGelMat,
+        uDissolve: uDiss,
+        pos: new THREE.Vector3(),
+        quat: new THREE.Quaternion(),
+        baseScale: 1,
+        gelScale: [1, 1, 1],
+        age: 0,
+        dur: 2.55,
+        lastSpill: 0,
+        jawTarget: new THREE.Vector3()
+      };
+      jellyProxies.push(slot);
+      return slot;
+    }
+
+    var wormProxies = [];
+    function getFreeWormProxy() {
+      for (var pi = 0; pi < wormProxies.length; pi++) {
+        if (!wormProxies[pi].active) return wormProxies[pi];
+      }
+      if (wormProxies.length >= 3) {
+        var oldest = wormProxies[0];
+        for (var pj = 1; pj < wormProxies.length; pj++) {
+          if (wormProxies[pj].age > oldest.age) oldest = wormProxies[pj];
+        }
+        return oldest;
+      }
+      var slotIdx = wormProxies.length;
+      var uDiss = { value: 0 };
+      var dBodyMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
+        color: 0xb98d52, emissive: 0x261406, roughness: 0.62, metalness: 0.12
+      }), shared, { heat: 0.44, mag: 0.34, isWorm: true, dissolveUniform: uDiss, cacheTag: 'wb' + slotIdx });
+      var dSporeMat = patchWorldMaterial(new THREE.MeshStandardMaterial({
+        color: 0xffd066, emissive: 0x623400, roughness: 0.42
+      }), shared, { heat: 0.62, mag: 0.42, isJelly: true, dissolveUniform: uDiss, cacheTag: 'ws' + slotIdx });
+
+      var grp = new THREE.Group();
+      grp.visible = false;
+      var bM = new THREE.Mesh(wormBodiesMesh.geometry, dBodyMat);
+      var sM = new THREE.Mesh(wormSporesMesh.geometry, dSporeMat);
+      grp.add(bM);
+      grp.add(sM);
+      scene.add(grp);
+
+      var slot = {
+        active: false,
+        kind: 'worm',
+        group: grp,
+        uDissolve: uDiss,
+        pos: new THREE.Vector3(),
+        quat: new THREE.Quaternion(),
+        axis: new THREE.Vector3(0, 1, 0),
+        spin: 1,
+        baseScale: 1,
+        age: 0,
+        dur: 2.55,
+        lastSpill: 0,
+        jawTarget: new THREE.Vector3()
+      };
+      wormProxies.push(slot);
+      return slot;
+    }
 
     var jelData = [];
     var orderIdx = 0;
@@ -3805,6 +4119,7 @@
       fieldLoopsCount: fieldLoopsCount,
       portholesCount: ico.pentagons.length,
       getFloorHeight: floorHeight,
+      sampleMaxFloor: sampleMaxFloor,
       getVents: function () { return vents; },
       setTrueAmbient: function (on, fv) {
         var bioBoost = (on && fv > 0.2) ? fv : 0;
@@ -3834,7 +4149,8 @@
         if (rLen > maxR && rLen > 0.001) {
           v.multiplyScalar(maxR / rLen);
         }
-        var minY = floorHeight(v.x, v.z) + (floorMargin !== undefined ? floorMargin : Math.min(3.0, m * 0.42));
+        var clearPad = floorMargin !== undefined ? floorMargin : Math.min(3.0, m * 0.42);
+        var minY = sampleMaxFloor(v.x, v.z, Math.min(2.6, m * 0.45)) + clearPad;
         if (v.y < minY) v.y = minY;
         return v;
       },
@@ -3850,15 +4166,83 @@
       },
       captureJellyByIndex: function (idx, jawTarget) {
         if (idx < 0 || idx >= JEL_N || jelData[idx].eatenTimer > 0) return null;
-        jelData[idx].eatenTimer = 4.2;
-        jelData[idx].jawTarget = jawTarget ? jawTarget.clone() : null;
-        return jelData[idx].p.clone();
+        var jd = jelData[idx];
+        jd.eatenTimer = 4.6;
+        jd.jawTarget = jawTarget ? jawTarget.clone() : null;
+        var RF = radOrders[jd.order];
+        var proxy = getFreeJellyProxy();
+        proxy.active = true;
+        proxy.age = 0;
+        proxy.dur = 2.55;
+        proxy.lastSpill = 0;
+        proxy.baseScale = jd.s;
+        proxy.gelScale = RF.spec.gel;
+        proxy.shellMesh.geometry = RF.shellGeo;
+        proxy.spkMesh.geometry = RF.spkGeo;
+        proxy.gelMesh.scale.set(RF.spec.gel[0], RF.spec.gel[1], RF.spec.gel[2]);
+        proxy.gutMesh.scale.set(1, 0.8, 1);
+        proxy.gelMat.opacity = 0.42;
+        proxy.uDissolve.value = 0;
+        proxy.pos.copy(jd.p);
+        proxy.quat.setFromUnitVectors(UPV, jd.dir);
+        if (jawTarget) proxy.jawTarget.copy(jawTarget);
+        else proxy.jawTarget.copy(jd.p);
+        proxy.group.position.copy(proxy.pos);
+        proxy.group.quaternion.copy(proxy.quat);
+        proxy.group.scale.setScalar(proxy.baseScale);
+        proxy.group.visible = true;
+        return jd.p.clone();
       },
       captureWormByIndex: function (idx, jawTarget) {
         if (idx < 0 || idx >= worms.length || worms[idx].eatenTimer > 0) return null;
-        worms[idx].eatenTimer = 5.2;
-        worms[idx].jawTarget = jawTarget ? jawTarget.clone() : null;
-        return worms[idx].pos.clone();
+        var wb = worms[idx];
+        wb.eatenTimer = 5.2;
+        wb.jawTarget = jawTarget ? jawTarget.clone() : null;
+        var proxy = getFreeWormProxy();
+        proxy.active = true;
+        proxy.age = 0;
+        proxy.dur = 2.55;
+        proxy.lastSpill = 0;
+        proxy.baseScale = wb.scale;
+        proxy.axis.copy(wb.axis);
+        proxy.spin = wb.spin;
+        proxy.uDissolve.value = 0;
+        proxy.pos.copy(wb.pos);
+        proxy.quat.copy(wb.quat);
+        if (jawTarget) proxy.jawTarget.copy(jawTarget);
+        else proxy.jawTarget.copy(wb.pos);
+        proxy.group.position.copy(proxy.pos);
+        proxy.group.quaternion.copy(proxy.quat);
+        proxy.group.scale.setScalar(proxy.baseScale);
+        proxy.group.visible = true;
+        return wb.pos.clone();
+      },
+      getCaptureState: function (liveJawPos) {
+        var jActive = 0;
+        var wActive = 0;
+        var maxDiss = 0;
+        var minJawD = 999;
+        for (var ji = 0; ji < jellyProxies.length; ji++) {
+          var jp = jellyProxies[ji];
+          if (!jp.active) continue;
+          jActive += 1;
+          if (jp.uDissolve.value > maxDiss) maxDiss = jp.uDissolve.value;
+          if (liveJawPos) minJawD = Math.min(minJawD, jp.pos.distanceTo(liveJawPos));
+        }
+        for (var wi = 0; wi < wormProxies.length; wi++) {
+          var wp = wormProxies[wi];
+          if (!wp.active) continue;
+          wActive += 1;
+          if (wp.uDissolve.value > maxDiss) maxDiss = wp.uDissolve.value;
+          if (liveJawPos) minJawD = Math.min(minJawD, wp.pos.distanceTo(liveJawPos));
+        }
+        return {
+          activeJellyDissolves: jActive,
+          activeWormDissolves: wActive,
+          activeDissolveCount: jActive + wActive,
+          maxDissolveUniform: maxDiss,
+          minJawDist: minJawD < 999 ? minJawD : null
+        };
       },
       nearestJellyDistance: function (fromPos) {
         var best = 9999;
@@ -3869,26 +4253,53 @@
         }
         return best;
       },
-      update: function (dt, t) {
+      update: function (dt, t, liveJawPos, predRight, debrisSys) {
+        // Update captured dissolving jelly & worm proxies clamped to predator jaws
+        function updateProxyList(list, isWorm) {
+          for (var pi = 0; pi < list.length; pi++) {
+            var pr = list[pi];
+            if (!pr.active) continue;
+            pr.age += dt;
+            var jawDst = liveJawPos || pr.jawTarget;
+            if (pr.age < 1.85) {
+              pr.pos.lerp(jawDst, Math.min(1, dt * 13.0));
+              if (pr.age >= 0.28 && pr.age < 1.75) {
+                var wShake = Math.sin(pr.age * 18.0) * 0.16;
+                if (predRight) pr.pos.addScaledVector(predRight, wShake);
+                if (pr.age - pr.lastSpill >= 0.22 && debrisSys) {
+                  pr.lastSpill = pr.age;
+                  debrisSys.emit(pr.pos, 7, false);
+                }
+              }
+            } else {
+              pr.pos.y -= dt * 0.25;
+            }
+            var diss = pr.age >= 0.45 ? Math.min(1, (pr.age - 0.45) / (pr.dur - 0.45)) : 0;
+            pr.uDissolve.value = diss;
+            var shrink = pr.age < 0.85 ? 1 : Math.max(0.16, 1 - 0.84 * ((pr.age - 0.85) / (pr.dur - 0.85)));
+            if (!isWorm && pr.gelMat) {
+              pr.gelMat.opacity = 0.42 * (1 - diss * 0.92);
+            }
+            qa.setFromAxisAngle(isWorm ? pr.axis : UPV, dt * (pr.age >= 0.28 ? 5.2 : 1.4));
+            pr.quat.premultiply(qa);
+            pr.group.position.copy(pr.pos);
+            pr.group.quaternion.copy(pr.quat);
+            pr.group.scale.setScalar(pr.baseScale * shrink);
+            if (pr.age >= pr.dur) {
+              pr.active = false;
+              pr.group.visible = false;
+            }
+          }
+        }
+        updateProxyList(jellyProxies, false);
+        updateProxyList(wormProxies, true);
+
         // Update tumbling drifting biological worm balls via 2 instanced meshes
         for (var wi = 0; wi < worms.length; wi++) {
           var wb = worms[wi];
           if (wb.eatenTimer > 0) {
             wb.eatenTimer = Math.max(0, wb.eatenTimer - dt);
-            var wAge = 5.2 - wb.eatenTimer;
-            if (wAge < 1.8) {
-              if (wb.jawTarget && wAge < 0.6) {
-                wb.pos.lerp(wb.jawTarget, Math.min(1, dt * 7));
-              } else {
-                wb.pos.y -= dt * 0.35;
-              }
-              qa.setFromAxisAngle(wb.axis, dt * wb.spin * 3.2);
-              wb.quat.premultiply(qa);
-              var wFade = wAge < 0.45 ? 1 : Math.max(0.001, 1 - (wAge - 0.45) / 1.35);
-              M4.compose(wb.pos, wb.quat, sv.setScalar(wb.scale * wFade));
-            } else {
-              M4.makeScale(0, 0, 0);
-            }
+            M4.makeScale(0, 0, 0);
             wormBodiesMesh.setMatrixAt(wi, M4);
             wormSporesMesh.setMatrixAt(wi, M4);
             if (wb.eatenTimer === 0) {
@@ -3914,32 +4325,12 @@
           var j = jelData[i];
           if (j.eatenTimer > 0) {
             j.eatenTimer = Math.max(0, j.eatenTimer - dt);
-            var jAge = 4.2 - j.eatenTimer;
             var RF0 = radOrders[j.order];
-            if (jAge < 1.6) {
-              if (j.jawTarget && jAge < 0.55) {
-                j.p.lerp(j.jawTarget, Math.min(1, dt * 8));
-              } else {
-                j.p.y -= dt * 0.35;
-              }
-              var jFade = jAge < 0.35 ? 1 : Math.max(0.001, 1 - (jAge - 0.35) / 1.25);
-              var jS = j.s * jFade;
-              q.setFromUnitVectors(UPV, j.dir);
-              M4.compose(j.p, q, sv.set(jS, jS, jS));
-              RF0.shell.setMatrixAt(j.k, M4);
-              RF0.spk.setMatrixAt(j.k, M4);
-              var gs0 = RF0.spec.gel;
-              M4.compose(j.p, q, sv.set(jS * gs0[0] * 0.7, jS * gs0[1] * 0.7, jS * gs0[2] * 0.7));
-              rGelMesh.setMatrixAt(i, M4);
-              M4.compose(j.p, q, sv.set(jS, jS * 0.8, jS));
-              gutMesh.setMatrixAt(i, M4);
-            } else {
-              M4.makeScale(0, 0, 0);
-              RF0.shell.setMatrixAt(j.k, M4);
-              RF0.spk.setMatrixAt(j.k, M4);
-              rGelMesh.setMatrixAt(i, M4);
-              gutMesh.setMatrixAt(i, M4);
-            }
+            M4.makeScale(0, 0, 0);
+            RF0.shell.setMatrixAt(j.k, M4);
+            RF0.spk.setMatrixAt(j.k, M4);
+            rGelMesh.setMatrixAt(i, M4);
+            gutMesh.setMatrixAt(i, M4);
             if (j.eatenTimer === 0) {
               var vSpawn = vents[i % vents.length];
               j.p.set(vSpawn.x + (rng() - 0.5) * 9, vSpawn.y + 4 + rng() * 14, vSpawn.z + (rng() - 0.5) * 9);

@@ -2801,18 +2801,18 @@
           child.userData._tearInit = true;
           child.userData._tearPos = child.position.clone();
           var ang = (idx * 2.39996 + seed * 0.13) % TWO_PI;
-          var axTilt = ((idx % 5) - 2) * 0.35;
+          var axTilt = 0.06 + (idx % 4) * 0.10;
           child.userData._tearDir = new V3(axTilt, Math.sin(ang), Math.cos(ang)).normalize();
           child.userData._tearSpin = new V3(
-            Math.sin(ang * 1.7) * 0.85,
-            Math.cos(ang * 1.3) * 0.85,
-            Math.sin(ang * 0.9) * 0.85
+            Math.sin(ang * 1.7) * 0.72,
+            Math.cos(ang * 1.3) * 0.72,
+            Math.sin(ang * 0.9) * 0.72
           );
         }
         var bPos = child.userData._tearPos;
         if (tearAmt > 0.001) {
-          var spread = tearAmt * (0.28 + (idx % 4) * 0.24);
-          var shudder = Math.sin(tearSeed * 15.0 + idx * 1.9) * 0.06 * tearAmt * (1 - tearAmt * 0.5);
+          var spread = tearAmt * (0.14 + (idx % 4) * 0.12);
+          var shudder = Math.sin(tearSeed * 15.0 + idx * 1.9) * 0.04 * tearAmt * (1 - tearAmt * 0.5);
           child.position.copy(bPos)
             .addScaledVector(child.userData._tearDir, spread + shudder);
           child.rotation.set(
@@ -2826,6 +2826,12 @@
         }
         idx += 1;
       }
+    }
+
+    function getJawWorldPos(outVec) {
+      bodyGroup.updateMatrixWorld(true);
+      var src = hunt.on ? hunt.preyPos : feedP;
+      return outVec.copy(src).applyMatrix4(bodyGroup.matrixWorld);
     }
 
     function triggerAttack(localDir, showPrey, isWhiff) {
@@ -3024,6 +3030,7 @@
       setDissolve: setDissolve,
       setCutaway: setCutaway,
       setVanes: setVanes,
+      getJawWorldPos: getJawWorldPos,
       getJetWorldPositions: getJetWorldPositions,
       dispose: dispose
     };
