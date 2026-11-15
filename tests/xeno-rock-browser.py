@@ -278,10 +278,27 @@ def main():
             page.wait_for_timeout(140)
             assert page.evaluate("() => window.XenoRockDebug.isAttacking()") is True, "#btn-attack-studio did not start attack animation"
 
-            # Morph & Cutaway & New character inside Studio
+            # Morph & Cutaway & New character inside Studio (also verify user zoom persists across Studio button clicks)
             assert not page.locator("#pane-creator").is_hidden(), "#pane-creator should open by default in Studio"
             before_stats = init_stats
+            st_rect = page.locator("#stage canvas").bounding_box()
+            zoom_before = page.evaluate("() => window.XenoRockDebug.getStats().studioZoomDist")
+            page.mouse.move(
+                st_rect["x"] + init_bounds["clear"]["left"] + init_bounds["clear"]["width"] * 0.5,
+                st_rect["y"] + init_bounds["clear"]["top"] + init_bounds["clear"]["height"] * 0.5,
+            )
+            page.mouse.wheel(0, -650)
+            page.wait_for_timeout(260)
+            zoom_after_wheel = page.evaluate("() => window.XenoRockDebug.getStats().studioZoomDist")
+            assert zoom_after_wheel < zoom_before - 1.2, (
+                f"Studio mouse wheel zoom-in did not persist ({zoom_before:.2f} -> {zoom_after_wheel:.2f})"
+            )
             page.click('[data-arch="tripod"]')
+            page.wait_for_timeout(200)
+            zoom_after_arch = page.evaluate("() => window.XenoRockDebug.getStats().studioZoomDist")
+            assert abs(zoom_after_arch - zoom_after_wheel) < 0.25, (
+                f"Clicking PLAN button reset Studio zoom ({zoom_after_wheel:.2f} -> {zoom_after_arch:.2f})"
+            )
             page.click("#chk-cutaway")
             page.locator("#rng-orn").fill("88")
             page.locator("#rng-orn").dispatch_event("change")

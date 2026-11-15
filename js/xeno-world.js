@@ -698,6 +698,8 @@
       };
     }
 
+    var studioHasFitted = false;
+
     function frameStudioCamera(keepOrbitAngles) {
       if (playmode !== 'creator' || !playerCreature) return;
       var b = playerCreature.traits && playerCreature.traits.boundsOuter;
@@ -719,10 +721,13 @@
       camera.aspect = w / h;
       camera.setViewOffset(w, h, w * 0.5 - clearCx, h * 0.5 - clearCy, w, h);
 
+      var preservedDist = 0;
       if (keepOrbitAngles) {
         studioCamDirTmp.subVectors(camera.position, controls.target);
-        if (studioCamDirTmp.lengthSq() < 0.0001) {
+        preservedDist = studioCamDirTmp.length();
+        if (preservedDist < 0.01) {
           studioCamDirTmp.set(3.6, 1.25, 2.8);
+          preservedDist = 0;
         }
         studioCamDirTmp.normalize();
       } else {
@@ -764,11 +769,17 @@
       var fitDist = Math.max(3.6, reqDistH, reqDistV);
 
       studioTargetOffset.set(cxLocal, cyLocal, czLocal).applyQuaternion(playerCreature.group.quaternion);
-      controls.minDistance = Math.max(1.5, Math.max(halfExtentX, halfExtentY) * 0.85);
-      controls.maxDistance = Math.max(24, fitDist * 2.4);
+      var minDist = Math.max(1.25, Math.max(halfExtentX, halfExtentY) * 0.55);
+      var maxDist = Math.max(24, fitDist * 2.4);
+      var targetDist = (keepOrbitAngles && studioHasFitted && preservedDist > 0.1)
+        ? Math.max(minDist, Math.min(maxDist, preservedDist))
+        : fitDist;
+      studioHasFitted = true;
+      controls.minDistance = minDist;
+      controls.maxDistance = maxDist;
       controls.maxPolarAngle = Math.PI * 0.92;
       controls.target.copy(playerPos).add(studioTargetOffset);
-      camera.position.copy(controls.target).addScaledVector(studioCamDirTmp, fitDist);
+      camera.position.copy(controls.target).addScaledVector(studioCamDirTmp, targetDist);
       camera.lookAt(controls.target);
       controls.update();
     }
@@ -1338,6 +1349,7 @@
       }
 
       if (isHunt) {
+        studioHasFitted = false;
         if (currentPose === 'dead') {
           applyPoseState('swim');
         }
@@ -2819,6 +2831,7 @@
           attackCamActive: attackCam.timer > 0,
           cameraDistFromCenter: camera.position.length(),
           cameraToPlayerDist: cDist,
+          studioZoomDist: camera.position.distanceTo(controls.target),
           cameraSideDot: sideDot,
           controlsZoomEnabled: !!controls.enableZoom,
           controlsMaxDist: controls.maxDistance,
