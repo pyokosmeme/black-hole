@@ -140,14 +140,30 @@ def page_flow(page, name):
         page.keyboard.press('Escape')
         assert not page.locator('#route-pane').is_visible()
     if name == 'galaxy':
-        page.locator('.t3d-label:visible').first.click()
-        page.wait_for_selector('#route-pane:not([hidden])')
-        assert len(page.evaluate('TransitMap.getPlannedRoute()')) == 1
-        assert page.locator('.route-button-label').inner_text().endswith('1')
+        page.locator('.scene-label[data-star="Ya Ke"]').click()
+        page.wait_for_selector('#inspector-pane:not([hidden])')
         settle(page)
+        check(page, 'galaxy inspector')
+        page.locator('[data-app-action="add-route"]').click()
+        page.wait_for_selector('#route-pane:not([hidden])')
+        page.locator('.scene-label[data-star="Sol"]').click()
+        settle(page)
+        assert page.evaluate('GalaxyRemake.getState().plannedRoute') == ['Ya Ke', 'Sol']
+        assert page.locator('.route-button-label').inner_text().endswith('2')
         check(page, 'galaxy route pane')
         page.keyboard.press('Escape')
         assert not page.locator('#route-pane').is_visible()
+        for scale in ['subway', 'milkyway', 'yake']:
+            page.select_option('#scale-picker', scale)
+            if scale == 'yake':
+                page.wait_for_selector('.scene-canvas')
+                page.wait_for_function('!document.querySelector(".scene-loading")', timeout=20000)
+                assert page.locator('#btn-exit-yake').is_visible()
+            settle(page, 850)
+            check(page, 'galaxy ' + scale)
+        page.locator('#btn-exit-yake').click()
+        settle(page, 650)
+        assert page.evaluate('GalaxyRemake.getState().scale') == 'sector'
     if name == 'yake':
         page.locator('[data-window-expand]').click()
         page.evaluate("location.hash='celosia'")
@@ -234,6 +250,9 @@ with sync_playwright() as p:
         page.goto(f'https://maps.test/{name}')
         page.wait_for_function('window.MapWindow')
         settle(page, 800)
+        if name == 'galaxy':
+            assert page.locator('.webgl-fallback-banner').is_visible()
+            assert page.evaluate('GalaxyRemake.getState().scale') == 'subway'
         if name == 'yake':
             assert page.locator('.fallback-notice').is_visible()
             page.locator('.atlas-node').first.click()
