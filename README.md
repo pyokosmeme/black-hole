@@ -247,7 +247,9 @@ Needs decent GPU and modern browser (Chrome/Firefox) for smooth performance. Red
 
 ## License
 
-See **[COPYRIGHT.md](COPYRIGHT.md)** for license and copyright info.
+- **Website code & tooling** authored by A.N. Alex (`lastnpcalex`): **[MIT-0](LICENSE)** (MIT No Attribution)
+- **Worldbuilding, maps, fiction & site prose**: **[CC BY 4.0](LICENSE-CONTENT)** (excluding *A Mote in Shadow* book publication rights)
+- **Upstream & third-party notices** (`oseiskar/black-hole`, `js-libs/`, `js/vendor/`, fonts, `img/milkyway.jpg`): see **[COPYRIGHT.md](COPYRIGHT.md)**
 
 ---
 

@@ -18,6 +18,7 @@
         { "label": "CHOMP Vehicle Viewer", "url": "/vehicle-viewer.html", "icon": "◈" },
         { "label": "Xeno Rock", "url": "/xeno-rock.html", "icon": "◈" }
       ]
-    }
+    },
+    { "label": "LICENSE", "url": "/license.html", "icon": "§" }
   ]
 }

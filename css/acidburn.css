@@ -1313,15 +1313,24 @@ body.bh-mode .link-card {
 
 .footer p {
     font-size: var(--text-xs);
-    color: rgba(255,255,255,0.3);
+    color: rgba(255,255,255,0.68);
+    line-height: 1.7;
 }
 
 .footer a {
+    border-bottom: 1px solid rgba(0,255,255,0.35);
+    transition: color 0.2s ease, border-color 0.2s ease;
     color: var(--cyan);
     text-decoration: none;
 }
 
+.footer a:focus-visible {
+    outline: 2px solid var(--cyan);
+    outline-offset: 2px;
+}
+
 .footer a:hover {
+    border-bottom-color: var(--purple);
     color: var(--purple);
 }
 

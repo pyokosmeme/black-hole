@@ -27,6 +27,8 @@ __pycache__/
 CLAUDE.md
 GEMINI.md
 TRANSMISSIONS.md
+/LICENSE
+/LICENSE-CONTENT
 
 # Cloudflare API credentials
 cf.env
