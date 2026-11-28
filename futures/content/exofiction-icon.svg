@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="70" height="70" viewBox="0 0 70 70" fill="none">
+  <title>Exofiction</title>
+  <defs>
+    <linearGradient id="exf-g" x1="14" y1="14" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="55%" stop-color="#8b5cf6"/>
+      <stop offset="100%" stop-color="#d946ef"/>
+    </linearGradient>
+  </defs>
+  <!-- Future light-cone envelope -->
+  <path d="M16 25 L35 55 L54 25" stroke="url(#exf-g)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.5"/>
+  <path d="M19 21 Q35 13 51 21" stroke="#8b5cf6" stroke-width="1.4" stroke-dasharray="2.5 3" stroke-linecap="round" opacity="0.75"/>
+  <!-- Loom branch fork (timeline split) -->
+  <path d="M35 51 L35 35" stroke="#8b5cf6" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M35 37 C35 30, 23 30, 23 22" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M35 37 C35 30, 47 30, 47 22" stroke="#d946ef" stroke-width="1.8" stroke-linecap="round"/>
+  <!-- Origin diamond node (Loom ExoHome motif) -->
+  <polygon points="35,47 40,52 35,57 30,52" fill="#0ea5e9" stroke="#8b5cf6" stroke-width="1.2" stroke-linejoin="round"/>
+  <!-- Future branch terminal stars / diamonds -->
+  <polygon points="23,17 26.5,20.5 23,24 19.5,20.5" fill="#38bdf8"/>
+  <polygon points="47,17 50.5,20.5 47,24 43.5,20.5" fill="#d946ef"/>
+  <!-- Center speculative apex spark -->
+  <path d="M35 16 L36.5 20.5 L41 22 L36.5 23.5 L35 28 L33.5 23.5 L29 22 L33.5 20.5 Z" fill="#a855f7" stroke="#38bdf8" stroke-width="0.9" stroke-linejoin="round"/>
+</svg>

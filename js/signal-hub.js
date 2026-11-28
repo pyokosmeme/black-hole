@@ -1004,8 +1004,13 @@
   function ensureMathJaxFallback() {
     if (mjxFallbackTried) return;
     if (window.MathJax && typeof window.MathJax.typesetPromise === 'function') return;
+    if (document.getElementById('MathJax-script')) {
+      mjxFallbackTried = true;
+      return;
+    }
     mjxFallbackTried = true;
     var s = document.createElement('script');
+    s.id = 'MathJax-script';
     s.async = true;
     s.src = new URL('vendor/mathjax-3.2.2/tex-svg.js', SCRIPT_BASE).href;
     document.head.appendChild(s);
@@ -1013,8 +1018,10 @@
 
   async function typesetMath(el, seq) {
     if (!el) return;
+    var rawText = el.textContent || '';
+    if (rawText.indexOf('\\(') === -1 && rawText.indexOf('\\[') === -1 && rawText.indexOf('$$') === -1) return;
+    ensureMathJaxFallback();
     var deadline = Date.now() + 20000;
-    var fallbackTriggered = false;
     while (Date.now() < deadline) {
       if (seq !== openSeq) return;
       var mj = window.MathJax;
@@ -1032,11 +1039,7 @@
         if (seq === openSeq) measureOutlineOffsets();
         return;
       }
-      if (!fallbackTriggered && Date.now() > (deadline - 18800)) {
-        fallbackTriggered = true;
-        ensureMathJaxFallback();
-      }
-      await new Promise(function (r) { setTimeout(r, 80); });
+      await new Promise(function (r) { setTimeout(r, 60); });
     }
   }
 
@@ -1201,6 +1204,21 @@
 
   async function loadContent() {
     try {
+      var hasDefaultPosts = CONTENT_SECTION !== 'maps';
+      var defaultBioPromise = fetch(CONTENT_DIR + 'content/bio.md').catch(function () { return null; });
+      var defaultIdxPromise = hasDefaultPosts
+        ? fetch(CONTENT_DIR + 'content/posts.md', { cache: 'no-store' }).catch(function () { return null; })
+        : Promise.resolve(null);
+      var defaultApiPromise = hasDefaultPosts
+        ? fetch('/api/transmissions?section=' + encodeURIComponent(CONTENT_SECTION), {
+            cache: 'no-store',
+            headers: { 'Accept': 'application/json' }
+          }).catch(function () { return null; })
+        : Promise.resolve(null);
+      if (!proseModulePromise) {
+        proseModulePromise = import(new URL('prose-brackets.js', SCRIPT_BASE).href).catch(function () { return null; });
+      }
+
       var res = await fetch(CONFIG_PATH);
       if (!res.ok) throw new Error('Failed to load ' + CONFIG_PATH);
       CONFIG = await res.json();
@@ -1208,10 +1226,18 @@
       renderLinks(CONFIG.links || []);
 
       var bioEl = document.getElementById('author-bio');
-      if (CONFIG.author && CONFIG.author.bio_file) {
+      var bioFile = CONFIG.author && CONFIG.author.bio_file ? String(CONFIG.author.bio_file) : '';
+      var bioTask = (async function () {
+        if (!bioFile) {
+          if (bioEl) {
+            bioEl.innerHTML = '';
+            bioEl.hidden = true;
+          }
+          return;
+        }
         try {
-          var bioRes = await fetch(CONTENT_DIR + CONFIG.author.bio_file);
-          if (bioRes.ok && bioEl) {
+          var bioRes = bioFile === 'content/bio.md' ? await defaultBioPromise : await fetch(CONTENT_DIR + bioFile);
+          if (bioRes && bioRes.ok && bioEl) {
             var bioMd = (await bioRes.text()).trim();
             if (bioMd) {
               bioEl.hidden = false;
@@ -1225,30 +1251,28 @@
         } catch (err) {
           console.error('[Signal Hub] Bio error:', err);
         }
-      } else if (bioEl) {
-        bioEl.innerHTML = '';
-        bioEl.hidden = true;
-      }
+      })();
 
-      var repositoryPosts = [];
-      if (CONFIG.posts_index) {
+      var postsTask = (async function () {
+        if (!CONFIG.posts_index) return { repo: [], managed: [], archived: [] };
+        var idxFetch = CONFIG.posts_index === 'content/posts.md'
+          ? defaultIdxPromise
+          : fetch(CONTENT_DIR + CONFIG.posts_index, { cache: 'no-store' }).catch(function () { return null; });
+        var results = await Promise.all([idxFetch, defaultApiPromise]);
+        var idxRes = results[0];
+        var apiRes = results[1];
+
+        var repositoryPosts = [];
         try {
-          var idxRes = await fetch(CONTENT_DIR + CONFIG.posts_index, { cache: 'no-store' });
-          if (idxRes.ok) repositoryPosts = parsePostsMarkdown(await idxRes.text());
+          if (idxRes && idxRes.ok) repositoryPosts = parsePostsMarkdown(await idxRes.text());
         } catch (err) {
           console.error('[Signal Hub] Posts index error:', err);
         }
-      }
 
-      var managedPosts = [];
-      var archivedSlugs = [];
-      if (CONFIG.posts_index) {
+        var managedPosts = [];
+        var archivedSlugs = [];
         try {
-          var apiRes = await fetch('/api/transmissions?section=' + encodeURIComponent(CONTENT_SECTION), {
-            cache: 'no-store',
-            headers: { 'Accept': 'application/json' }
-          });
-          if (apiRes.ok && (apiRes.headers.get('Content-Type') || '').includes('application/json')) {
+          if (apiRes && apiRes.ok && (apiRes.headers.get('Content-Type') || '').includes('application/json')) {
             var payload = await apiRes.json();
             managedPosts = Array.isArray(payload.posts) ? payload.posts : [];
             archivedSlugs = Array.isArray(payload.archived) ? payload.archived : [];
@@ -1256,11 +1280,14 @@
         } catch (_) {
           /* static fallback */
         }
-      }
+        return { repo: repositoryPosts, managed: managedPosts, archived: archivedSlugs };
+      })();
 
-      var merged = new Map(repositoryPosts.map(function (p) { return [p.slug, p]; }));
-      managedPosts.forEach(function (p) { merged.set(p.slug, p); });
-      var archivedSet = new Set(archivedSlugs);
+      var loaded = await Promise.all([bioTask, postsTask]);
+      var postBundle = loaded[1];
+      var merged = new Map(postBundle.repo.map(function (p) { return [p.slug, p]; }));
+      postBundle.managed.forEach(function (p) { merged.set(p.slug, p); });
+      var archivedSet = new Set(postBundle.archived);
       var rawList = Array.from(merged.values())
         .filter(function (p) { return !archivedSet.has(p.slug); })
         .sort(function (a, b) { return String(b.date || '').localeCompare(String(a.date || '')); });
@@ -1283,22 +1310,24 @@
         { key: 'ams', path: 'ams/content/posts.md', label: 'a mote in shadow', baseDir: 'ams/', stubBase: '/p/ams', subTopic: 'books' }
       ].filter(function (c) { return c.key !== CONTENT_SECTION; });
 
-      for (var i = 0; i < companions.length; i++) {
-        var c = companions[i];
-        try {
-          var cr = await fetch('/' + c.path);
-          if (cr.ok) {
-            var parsed = parsePostsMarkdown(await cr.text());
-            companionPosts = companionPosts.concat(tagCollectionPosts(parsed, c.key, c.label, c.baseDir, c.stubBase, c.subTopic));
-          }
-        } catch (_) {
-          /* ignore */
-        }
-      }
-      allTransmissions = postsData.concat(companionPosts);
+      var companionTask = Promise.all(companions.map(function (c) {
+        return fetch('/' + c.path)
+          .then(function (cr) { return cr.ok ? cr.text() : ''; })
+          .then(function (txt) {
+            if (!txt) return [];
+            return tagCollectionPosts(parsePostsMarkdown(txt), c.key, c.label, c.baseDir, c.stubBase, c.subTopic);
+          })
+          .catch(function () { return []; });
+      })).then(function (groups) {
+        groups.forEach(function (list) {
+          companionPosts = companionPosts.concat(list);
+        });
+        allTransmissions = postsData.concat(companionPosts);
+      });
 
       if (window.location.hash && window.location.hash.indexOf('#post/') === 0) {
         var startSlug = decodeURIComponent(window.location.hash.slice('#post/'.length));
+        if (!findTransmission(startSlug)) await companionTask;
         await openPost(startSlug, false);
       }
     } catch (err) {

@@ -4,7 +4,7 @@
     "name": "Exography",
     "tagline": "Maps, star charts, spacecraft schematics, and worldbuilding visualizers.",
     "avatar": "✧",
-    "avatar_image": "",
+    "avatar_image": "content/exography-icon.svg",
     "bio_file": "content/bio.md"
   },
   "links": [
