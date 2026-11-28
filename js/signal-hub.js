@@ -296,48 +296,8 @@
     return base + '/' + encodeURIComponent(post.slug);
   }
 
-  function setBreadcrumb(post) {
-    var slash1 = document.getElementById('header-slash-1') || document.querySelector('.header-content-wrapper .brand-slash');
-    var sub = document.getElementById('header-sub');
-    var slash2 = document.getElementById('header-slash-2');
-    var leaf = document.getElementById('header-leaf');
-
-    var col = (post && post.collection) || CONTENT_SECTION;
-    var sec = SECTION_BREADCRUMB[col] || { label: '', href: '/' };
-    var secLabel = (post && post.collection && post.collection !== CONTENT_SECTION)
-      ? sec.label
-      : (Object.prototype.hasOwnProperty.call(PAGE, 'headerSub') ? (PAGE.headerSub || '') : sec.label);
-    var secHref = (col === CONTENT_SECTION) ? BASE_LANDING_PATH : (sec.href || '/');
-    var leafLabel = post ? String(post.slug || '') : '';
-
-    if (secLabel) {
-      if (slash1) slash1.hidden = false;
-      if (sub) {
-        sub.textContent = secLabel;
-        if (sub.tagName === 'A') sub.setAttribute('href', secHref);
-        sub.hidden = false;
-      }
-      if (slash2) slash2.hidden = !leafLabel;
-      if (leaf) {
-        leaf.textContent = leafLabel;
-        leaf.hidden = !leafLabel;
-      }
-    } else {
-      if (sub) {
-        if (leaf) {
-          if (slash1) slash1.hidden = true;
-          sub.textContent = '';
-          sub.hidden = true;
-          if (slash2) slash2.hidden = !leafLabel;
-          leaf.textContent = leafLabel;
-          leaf.hidden = !leafLabel;
-        } else {
-          if (slash1) slash1.hidden = !leafLabel;
-          sub.textContent = leafLabel;
-          sub.hidden = !leafLabel;
-        }
-      }
-    }
+  function setBreadcrumb() {
+    /* Header stays unified (`lastnpcalex.agency`) across hubs and reader views. */
   }
 
   function setUiHidden(hidden) {
@@ -1245,6 +1205,17 @@
     if (!post) return;
     var stubBase = post.stubBase || STUB_BASE;
     var url = window.location.origin + stubBase + '/' + post.slug;
+    var footerBtn = document.getElementById('post-share-btn');
+    var cardBtn = document.getElementById('reader-card-copy');
+    var cardSpan = cardBtn ? cardBtn.querySelector('span') : null;
+    if (footerBtn) footerBtn.textContent = 'link copied';
+    if (cardSpan) cardSpan.textContent = 'Copied';
+    clearTimeout(shareBtnTimer);
+    shareBtnTimer = setTimeout(function () {
+      if (footerBtn) footerBtn.textContent = 'copy link';
+      if (cardSpan) cardSpan.textContent = 'Copy link';
+    }, 1600);
+    showToast('Copied link: ' + url);
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(url);
@@ -1259,20 +1230,6 @@
     } catch (_) {
       /* ignore */
     }
-    var footerBtn = document.getElementById('post-share-btn');
-    var headerBtn = document.getElementById('reader-share-btn');
-    var cardBtn = document.getElementById('reader-card-copy');
-    var cardSpan = cardBtn ? cardBtn.querySelector('span') : null;
-    if (footerBtn) footerBtn.textContent = 'link copied';
-    if (headerBtn) headerBtn.textContent = 'Copied';
-    if (cardSpan) cardSpan.textContent = 'Copied';
-    clearTimeout(shareBtnTimer);
-    shareBtnTimer = setTimeout(function () {
-      if (footerBtn) footerBtn.textContent = 'copy link';
-      if (headerBtn) headerBtn.innerHTML = '<span class="btn-desktop-label">Copy link</span><span class="btn-mobile-label">Share</span>';
-      if (cardSpan) cardSpan.textContent = 'Copy link';
-    }, 1600);
-    showToast('Copied link: ' + url);
   }
 
   async function loadContent() {

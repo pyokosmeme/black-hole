@@ -117,15 +117,31 @@
 
     body.light-reading .nav-link:hover,
     body.light-mode .nav-link:hover {
-      background: rgba(232, 242, 254, 0.9);
-      color: #0369a1;
+      background: rgba(29, 78, 216, 0.08);
+      color: #1642a8;
+    }
+
+    body.light-reading .nav-link-icon,
+    body.light-mode .nav-link-icon {
+      color: #4f46e5;
+    }
+
+    body.light-reading .nav-link:hover .nav-link-icon,
+    body.light-mode .nav-link:hover .nav-link-icon {
+      color: #1642a8;
+      text-shadow: none;
+    }
+
+    body.light-reading .nav-link-arrow,
+    body.light-mode .nav-link-arrow {
+      color: #4338ca;
     }
 
     /* Active page indicator in Light Cobalt mode */
     body.light-reading .nav-link.active,
     body.light-mode .nav-link.active {
       background: rgba(29, 78, 216, 0.1);
-      border-left-color: #0284c7;
+      border-left-color: #1642a8;
     }
 
     body.light-reading .nav-link.active .nav-link-label,
@@ -136,6 +152,17 @@
     body.light-reading .nav-submenu,
     body.light-mode .nav-submenu {
       background: rgba(29, 78, 216, 0.04);
+    }
+
+    body.light-reading .nav-submenu .nav-link,
+    body.light-mode .nav-submenu .nav-link {
+      border-bottom-color: rgba(29, 78, 216, 0.12);
+    }
+
+    body.light-reading .nav-submenu .nav-link-icon,
+    body.light-mode .nav-submenu .nav-link-icon {
+      color: #1d4ed8;
+      opacity: 0.88;
     }
 
     .nav-toggle-icon {

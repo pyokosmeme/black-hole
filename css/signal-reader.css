@@ -488,18 +488,19 @@ body[data-border="og-crown"] .vessel::before {
 
 .identity-bio.has-prose {
   position: relative;
-  width: 100%;
+  width: fit-content;
   max-width: 100%;
   padding: 0.65em 1.4em;
   margin-top: 16px;
-  margin-inline: 0;
+  margin-inline: auto;
   border-top: none;
-  text-align: left;
+  text-align: center;
 }
 
 .contact-inline {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 8px;
   margin-top: 14px;
 }
@@ -812,6 +813,11 @@ body.signal-hub .reader-article.post-view:not([hidden]) {
   color: var(--reader-text-soft);
   background: var(--reader-quote-bg);
   border-color: var(--reader-rule);
+}
+
+.reader-card-copy {
+  min-width: 104px;
+  justify-content: center;
 }
 
 .reader-card-close {
