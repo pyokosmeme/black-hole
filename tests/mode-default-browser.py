@@ -1,4 +1,4 @@
-"""Fresh visits on hubs start in Orbit Dark (bh); valid saved choices win cleanly. --live supported."""
+"""Fresh visits on hubs start in Light Orbit BH (space-light); valid saved choices win cleanly. --live supported."""
 from pathlib import Path
 import importlib.util
 import sys
@@ -24,7 +24,12 @@ with sync_playwright() as p:
             expected=saved if saved in ['dark','light','bh'] else 'bh'
             page.wait_for_function('window.AcidburnMode !== undefined')
             assert page.evaluate('AcidburnMode.getMode()')==expected,(width,saved)
-            assert page.locator('body').evaluate('(e,mode)=>e.classList.contains(mode+"-mode")',expected)
+            if saved=='dark':
+                assert page.locator('body').evaluate("e=>e.classList.contains('dark-mode')")
+            else:
+                assert page.locator('body').evaluate("e=>e.classList.contains('light-mode')")
+            if expected=='bh':
+                assert page.locator('body').evaluate("e=>e.getAttribute('data-theme')==='space-light' && e.classList.contains('space-mode')")
             assert page.evaluate("localStorage.getItem('acidburn-mode')")==expected
             if expected!='bh':
                 assert page.locator('body').evaluate("e=>!e.classList.contains('space-mode')")

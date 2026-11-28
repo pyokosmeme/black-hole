@@ -9,17 +9,23 @@
   var reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
   var SEED = String(Date.now());
   var savedMode = localStorage.getItem('acidburn-mode');
+  var savedPolarity = localStorage.getItem('acidburn-polarity');
   if (savedMode !== 'dark' && savedMode !== 'light' && savedMode !== 'bh') {
-    savedMode = reducedQuery.matches ? 'dark' : 'bh';
+    savedMode = reducedQuery.matches ? 'light' : 'bh';
+  }
+  if (savedMode === 'dark' || savedMode === 'light') {
+    savedPolarity = savedMode;
+  } else if (savedPolarity !== 'dark' && savedPolarity !== 'light') {
+    savedPolarity = 'light';
   }
   var acidburnMode = savedMode;
   var lastStaticMode = localStorage.getItem('acidburn-static-mode');
   if (lastStaticMode !== 'light' && lastStaticMode !== 'dark') {
-    lastStaticMode = savedMode === 'light' ? 'light' : 'dark';
+    lastStaticMode = savedPolarity;
   }
 
   var state = {
-    theme: savedMode === 'bh' ? (lastStaticMode === 'light' ? 'space-light' : 'space') : savedMode,
+    theme: savedMode === 'bh' ? (savedPolarity === 'dark' ? 'space' : 'space-light') : savedMode,
     lowMotion: savedMode !== 'bh' || reducedQuery.matches,
     border: 'og-frame',
     field: 'braille',
@@ -43,6 +49,7 @@
     try {
       localStorage.setItem('acidburn-mode', acidburnMode);
       localStorage.setItem('acidburn-static-mode', lastStaticMode);
+      localStorage.setItem('acidburn-polarity', isLightTheme(state.theme) ? 'light' : 'dark');
     } catch (_) {
       /* ignore */
     }

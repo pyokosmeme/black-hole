@@ -4,7 +4,7 @@
   const TOPICS = [
     { value: 'books', label: 'A Mote in Shadow', detail: 'books + EXU updates' },
     { value: 'blog', label: 'Main transmissions', detail: 'essays + research notes' },
-    { value: 'fiction', label: 'Speculative futures', detail: 'speculative fiction' },
+    { value: 'fiction', label: 'Exofiction', detail: 'speculative futures' },
   ];
 
   const SUCCESS_AUTO_CLOSE_MS = 2200;

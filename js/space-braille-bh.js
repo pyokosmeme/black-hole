@@ -784,7 +784,7 @@
       gl.uniform1i(compLoc.uIsoTex, 1);
       gl.uniform2f(compLoc.uCssSize, cssW, cssH);
       gl.uniform1f(compLoc.uDpr, dpr);
-      gl.uniform1f(compLoc.uExposure, 1.38);
+      gl.uniform1f(compLoc.uExposure, 1.28);
       gl.uniform1f(compLoc.uReaderFade, readerFade);
       gl.uniform1f(compLoc.uLightMode, lightMode ? 1.0 : 0.0);
 
@@ -850,7 +850,7 @@
         inkKey = INK_RGB[cfg.ink] ? cfg.ink : 'slop-loom';
         timeScale = typeof cfg.timeScale === 'number' ? cfg.timeScale : 4.2;
         frameInterval = typeof cfg.frameInterval === 'number' ? cfg.frameInterval : 32;
-        readerFade = cfg.readerMode ? 0.88 : 1.0;
+        readerFade = cfg.readerMode ? 0.80 : 0.92;
         lightMode = Boolean(cfg.lightMode);
         if (!active) {
           stopLoop();

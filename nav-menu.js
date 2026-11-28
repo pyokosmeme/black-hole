@@ -22,11 +22,11 @@
     pages: [
       { label: 'HOME', url: '/', icon: '⌂' },
       { label: 'A MOTE IN SHADOW', url: '/ams.html', icon: '◬' },
-      { label: 'SPECULATIVE FUTURES', url: '/futures.html', icon: '⌥' },
+      { label: 'EXOFICTION', url: '/futures.html', icon: '⌥' },
       { label: 'EXOGRAPHY', icon: '⬡', children: [
         { label: 'Exography', url: '/maps.html', icon: '✦' },
         { label: 'Ya Ke System Atlas', url: '/yake.html', icon: '◈' },
-        { label: 'Transit Network', url: '/exu2374.html', icon: '→' }
+        { label: 'Transit Network', url: '/exu2374.html', icon: '⊶' }
       ] }
     ]
   };

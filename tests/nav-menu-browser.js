@@ -24,7 +24,7 @@ window.navTest = {
       assert(!doc.querySelector('.nav-toggle-arrow'), page + ' no redundant triangle');
       // The title text is normally populated by the content engine.
       const title = doc.querySelector('.header-brand');
-      if (title?.textContent.trim() === 'LOADING') title.textContent = 'SPECULATIVE FUTURES';
+      if (title?.textContent.trim() === 'LOADING') title.textContent = 'EXOFICTION';
       for (const [width, height] of sizes) {
         frame.width = width; frame.height = height;
         for (const mode of ['dark', 'light', 'bh']) {
@@ -91,15 +91,17 @@ window.navTest = {
       assert(win.AcidburnMode.getMode() === 'bh' && win.document.body.getAttribute('data-theme') === 'space-light', query + ' preserved orbit motion listener');
     }
     const reading = await load('index.html');
+    reading.AcidburnMode.setMode('dark');
     reading.AcidburnMode.setMode('bh');
     reading.document.querySelector('#post-view').classList.add('active');
     await pause();
-    assert(reading.getComputedStyle(reading.document.querySelector('#btn-low-motion')).display === 'none', 'Low motion hidden in reading view');
+    assert(reading.getComputedStyle(reading.document.querySelector('#btn-low-motion')).display !== 'none', 'Low motion remains visible in reading view');
+    assert(reading.document.body.classList.contains('space-mode'), 'Orbit BH stays active in reading view by default');
     reading.document.querySelector('#btn-theme').click();
-    assert(reading.AcidburnMode.getMode() === 'bh' && reading.document.body.classList.contains('light-reading'), 'reading choice preserves background preference');
+    assert(reading.AcidburnMode.getMode() === 'bh' && reading.document.body.getAttribute('data-theme') === 'space-light', 'reading choice toggles light Orbit BH');
     reading.document.querySelector('#post-view').classList.remove('active');
     await pause();
-    assert(reading.getComputedStyle(reading.document.querySelector('#btn-low-motion')).display !== 'none' && reading.AcidburnMode.getMode() === 'bh', 'BH restored after reading');
+    assert(reading.getComputedStyle(reading.document.querySelector('#btn-low-motion')).display !== 'none' && reading.AcidburnMode.getMode() === 'bh', 'BH maintained after reading');
     frame.remove();
     return { passed: checks, pages: pages.length, sizes, modes: ['dark', 'light', 'bh'], fallbackScenarios: 5 };
   }

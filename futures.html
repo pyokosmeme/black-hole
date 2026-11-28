@@ -2,14 +2,14 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <title>SPECULATIVE FUTURES ;; exofiction by A.N. Alex</title>
+    <title>EXOFICTION ;; speculative futures by A.N. Alex</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="SPECULATIVE FUTURES ;; exofiction by A.N. Alex">
+    <meta name="description" content="EXOFICTION ;; speculative futures by A.N. Alex">
     <meta name="author" content="Author NPC Alex">
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="lastnpcalex.agency">
-    <meta property="og:title" content="SPECULATIVE FUTURES ;; lastnpcalex.agency">
-    <meta property="og:description" content="SPECULATIVE FUTURES ;; exofiction by A.N. Alex">
+    <meta property="og:title" content="EXOFICTION ;; lastnpcalex.agency">
+    <meta property="og:description" content="EXOFICTION ;; speculative futures by A.N. Alex">
     <meta property="og:url" content="https://lastnpcalex.agency/futures.html">
     <meta property="og:image" content="https://lastnpcalex.agency/img/banner.png">
     <meta property="og:image:width" content="1200">
@@ -23,7 +23,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
     <link rel="icon" type="image/png" sizes="16x16" href="/img/favicon-16.png">
     <link rel="apple-touch-icon" sizes="180x180" href="/img/apple-touch-icon.png">
-    <link rel="alternate" type="application/rss+xml" title="lastnpcalex — speculative futures" href="/futures.xml">
+    <link rel="alternate" type="application/rss+xml" title="lastnpcalex — exofiction" href="/futures.xml">
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -39,8 +39,9 @@
       titleSuffix: 'short fiction by A.N. Alex',
       stubBasePath: '/p/futures',
       section: 'futures',
-      headerSub: 'speculative futures',
-      collectionLabel: 'speculative futures',
+      headerSub: 'exofiction',
+      homePath: '/futures',
+      collectionLabel: 'exofiction',
       subscriptionTopic: 'fiction'
       };
     </script>
@@ -54,7 +55,7 @@
       };
     </script>
 </head>
-<body class="signal-hub" data-theme="space" data-low-motion="false" data-border="og-frame" data-field="braille" data-core="bh" data-motion="calm" data-ink="slop-loom" data-reader-surface="loom-dark" data-reader-font="serif" data-reader-size="md" data-reader-measure="standard" data-reader-isolines="calm">
+<body class="signal-hub" data-theme="space-light" data-low-motion="false" data-border="og-frame" data-field="braille" data-core="bh" data-motion="calm" data-ink="slop-loom" data-reader-surface="cobalt-light" data-reader-font="serif" data-reader-size="md" data-reader-measure="standard" data-reader-isolines="calm">
   <a href="#main" class="skip-link">Skip to main content</a>
 
   <!-- Live spacetime-ripple isoline field & Orbit Dark/Light black hole WebGL2 canvas -->
@@ -65,16 +66,18 @@
     <div id="nav-menu"></div>
     <div class="header-content-wrapper">
       <a href="/" class="header-brand" id="header-brand">lastnpcalex.agency</a>
-      <span class="brand-slash" aria-hidden="true">/</span>
-      <span class="brand-sub" id="header-sub">speculative futures</span>
+      <span class="brand-slash" id="header-slash-1" aria-hidden="true">/</span>
+      <a href="/futures" class="brand-sub brand-link" id="header-sub">exofiction</a>
+      <span class="brand-slash" id="header-slash-2" aria-hidden="true" hidden>/</span>
+      <span class="brand-sub brand-leaf" id="header-leaf" hidden></span>
     </div>
 
     <div class="header-actions">
-      <button type="button" class="pill-btn landing-only-btn" id="btn-low-motion" aria-pressed="false" title="Switch to Low Motion (static isolines)">
+      <button type="button" class="pill-btn" id="btn-low-motion" aria-pressed="false" title="Switch to Low Motion (static isolines)">
         <span class="btn-desktop-label">Low motion</span><span class="btn-mobile-label">Calm</span>
       </button>
       <button type="button" class="pill-btn reader-only-btn" id="reader-back-btn" title="Return to index">
-        <span aria-hidden="true">&#x2190;</span><span class="btn-full-label"> index</span>
+        <svg class="ui-chevron" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M8 2L3.5 6 8 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg><span>Index</span>
       </button>
       <button type="button" class="pill-btn reader-only-btn" id="reader-outline-btn" aria-expanded="false" aria-controls="reader-drawer" title="Outline and transmissions (O)">
         <span class="btn-desktop-label">Outline</span><span class="btn-mobile-label">TOC</span>
@@ -83,8 +86,8 @@
       <button type="button" class="pill-btn reader-only-btn" id="reader-share-btn" title="Copy link to this transmission">
         <span class="btn-desktop-label">Copy link</span><span class="btn-mobile-label">Share</span>
       </button>
-      <button type="button" class="pill-btn" id="btn-theme" aria-pressed="false" title="Switch between Dark and Light">
-        <span id="theme-label">Light</span>
+      <button type="button" class="pill-btn" id="btn-theme" aria-pressed="true" title="Switch to Dark">
+        <span id="theme-label">Dark</span>
       </button>
       <button type="button" class="pill-btn landing-only-btn" id="btn-hide-ui" aria-pressed="false" title="Hide page content to view only the background">
         <span class="btn-desktop-label">Hide UI</span><span class="btn-mobile-label">Hide</span>
@@ -186,7 +189,7 @@
         <div class="tx-head">
           <h2 id="tx-heading">transmissions</h2>
           <div class="tx-filters" id="tag-filter">
-            <a class="tx-chip tx-rss section-feed-btn" href="/futures.xml" title="lastnpcalex — speculative futures" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="6.18" cy="17.82" r="2.18"/><path d="M4 4.44v2.83c7.03 0 12.73 5.7 12.73 12.73h2.83c0-8.59-6.97-15.56-15.56-15.56z"/><path d="M4 10.1v2.83c3.9 0 7.07 3.17 7.07 7.07h2.83c0-5.47-4.43-9.9-9.9-9.9z"/></svg><span>RSS</span></a>
+            <a class="tx-chip tx-rss section-feed-btn" href="/futures.xml" title="lastnpcalex — exofiction" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="6.18" cy="17.82" r="2.18"/><path d="M4 4.44v2.83c7.03 0 12.73 5.7 12.73 12.73h2.83c0-8.59-6.97-15.56-15.56-15.56z"/><path d="M4 10.1v2.83c3.9 0 7.07 3.17 7.07 7.07h2.83c0-5.47-4.43-9.9-9.9-9.9z"/></svg><span>RSS</span></a>
           </div>
         </div>
         <div class="tx-list" id="posts-list"></div>
@@ -194,7 +197,10 @@
     </div>
 
     <article class="reader-article post-view" id="post-view" aria-label="Transmission reader" hidden>
-      <button type="button" class="pill-btn reader-card-close" id="reader-card-close" aria-label="Close reader" title="Close reader">&#x00D7;</button>
+      <div class="reader-head-actions">
+        <button type="button" class="pill-btn reader-card-copy" id="reader-card-copy" title="Copy permalink to this transmission"><svg class="ui-chevron" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M6.8 9.2a3.2 3.2 0 0 0 4.5 0l2.1-2.1a3.2 3.2 0 0 0-4.5-4.5L7.7 3.8M9.2 6.8a3.2 3.2 0 0 0-4.5 0L2.6 8.9a3.2 3.2 0 0 0 4.5 4.5l1.2-1.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span>Copy link</span></button>
+        <button type="button" class="pill-btn reader-card-close" id="reader-card-close" aria-label="Close reader" title="Close reader">&#x00D7;</button>
+      </div>
       <header class="reader-head post-view-meta">
         <div class="reader-meta">
           <span class="reader-collection" id="post-view-collection"></span>
@@ -208,7 +214,7 @@
       <nav class="reader-pager" id="reader-pager" aria-label="Adjacent transmissions"></nav>
       <div id="post-comments-host"></div>
       <footer class="reader-footer" aria-label="Transmission actions">
-        <button type="button" class="pill-btn" id="post-close-btn">&#x2190; back to transmissions</button>
+        <button type="button" class="pill-btn" id="post-close-btn"><svg class="ui-chevron" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M8 2L3.5 6 8 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg><span>back to transmissions</span></button>
         <div class="reader-footer-right">
           <button type="button" class="pill-btn" id="post-subscribe-btn">subscribe</button>
           <button type="button" class="pill-btn" id="post-share-btn">copy link</button>
@@ -223,7 +229,7 @@
   </main>
 
   <button type="button" class="pill-btn show-ui-pill" id="btn-show-ui" hidden aria-label="Show page content">Show UI</button>
-  <button type="button" class="pill-btn reader-return-pill" id="reader-return-pill" hidden>&#x21A9; back to text</button>
+  <button type="button" class="pill-btn reader-return-pill" id="reader-return-pill" hidden><svg class="ui-chevron" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M2.5 7.5L6 4l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg><span>back to text</span></button>
 
   <script src="/js/vendor/marked-18.0.11.js"></script>
   <script src="/js/space-braille-bh.js"></script>

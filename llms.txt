@@ -10,7 +10,7 @@ Every transmission link below contains the complete document. Append `.md` for M
 - [NON-EQUILIBRIUM ATTENTION MARKETS](https://lastnpcalex.agency/p/neam) — Continuous Ising states and asymmetric coupling recover Bal's spin transformers and softmax via MaxEnt. The consequence: a SDE where volatility is an endogenous function of attention concentration, and crashes are deterministic phase transitions rather than fat-tail luck. ([Markdown](https://lastnpcalex.agency/p/neam.md))
 - [NROL-αΩ](https://lastnpcalex.agency/p/nrol-alphaomega) — a Bayesian engine with a vibe-coded skin;;; the engine is epistemic, the skill is not. notes on building a forecasting system where math and vibe are kept in separate files, and the forecasts only become epistemic when outcomes land. ([Markdown](https://lastnpcalex.agency/p/nrol-alphaomega.md))
 
-## Speculative futures transmissions
+## Exofiction (speculative futures) transmissions
 
 - [WHISKEY TRANSLUCENT FRACTAL](https://lastnpcalex.agency/p/futures/whiskey-fractal) — there is no interiority to cyberpunk. you are all surfaces splayed against the void. rotate or be read. ([Markdown](https://lastnpcalex.agency/p/futures/whiskey-fractal.md))
 - [OUTSIDENESS NETWORK ENGINE](https://lastnpcalex.agency/p/futures/outsideness-network-engine) — what emerges when connection without center becomes connection WITH borders? the network state consumes the periphery until nothing left but edges. ([Markdown](https://lastnpcalex.agency/p/futures/outsideness-network-engine.md))

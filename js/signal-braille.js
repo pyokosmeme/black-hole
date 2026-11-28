@@ -1190,13 +1190,13 @@
     ctx.font = "13px 'JetBrains Mono', 'Share Tech Mono', ui-monospace, monospace";
 
     /* Layer 1: Exact 7-Bucket StudioBraille Alpha Falloff over vertical gradient */
-    var readerFade = (isReader || isLow) ? 0.88 : 1.0;
+    var readerFade = (isReader || isLow) ? 0.82 : 0.92;
     ctx.fillStyle = vGrad;
     for (var k = 1; k < 8; k++) {
       var sList = sheetBuckets[k];
       if (!sList.length) continue;
       var frac = (k - 1) / 6;
-      ctx.globalAlpha = clamp((0.18 + 0.78 * Math.pow(frac, 1.18)) * (isLight ? 0.96 : 1.0) * readerFade, 0.14, 0.96);
+      ctx.globalAlpha = clamp((0.18 + 0.78 * Math.pow(frac, 1.18)) * (isLight ? 0.96 : 1.0) * readerFade, 0.12, 0.90);
       for (var bi = 0; bi < sList.length; bi += 3) {
         ctx.fillText(sList[bi + 2], sList[bi], sList[bi + 1]);
       }
@@ -1214,27 +1214,28 @@
     }
 
     /* Layer 2: 6-Tier Doppler-Split Rotating Relativistic Accretion Disk & Photon Ring */
+    var bhDim = isReader ? 0.84 : 0.92;
     for (var ti = 0; ti < 6; ti++) {
       var list = bhBuckets[ti];
       if (!list.length) continue;
       if (ti === 0) {
         ctx.fillStyle = vGrad;
-        ctx.globalAlpha = isLight ? 0.30 : 0.32;
+        ctx.globalAlpha = (isLight ? 0.30 : 0.32) * bhDim;
       } else if (ti === 1) {
         ctx.fillStyle = tiers[0].color;
-        ctx.globalAlpha = isLight ? 0.62 : 0.62;
+        ctx.globalAlpha = 0.62 * bhDim;
       } else if (ti === 2) {
         ctx.fillStyle = tiers[1].right || tiers[1].color;
-        ctx.globalAlpha = isLight ? 0.82 : 0.84;
+        ctx.globalAlpha = (isLight ? 0.82 : 0.84) * bhDim;
       } else if (ti === 3) {
         ctx.fillStyle = tiers[1].left || tiers[2].color;
-        ctx.globalAlpha = isLight ? 0.88 : 0.88;
+        ctx.globalAlpha = 0.88 * bhDim;
       } else if (ti === 4) {
         ctx.fillStyle = tiers[2].color;
-        ctx.globalAlpha = isLight ? 0.96 : 0.96;
+        ctx.globalAlpha = 0.96 * bhDim;
       } else {
         ctx.fillStyle = tiers[3].color;
-        ctx.globalAlpha = 0.98;
+        ctx.globalAlpha = 0.98 * bhDim;
         ctx.shadowColor = tiers[3].glow || '#38bdf8';
         ctx.shadowBlur = isLight ? 2.6 : 2.2;
       }

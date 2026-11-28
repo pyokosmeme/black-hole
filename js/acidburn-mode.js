@@ -8,13 +8,14 @@
     'use strict';
 
     const body = document.body;
-    // Start quietly on every device; an explicitly saved display choice wins.
+    // Start in Light mode on every device unless Dark was explicitly saved.
     const savedMode = localStorage.getItem('acidburn-mode');
-    let currentMode = savedMode || 'dark';
+    const savedPolarity = localStorage.getItem('acidburn-polarity');
+    let currentMode = (!savedMode || (savedMode === 'bh' && savedPolarity !== 'dark')) ? 'light' : savedMode;
     
     console.log(`[ACIDBURN Mode] Init: saved=${savedMode}, current=${currentMode}`);
     
-    let lastStaticMode = localStorage.getItem('acidburn-static-mode') || 'dark';
+    let lastStaticMode = localStorage.getItem('acidburn-static-mode') || 'light';
     let webglSupported = true;
     let glitchInterval = null;
     
@@ -26,8 +27,8 @@
     };
 
     // Sanitize stale localStorage values from previous versions
-    if (!MODE_INFO[currentMode]) currentMode = 'dark';
-    if (!MODE_INFO[lastStaticMode]) lastStaticMode = 'dark';
+    if (!MODE_INFO[currentMode]) currentMode = 'light';
+    if (!MODE_INFO[lastStaticMode]) lastStaticMode = 'light';
     
     // ═══════════════════════════════════════════════════════════════
     // DETECTION
@@ -229,6 +230,7 @@
                     : 'light';
                 lastStaticMode = next;
                 localStorage.setItem('acidburn-static-mode', next);
+                localStorage.setItem('acidburn-polarity', next);
                 const postView = document.getElementById('post-view');
                 const isReading = !!(postView && postView.classList.contains('active'));
                 if (isReading && currentMode === 'bh') {

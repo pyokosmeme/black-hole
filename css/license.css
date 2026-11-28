@@ -4,7 +4,20 @@
 
 .license-page .license-section {
     padding: 22px 26px 24px;
-    margin-bottom: 20px;
+    margin-bottom: 24px;
+}
+
+.license-page .vessel {
+    margin-bottom: 24px;
+}
+
+.license-page .author-card::before {
+    display: none;
+}
+
+.license-page .footer.footer-vessel {
+    margin-top: 0;
+    margin-bottom: 0;
 }
 
 .license-page [id] {
