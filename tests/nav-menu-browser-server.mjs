@@ -50,13 +50,13 @@ createServer(async (request, response) => {
     if (ext === '.html') {
       body = body.toString();
       if (!url.searchParams.has('full')) body = body.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, tag =>
-        /src=["'][^"']*(?:nav-menu\.js|acidburn-mode\.js|signal-braille\.js|signal-hub\.js|space-braille-bh\.js)["']/.test(tag) ? tag : '');
+        /src=["'][^"']*(?:nav-menu\.js|acidburn-mode\.js|signal-braille\.js|signal-hub\.js|signal-page\.js|space-braille-bh\.js)["']/.test(tag) ? tag : '');
       const scenario = url.searchParams.get('config');
       if (url.searchParams.has('navFirst')) {
-        body = body.replace(/<script\b[^>]*src=["'][^"']*(?:nav-menu\.js|acidburn-mode\.js|signal-braille\.js|signal-hub\.js)["'][^>]*><\/script>/gi, '');
+        body = body.replace(/<script\b[^>]*src=["'][^"']*(?:nav-menu\.js|acidburn-mode\.js|signal-braille\.js|signal-hub\.js|signal-page\.js)["'][^>]*><\/script>/gi, '');
         const hasHub = /id="braille-well-canvas"/.test(body);
         const modeScripts = hasHub
-          ? '<script src="/js/signal-braille.js"></script><script src="/js/signal-hub.js"></script>'
+          ? '<script src="/js/signal-braille.js"></script><script src="/js/' + (/PAGE_CONFIG/.test(body) ? 'signal-hub.js' : 'signal-page.js') + '"></script>'
           : '<script src="/js/acidburn-mode.js"></script>';
         body = body.replace('</body>', `<script src="/nav-menu.js"></script>${modeScripts}</body>`);
       }

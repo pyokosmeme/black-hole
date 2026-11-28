@@ -70,6 +70,10 @@
     var showBtn = document.getElementById('btn-show-ui');
     if (hideBtn) hideBtn.setAttribute('aria-pressed', String(on));
     if (showBtn) showBtn.hidden = !on;
+    if (!on) {
+      syncHeaderOffset();
+      window.dispatchEvent(new Event('resize'));
+    }
   }
 
   function syncHeaderOffset() {
@@ -162,6 +166,17 @@
         brailleEngine.startLoop();
       }
     }
+
+    document.dispatchEvent(new CustomEvent('acidburn-mode-change', {
+      bubbles: true,
+      detail: {
+        mode: isLow ? effectiveTheme : 'bh',
+        requestedMode: acidburnMode,
+        theme: effectiveTheme,
+        light: showingLight,
+        lowMotion: isLow
+      }
+    }));
   }
 
   function setMode(mode) {

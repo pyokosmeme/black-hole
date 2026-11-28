@@ -273,6 +273,7 @@ body.reader-open .reader-only-btn {
 
 /* Hide UI (background-only view) */
 body.ui-hidden .header-bar,
+body.ui-hidden .main-content,
 body.ui-hidden .study-main,
 body.ui-hidden .route-toast,
 body.ui-hidden .reader-popover,

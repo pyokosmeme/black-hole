@@ -667,8 +667,8 @@ body.light-mode .xr-stat {
 }
 
 body.light-mode .xr-hud-btn.is-active {
-  background: rgba(0, 130, 165, 0.18);
-  color: #005872;
+  background: #d8eff6;
+  color: #073c52;
   border-color: #006f90;
 }
 
