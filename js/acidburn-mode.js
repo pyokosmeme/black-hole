@@ -147,29 +147,10 @@
             const picker = existing || document.createElement('div');
             if (!picker.classList.contains('mode-picker')) {
                 picker.className = 'mode-toggle mode-picker';
-                picker.innerHTML = `<span id="display-mode-label" class="mode-picker-label">Display</span>
-                    <div class="mode-options" role="group" aria-labelledby="display-mode-label">
-                        ${['dark', 'light', 'bh'].map(mode => `<button type="button" class="nav-link" data-display-mode="${mode}" aria-label="${MODE_INFO[mode].label}" aria-pressed="false"><span class="nav-link-label">${mode}</span></button>`).join('')}
-                    </div>
-                    <label class="mode-legacy-option"><input type="checkbox" id="bh-legacy"> Legacy black hole</label>
-                    <p class="mode-reading-note" hidden>BH is paused while reading.</p>`;
+                picker.innerHTML = `<label class="mode-legacy-option"><input type="checkbox" id="bh-legacy"> Legacy black hole</label>`;
                 picker.querySelector('#bh-legacy').addEventListener('change', event => {
                     localStorage.setItem('acidburn-bh-legacy', String(event.target.checked));
                     window.dispatchEvent(new CustomEvent('acidburn-bh-style-change'));
-                });
-                picker.querySelectorAll('[data-display-mode]').forEach(button => {
-                    button.addEventListener('click', () => {
-                        const mode = button.dataset.displayMode;
-                        const isReading = document.getElementById('post-view')?.classList.contains('active');
-                        // Preserve the background preference when changing reading colors.
-                        if (isReading && currentMode === 'bh' && mode !== 'bh') {
-                            lastStaticMode = mode;
-                            localStorage.setItem('acidburn-static-mode', mode);
-                            applyMode('bh');
-                        } else {
-                            applyMode(mode);
-                        }
-                    });
                 });
             }
             slot.appendChild(picker);
@@ -274,23 +255,14 @@
             displayMode = lastStaticMode;
         }
 
-        document.querySelectorAll('[data-display-mode]').forEach(button => {
-            const mode = button.dataset.displayMode;
-            button.setAttribute('aria-pressed', mode === displayMode);
-            button.classList.toggle('active', mode === displayMode);
-            button.disabled = isReading && mode === 'bh';
-            button.title = button.disabled ? 'BH is paused while reading' : MODE_INFO[mode].title;
-        });
-        const note = document.querySelector('.mode-reading-note');
         const backgroundDisabled = body.hasAttribute('data-disable-bh-background');
-        if (note) {
-            note.hidden = !isReading && !backgroundDisabled;
-            note.textContent = backgroundDisabled ? 'BH background is paused in this viewer.' : 'BH is paused while reading.';
-        }
         const legacy = document.getElementById('bh-legacy');
+        const picker = legacy ? legacy.closest('.mode-picker') : null;
         if (legacy) {
+            const showLegacy = !isReading && currentMode === 'bh' && !backgroundDisabled;
             legacy.checked = localStorage.getItem('acidburn-bh-legacy') === 'true';
-            legacy.closest('label').hidden = currentMode !== 'bh' || backgroundDisabled;
+            legacy.closest('label').hidden = !showLegacy;
+            if (picker) picker.hidden = !showLegacy;
         }
 
         const headerBh = document.getElementById('btn-header-bh');

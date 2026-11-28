@@ -1,6 +1,6 @@
 # lastnpcalex.agency
 
-> Hard SF, speculative fiction, book updates, and maps by A.N. Alex.
+> Hard SF, speculative fiction, book updates, and Exography visualizers by A.N. Alex.
 
 Every transmission link below contains the complete document. Append `.md` for Markdown.
 

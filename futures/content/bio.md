@@ -1,5 +1,5 @@
-narrative ghosts of the {past, present, future}
+short speculative fiction by A.N. Alex
 
 µFICTION // hard SF
 
-speculative infrastructure
+exofiction & worldbuilding sketches

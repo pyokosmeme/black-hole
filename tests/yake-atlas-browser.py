@@ -46,7 +46,7 @@ def run():
     assert atlas['label'] == 'Ya Ke System Atlas'
     assert atlas['desc'] == 'Explore Celosia, the inhabited moons of its gas giants, and the outer habitats.'
     menu = json.loads((ROOT / 'pagelayout.json').read_text(encoding='utf-8'))
-    assert any(child['url'] == '/yake.html' for item in menu['pages'] if item['label'] == 'MAPS' for child in item['children'])
+    assert any(child['url'] == '/yake.html' for item in menu['pages'] if item['label'] == 'EXOGRAPHY' for child in item['children'])
     for filename in ['yake.html','js/yake-map.js','js/yake-3d.js','js/yake-data.js','maps/config.json','pagelayout.json','css/yake-map.css']:
         source = (ROOT / filename).read_text(encoding='utf-8')
         assert not re.search('�|Ã|Â|â€|EXU Transmit|back to interstellar transit', source, re.I), filename

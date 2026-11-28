@@ -121,7 +121,8 @@ with sync_playwright() as p:
     assert 'WebGL is unavailable' in failed.locator('#neon-status').inner_text()
     assert failed.locator('#neon-zip').is_disabled()
     failed.locator('.nav-toggle').click()
-    assert failed.locator('[data-display-mode=dark]').is_visible()
+    assert failed.locator('.nav-dropdown [data-display-mode]').count()==0
+    assert failed.locator('#btn-header-theme').is_visible()
     failed.screenshot(path=str(SHOTS/'no-webgl.png'))
     assert not missing,missing
     print('PASS WebGL failure fallback and navigation; no missing local assets.',flush=True)

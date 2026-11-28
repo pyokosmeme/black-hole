@@ -413,6 +413,11 @@ body.light-mode .static-bg {
     color: var(--text-heading);
 }
 
+.brand-slash[hidden],
+.brand-sub[hidden] {
+    display: none;
+}
+
 .brand-slash {
     color: var(--text-muted);
     flex-shrink: 0;
@@ -1096,31 +1101,16 @@ body.bh-mode .link-card {
     border: 1px solid var(--stroke);
     padding: var(--space-md);
     cursor: pointer;
-    transition: all 0.3s ease;
+    transition: border-color 0.2s ease, background-color 0.2s ease;
     position: relative;
     overflow: hidden;
     text-decoration: none;
     display: block;
 }
 
-.link-card::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: -100%;
-    width: 100%;
-    height: 100%;
-    background: linear-gradient(90deg, transparent, rgba(0,255,255,0.1), transparent);
-    transition: left 0.5s ease;
-}
-
 .link-card:hover {
     border-color: var(--cyan);
-    box-shadow: 0 0 calc(30px * var(--glow-intensity)) rgba(0,255,255,0.3);
-}
-
-.link-card:hover::before {
-    left: 100%;
+    background: var(--vessel-hover);
 }
 
 .link-card h3 {
@@ -1475,6 +1465,11 @@ body.bh-mode .link-card {
     text-align: center;
     padding: var(--space-xl) var(--space-md);
     border-top: 1px solid var(--stroke-subtle);
+}
+
+.footer.author-card {
+    margin-bottom: 0;
+    padding: var(--space-lg);
 }
 
 .footer p {

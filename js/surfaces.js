@@ -697,11 +697,11 @@
     });
     c.appendChild(mode);
 
-    // latent glosses trigger — rendered here so it survives innerHTML clears,
+    // comments trigger — rendered here so it survives innerHTML clears,
     // and sits inside the top frame next to STYLE + the count.
     const gloss = document.createElement('button');
     gloss.className = 'srf-glosses-trigger'; gloss.id = 'srf-glosses-btn';
-    gloss.setAttribute('aria-expanded','false'); gloss.textContent = 'LATENT GLOSSES ▾';
+    gloss.setAttribute('aria-expanded','false'); gloss.textContent = 'COMMENTS ▾';
     gloss.addEventListener('click', ()=>{
       const panel = document.getElementById('surfaces-comments-host');
       if (!panel) return;
@@ -709,7 +709,7 @@
       panel.hidden = open;
       panel.querySelectorAll('details').forEach(d => { d.open = !open; });
       gloss.setAttribute('aria-expanded', String(!open));
-      gloss.textContent = open ? 'LATENT GLOSSES ▾' : 'LATENT GLOSSES ▴';
+      gloss.textContent = open ? 'COMMENTS ▾' : 'COMMENTS ▴';
     });
     c.appendChild(gloss);
   }

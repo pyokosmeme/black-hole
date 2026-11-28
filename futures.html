@@ -72,8 +72,7 @@
     </div>
 
     <div class="header-actions">
-      <button type="button" class="pill-btn landing-only-btn" id="btn-reader" title="Open latest transmission in Reader Mode">Reader</button>
-      <button type="button" class="pill-btn landing-only-btn" id="btn-low-motion" aria-pressed="false" title="Switch to Low Motion (calm StudioBraille isolines)">
+      <button type="button" class="pill-btn landing-only-btn" id="btn-low-motion" aria-pressed="false" title="Switch to Low Motion (static isolines)">
         <span class="btn-desktop-label">Low motion</span><span class="btn-mobile-label">Calm</span>
       </button>
       <button type="button" class="pill-btn reader-only-btn" id="reader-back-btn" title="Return to index">
@@ -89,45 +88,12 @@
       <button type="button" class="pill-btn" id="btn-theme" aria-pressed="false" title="Switch between Dark and Light">
         <span id="theme-label">Light</span>
       </button>
-      <button type="button" class="pill-btn landing-only-btn" id="btn-tuning" aria-expanded="false" aria-controls="tuning-drawer" title="Show or hide visual tuning">Tune</button>
+      <button type="button" class="pill-btn landing-only-btn" id="btn-hide-ui" aria-pressed="false" title="Hide page content to view only the background">
+        <span class="btn-desktop-label">Hide UI</span><span class="btn-mobile-label">Hide</span>
+      </button>
     </div>
     <div class="reader-progress-track" aria-hidden="true"><div class="reader-progress-fill" id="reader-progress-fill"></div></div>
   </header>
-
-  <aside class="tuning-drawer" id="tuning-drawer" aria-label="Visual display controls" hidden>
-    <div class="tuning-inner">
-      <div class="tune-group" role="group" aria-label="Color theme">
-        <span class="tune-label">Mode</span>
-        <button type="button" class="tune-btn" data-tune-theme="space" aria-pressed="true">Orbit Dark</button>
-        <button type="button" class="tune-btn" data-tune-theme="space-light" aria-pressed="false">Orbit Light</button>
-        <button type="button" class="tune-btn" data-tune-theme="dark" aria-pressed="false">Low Motion Dark</button>
-        <button type="button" class="tune-btn" data-tune-theme="light" aria-pressed="false">Low Motion Light</button>
-      </div>
-      <div class="tune-group" role="group" aria-label="OG border style">
-        <span class="tune-label">Border</span>
-        <button type="button" class="tune-btn" data-tune-border="og-frame" aria-pressed="true">Full Frame</button>
-        <button type="button" class="tune-btn" data-tune-border="og-crown" aria-pressed="false">Header + Crown</button>
-      </div>
-      <div class="tune-group" role="group" aria-label="Spacetime medium">
-        <span class="tune-label">Medium</span>
-        <button type="button" class="tune-btn" data-tune-field="braille" aria-pressed="true">Braille</button>
-        <button type="button" class="tune-btn" data-tune-field="vector" aria-pressed="false">Smooth</button>
-      </div>
-      <div class="tune-group" role="group" aria-label="Braille ink palette">
-        <span class="tune-label">Ink</span>
-        <button type="button" class="tune-btn" data-tune-ink="slop-loom" aria-pressed="true">Violet&#x2013;Cyan</button>
-        <button type="button" class="tune-btn" data-tune-ink="cobalt-cyan" aria-pressed="false">Cobalt&#x2013;Cyan</button>
-        <button type="button" class="tune-btn" data-tune-ink="cobalt-violet" aria-pressed="false">Cobalt&#x2013;Orchid</button>
-      </div>
-      <div class="tune-group" role="group" aria-label="Motion">
-        <span class="tune-label">Motion</span>
-        <button type="button" class="tune-btn" data-tune-motion="calm" aria-pressed="true">Normal</button>
-        <button type="button" class="tune-btn" data-tune-motion="low" aria-pressed="false">Low Motion</button>
-        <button type="button" class="tune-btn" data-tune-motion="active" aria-pressed="false">Active</button>
-        <button type="button" class="tune-btn" data-tune-motion="paused" aria-pressed="false">Pause</button>
-      </div>
-    </div>
-  </aside>
 
   <aside class="reader-popover reader-drawer" id="reader-drawer" aria-label="Outline and transmissions" hidden>
     <div class="reader-popover-head">
@@ -156,10 +122,10 @@
     <div class="reader-prefs-grid">
       <div class="tune-group" role="group" aria-label="Reader surface">
         <span class="tune-label">Surface</span>
-        <button type="button" class="tune-btn" data-rpref-surface="loom-dark" aria-pressed="true">Slop Loom</button>
-        <button type="button" class="tune-btn" data-rpref-surface="warm-dark" aria-pressed="false">Warm Ink</button>
-        <button type="button" class="tune-btn" data-rpref-surface="cobalt-light" aria-pressed="false">Light Cobalt</button>
-        <button type="button" class="tune-btn" data-rpref-surface="warm-light" aria-pressed="false">Warm Paper</button>
+        <button type="button" class="tune-btn" data-rpref-surface="loom-dark" aria-pressed="true">Indigo Dark</button>
+        <button type="button" class="tune-btn" data-rpref-surface="warm-dark" aria-pressed="false">Warm Dark</button>
+        <button type="button" class="tune-btn" data-rpref-surface="cobalt-light" aria-pressed="false">Light Blue</button>
+        <button type="button" class="tune-btn" data-rpref-surface="warm-light" aria-pressed="false">Warm Light</button>
       </div>
       <div class="tune-group" role="group" aria-label="Body typeface">
         <span class="tune-label">Type</span>
@@ -178,9 +144,9 @@
         <button type="button" class="tune-btn" data-rpref-measure="standard" aria-pressed="true">Standard</button>
         <button type="button" class="tune-btn" data-rpref-measure="wide" aria-pressed="false">Wide</button>
       </div>
-      <div class="tune-group" role="group" aria-label="Reader Braille background">
+      <div class="tune-group" role="group" aria-label="Reader background">
         <span class="tune-label">Background</span>
-        <button type="button" class="tune-btn" data-rpref-isolines="calm" aria-pressed="true">Extra Calm</button>
+        <button type="button" class="tune-btn" data-rpref-isolines="calm" aria-pressed="true">Low</button>
         <button type="button" class="tune-btn" data-rpref-isolines="still" aria-pressed="false">Still</button>
         <button type="button" class="tune-btn" data-rpref-isolines="off" aria-pressed="false">Off</button>
       </div>
@@ -191,9 +157,7 @@
 
   <main id="main" class="study-main" role="main">
     <div id="index-view" class="index-view">
-      <div class="well-aperture well-aperture--compact" aria-hidden="true"></div>
-
-      <section class="vessel identity-vessel author-card" aria-label="Signal identity">
+      <section class="vessel identity-vessel author-card" aria-label="Collection summary">
         <div class="identity-row">
           <div class="hex-seal author-avatar" id="author-avatar-box">
             <img id="author-avatar-img" class="hex-photo" alt="">
@@ -207,12 +171,10 @@
           </div>
         </div>
         <div class="identity-bio author-bio" id="author-bio">
-          <p>Loading signal...</p>
+          <p>Loading...</p>
         </div>
         <div class="contact-inline" id="contact-inline" aria-label="Contact links"></div>
       </section>
-
-      <nav class="quick-strip" id="quick-strip" aria-label="Worlds and direct channels" hidden></nav>
 
       <section class="vessel hub-links-vessel links-section" id="hub-links-vessel" aria-labelledby="links-heading" hidden>
         <div class="section-header">
@@ -234,6 +196,7 @@
     </div>
 
     <article class="reader-article post-view" id="post-view" aria-label="Transmission reader" hidden>
+      <button type="button" class="pill-btn reader-card-close" id="reader-card-close" aria-label="Close reader" title="Close reader">&#x00D7;</button>
       <header class="reader-head post-view-meta">
         <div class="reader-meta">
           <span class="reader-collection" id="post-view-collection"></span>
@@ -255,12 +218,13 @@
       </footer>
     </article>
 
-    <footer class="footer" role="contentinfo">
+    <footer class="vessel footer-vessel footer" role="contentinfo">
       <p>code <a href="/license#code">MIT-0</a> · worldbuilding &amp; prose <a href="/license#worldbuilding">CC BY 4.0</a> · <a href="/license">license &amp; notices</a></p>
-      <p style="margin-top: 6px; font-size: 0.7rem; opacity: 0.45;">SIGNAL_SEED // <span id="seed-display"></span></p>
+      <p class="footer-seed-line">SIGNAL_SEED // <span id="seed-display"></span></p>
     </footer>
   </main>
 
+  <button type="button" class="pill-btn show-ui-pill" id="btn-show-ui" hidden aria-label="Show page content">Show UI</button>
   <button type="button" class="pill-btn reader-return-pill" id="reader-return-pill" hidden>&#x21A9; back to text</button>
 
   <script src="/js/space-braille-bh.js"></script>

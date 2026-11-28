@@ -5,13 +5,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-  <meta name="description" content="surfaces — small vibe-coded toys, tools and sketches by A.N. Alex, splayed in the night sky.">
+  <meta name="description" content="Surfaces — small interactive web toys, tools, and sketches by A.N. Alex.">
   <meta name="author" content="Author NPC Alex">
 
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="lastnpcalex.agency">
   <meta property="og:title" content="SURFACES // lastnpcalex.agency">
-  <meta property="og:description" content="whiskey-translucent fractals splayed in the night sky ;; small vibe-coded surfaces.">
+  <meta property="og:description" content="Small interactive web toys, tools, and sketches by A.N. Alex.">
   <meta property="og:url" content="https://lastnpcalex.agency/surfaces.html">
   <meta property="og:image" content="https://lastnpcalex.agency/img/banner.png">
 
@@ -32,11 +32,11 @@
   <div id="srf-topo-bg" aria-hidden="true"></div>
   <div class="srf-stars" aria-hidden="true"></div>
 
-  <!-- top frame: style changer + count + glosses trigger (JS fills #srf-controls) -->
+  <!-- top frame: style changer + count + comments trigger (JS fills #srf-controls) -->
   <div class="srf-frame srf-frame-top" id="srf-controls"></div>
 
-  <!-- latent glosses fold-down panel (over the ring when open) -->
-  <section class="srf-glosses-panel srf-comments" id="surfaces-comments-host" aria-label="Latent Glosses" hidden></section>
+  <!-- comments fold-down panel (over the ring when open) -->
+  <section class="srf-glosses-panel srf-comments" id="surfaces-comments-host" aria-label="Comments" hidden></section>
 
   <!-- the circle overlay — fills the viewport over the background -->
   <main class="srf-overlay" id="srf-stage"></main>
@@ -55,7 +55,7 @@
         slug: 'surfaces-page',
         authorDid: 'did:plc:ccxl3ictrlvtrrgh5swvvg47'
       }).catch((error) => {
-        host.textContent = 'latent glosses unavailable';
+        host.textContent = 'comments unavailable';
         console.error('[SURFACES] Comments mount failed:', error);
       });
     }

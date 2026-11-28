@@ -46,14 +46,14 @@
       "label": "SPECULATIVE FUTURES",
       "url": "/futures.html",
       "icon": "⌥",
-      "desc": "µFICTION ;; collected transmissions"
+      "desc": "exofiction ;; short speculative works"
     },
        {
       "id": "maps",
-      "label": "POSSIBLE TERRITORIES",
+      "label": "EXOGRAPHY",
       "url": "/maps.html",
       "icon": "✧",
-      "desc": "maps of speculative worlds"
+      "desc": "star atlases, craft & visualizers"
     }
   ],
 

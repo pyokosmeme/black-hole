@@ -62,7 +62,7 @@ export async function mount(container, { slug, authorDid }) {
   const subjectUri = Comment.transmissionUri(authorDid, slug);
 
   const summary = el('summary', { class: 'tx-comments-summary' },
-    el('span', { class: 'tx-comments-label' }, '[ LATENT GLOSSES ]'),
+    el('span', { class: 'tx-comments-label' }, '[ COMMENTS ]'),
     el('span', { class: 'tx-comments-count' }, '')
   );
   const authBar = el('div', { class: 'tx-comments-auth' });
@@ -487,7 +487,7 @@ export async function mount(container, { slug, authorDid }) {
       }, 'sign in');
       authBar.appendChild(input);
       authBar.appendChild(btn);
-      authBar.appendChild(tip('Sign in to your ATProto account (Bluesky, Blacksky, etc) to add a transmission.'));
+      authBar.appendChild(tip('Sign in to your ATProto account (Bluesky, Blacksky, etc) to add a comment.'));
     }
   }
 

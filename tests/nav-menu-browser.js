@@ -50,24 +50,11 @@ window.navTest = {
             const heading = doc.querySelector('.header-content-wrapper').getBoundingClientRect();
             assert(heading.left >= toggle.getBoundingClientRect().right - 1 && heading.right <= header.right + 1, context + ' title clears Menu inside header');
             if (width > 768) assert(r.left >= header.left && r.left <= toggle.getBoundingClientRect().left + 12, context + ' dropdown anchored left');
-            const picker = doc.querySelector('.nav-dropdown .mode-picker');
-            assert(picker && doc.querySelectorAll('[data-display-mode]').length === 3 && !doc.querySelector('#main-mode-toggle'), context + ' direct mode choices');
-            assert(doc.querySelector('[data-display-mode][aria-pressed=true]').dataset.displayMode === mode, context + ' selected mode');
-            assert(picker.getBoundingClientRect().top >= doc.querySelector('.nav-pages').getBoundingClientRect().bottom - 1, context + ' display below navigation');
-            picker.scrollIntoView({ block: 'nearest' });
-            for (const button of picker.querySelectorAll('button')) {
-              const b = button.getBoundingClientRect();
-              assert(b.width >= 44 && b.height >= 44 && b.left >= r.left && b.right <= r.right, context + ' mode target fits');
-              assert(button.contains(doc.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)), context + ' mode reachable');
-              assert(win.getComputedStyle(button).fontFamily === win.getComputedStyle(doc.querySelector('.nav-link')).fontFamily, context + ' shared menu font');
-            }
-            const next = { dark: 'light', light: 'bh', bh: 'dark' }[mode];
-            const choice = picker.querySelector(`[data-display-mode=${next}]`);
-            choice.click();
-            choice.click();
-            assert(win.AcidburnMode.getMode() === next && win.localStorage.getItem('acidburn-mode') === next, context + ' direct choice persists without cycling');
-            assert(picker.querySelectorAll('[aria-pressed=true]').length === 1 && choice.getAttribute('aria-pressed') === 'true', context + ' exclusive selection');
-            assert(toggle.getAttribute('aria-expanded') === 'true', context + ' menu stays open after selection');
+            assert(doc.querySelectorAll('.nav-dropdown [data-display-mode]').length === 0 && !doc.querySelector('#main-mode-toggle'), context + ' no light/dark/bh in menu');
+            assert(!doc.querySelector('#btn-reader') && !doc.querySelector('#btn-tuning'), context + ' no Reader or Tune button');
+            const themeBtn = doc.querySelector('#btn-theme, #btn-header-theme');
+            assert(themeBtn && doc.querySelector('#btn-low-motion, #btn-header-bh'), context + ' header mode buttons present');
+            assert(win.getComputedStyle(themeBtn).fontFamily.length > 0, context + ' header button font loaded');
           }
           assert(doc.documentElement.scrollWidth <= width, context + ' document overflow');
           checks++;
@@ -91,25 +78,28 @@ window.navTest = {
       const win = await load('maps.html?config=' + scenario);
       assert(win.document.querySelectorAll('.nav-dropdown a').length === 6, scenario + ' fallback links');
       assert(win.document.querySelector('.nav-pages a').getAttribute('href') === '/', scenario + ' fallback Home');
-      assert(win.document.querySelectorAll('.nav-dropdown [data-display-mode]').length === 3, scenario + ' modes survive config failure');
+      assert(win.document.querySelectorAll('.nav-dropdown [data-display-mode]').length === 0 && win.document.querySelector('#btn-theme'), scenario + ' header theme survives config failure');
     }
     for (const query of ['config=delayed', 'navFirst']) {
       const win = await load('maps.html?' + query);
       await new Promise(resolve => setTimeout(resolve, 700));
-      assert(win.document.querySelectorAll('.nav-dropdown [data-display-mode]').length === 3, query + ' modes survive script ordering/config refresh');
-      win.document.querySelector('[data-display-mode=light]').click();
-      assert(win.AcidburnMode.getMode() === 'light', query + ' preserved mode listener');
+      assert(win.document.querySelectorAll('.nav-dropdown [data-display-mode]').length === 0 && win.document.querySelector('#btn-theme'), query + ' controls survive script ordering/config refresh');
+      assert(win.AcidburnMode.getMode() === 'dark', query + ' starts dark');
+      win.document.querySelector('#btn-theme').click();
+      assert(win.AcidburnMode.getMode() === 'light' && win.document.body.getAttribute('data-theme') === 'light', query + ' preserved light theme listener');
+      win.document.querySelector('#btn-low-motion').click();
+      assert(win.AcidburnMode.getMode() === 'bh' && win.document.body.getAttribute('data-theme') === 'space-light', query + ' preserved orbit motion listener');
     }
     const reading = await load('index.html');
     reading.AcidburnMode.setMode('bh');
     reading.document.querySelector('#post-view').classList.add('active');
     await pause();
-    assert(reading.document.querySelector('[data-display-mode=bh]').disabled, 'BH paused in reading view');
-    reading.document.querySelector('[data-display-mode=light]').click();
+    assert(reading.getComputedStyle(reading.document.querySelector('#btn-low-motion')).display === 'none', 'Low motion hidden in reading view');
+    reading.document.querySelector('#btn-theme').click();
     assert(reading.AcidburnMode.getMode() === 'bh' && reading.document.body.classList.contains('light-reading'), 'reading choice preserves background preference');
     reading.document.querySelector('#post-view').classList.remove('active');
     await pause();
-    assert(!reading.document.querySelector('[data-display-mode=bh]').disabled && reading.document.querySelector('[data-display-mode=bh]').getAttribute('aria-pressed') === 'true', 'BH restored after reading');
+    assert(reading.getComputedStyle(reading.document.querySelector('#btn-low-motion')).display !== 'none' && reading.AcidburnMode.getMode() === 'bh', 'BH restored after reading');
     frame.remove();
     return { passed: checks, pages: pages.length, sizes, modes: ['dark', 'light', 'bh'], fallbackScenarios: 5 };
   }

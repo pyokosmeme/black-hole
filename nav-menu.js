@@ -23,8 +23,8 @@
       { label: 'HOME', url: '/', icon: '⌂' },
       { label: 'A MOTE IN SHADOW', url: '/ams.html', icon: '◬' },
       { label: 'SPECULATIVE FUTURES', url: '/futures.html', icon: '⌥' },
-      { label: 'MAPS', icon: '⬡', children: [
-        { label: 'Maps Hub', url: '/maps.html', icon: '✦' },
+      { label: 'EXOGRAPHY', icon: '⬡', children: [
+        { label: 'Exography', url: '/maps.html', icon: '✦' },
         { label: 'Ya Ke System Atlas', url: '/yake.html', icon: '◈' },
         { label: 'Transit Network', url: '/exu2374.html', icon: '→' }
       ] }
@@ -256,6 +256,11 @@
 
     .nav-link.active .nav-link-label {
       color: #00ffff;
+    }
+
+    .nav-mode-slot:empty,
+    .mode-picker[hidden] {
+      display: none;
     }
 
     /* Submenu */

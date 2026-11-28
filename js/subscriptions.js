@@ -65,7 +65,7 @@
       }
 
       button.disabled = true;
-      button.textContent = 'TUNING…';
+      button.textContent = 'SUBSCRIBING…';
       try {
         const response = await fetch('/api/subscriptions', {
           method: 'POST',
@@ -78,13 +78,13 @@
           }),
         });
         const payload = await response.json();
-        if (!response.ok) throw new Error(payload.error || 'The signal did not connect.');
-        status.textContent = payload.message || 'You are on the transmission list.';
+        if (!response.ok) throw new Error(payload.error || 'Subscription failed.');
+        status.textContent = payload.message || 'Subscribed.';
         status.classList.add('success');
         form.elements.email.value = '';
         if (onSuccess) onSuccess();
       } catch (error) {
-        status.textContent = error.message || 'The signal did not connect. Try again.';
+        status.textContent = error.message || 'Subscription failed. Try again.';
         status.classList.add('error');
       } finally {
         button.disabled = false;
@@ -113,12 +113,12 @@
       <div class="subscribe-modal-panel" role="dialog" aria-modal="true" aria-labelledby="subscribe-modal-title">
         <div class="subscribe-modal-head">
           <div class="section-header subscribe-heading">
-            <h2 id="subscribe-modal-title">// RECEIVE TRANSMISSIONS</h2>
+            <h2 id="subscribe-modal-title">// EMAIL UPDATES</h2>
             <div class="section-line"></div>
           </div>
           <button class="subscribe-modal-close" type="button" data-subscribe-close title="Close subscription panel">✕ CLOSE</button>
         </div>
-        <p class="subscribe-intro">Choose which signals reach you.</p>
+        <p class="subscribe-intro">Choose which topics you want by email.</p>
         <form class="subscribe-form" novalidate>
           ${formFieldsMarkup('subscribe-modal-email')}
         </form>
@@ -200,10 +200,10 @@
       section.setAttribute('aria-labelledby', 'subscribe-title');
       section.innerHTML = `
         <div class="section-header subscribe-heading">
-          <h2 id="subscribe-title">// RECEIVE TRANSMISSIONS</h2>
+          <h2 id="subscribe-title">// EMAIL UPDATES</h2>
           <div class="section-line"></div>
         </div>
-        <p class="subscribe-intro">Choose which signals reach you.</p>
+        <p class="subscribe-intro">Choose which topics you want by email.</p>
         <form class="subscribe-form" novalidate>
           ${formFieldsMarkup('subscribe-email')}
         </form>

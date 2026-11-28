@@ -237,9 +237,9 @@
       apertureMetrics.height = rect.height;
       apertureMetrics.centerY = docTop + rect.height * 0.5;
     } else {
-      var fallbackH = W <= 640 ? clamp(H * 0.29, 180, 250) : clamp(H * 0.46, 310, 430);
+      var fallbackH = W <= 640 ? clamp(H * 0.34, 200, 280) : clamp(H * 0.44, 280, 420);
       apertureMetrics.height = fallbackH;
-      apertureMetrics.centerY = 64 + fallbackH * 0.5;
+      apertureMetrics.centerY = H * 0.46;
     }
   }
 
@@ -1202,12 +1202,12 @@
       }
     }
 
-    /* Solid opaque carved event-horizon silhouette (Light Cobalt #0b1630 / Dark #07060d) behind Layer 2 front belt */
+    /* Solid opaque carved event-horizon silhouette matching background (#eef4fb Light / #07060d Dark) behind Layer 2 front belt */
     if (!isReader && !isLow && (isLight || useBh)) {
       ctx.save();
       ctx.beginPath();
       ctx.arc(gMap.throatX, gMap.throatY, gMap.rShadowPx * (isLight ? 0.94 : 0.985), 0, TWO_PI);
-      ctx.fillStyle = isLight ? '#0b1630' : '#07060d';
+      ctx.fillStyle = isLight ? '#eef4fb' : '#07060d';
       ctx.globalAlpha = isLight ? (useBh ? 0.98 : 0.74) : 0.96;
       ctx.fill();
       ctx.restore();
@@ -1365,7 +1365,7 @@
           c.stroke();
         }
         /* Event horizon disc & glowing photon ring */
-        c.fillStyle = isLightTheme(state.theme) ? '#0b1630' : '#07060d';
+        c.fillStyle = isLightTheme(state.theme) ? '#eef4fb' : '#07060d';
         c.globalAlpha = 1;
         c.beginPath();
         c.arc(0, 0, 8.6, 0, TWO_PI);

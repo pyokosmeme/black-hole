@@ -6,10 +6,10 @@
     { "label": "A MOTE IN SHADOW", "url": "/ams.html", "icon": "◬" },
     { "label": "SPECULATIVE FUTURES", "url": "/futures.html", "icon": "⌥" },
     {
-      "label": "MAPS",
+      "label": "EXOGRAPHY",
       "icon": "⬡",
       "children": [
-        { "label": "Maps Hub", "url": "/maps.html", "icon": "✦" },
+        { "label": "Exography", "url": "/maps.html", "icon": "✦" },
         { "label": "Neon Black Hole Viewer", "url": "/neon-black-hole.html", "icon": "✧" },
         { "label": "Ya Ke System Atlas", "url": "/yake.html", "icon": "◈" },
         { "label": "Transit Network", "url": "/exu2374.html", "icon": "→" },
