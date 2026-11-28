@@ -299,11 +299,7 @@ body {
     width: 100%;
     height: 100%;
     z-index: 0;
-    background: #07060d;
-    background-image:
-        linear-gradient(rgba(139, 92, 246, 0.045) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(139, 92, 246, 0.045) 1px, transparent 1px);
-    background-size: 60px 60px;
+    background: var(--void);
     display: none;
 }
 
@@ -312,13 +308,9 @@ body {
     display: block;
 }
 
-/* Light Cobalt Background Overrides (clean alabaster + ultra-subtle cobalt lattice) */
+/* Light Cobalt background override */
 body.light-mode .static-bg {
     background: #eef4fb !important;
-    background-image:
-        linear-gradient(rgba(29, 78, 216, 0.03) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(29, 78, 216, 0.03) 1px, transparent 1px) !important;
-    background-size: 60px 60px !important;
 }
 
 /* ═══════════════════════════════════════════════════════════════

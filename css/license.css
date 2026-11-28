@@ -1,12 +1,25 @@
-/* Scoped layout and light-mode contrast for /license (/license.html).
- * Shared framing, typography, borders, and colors come from css/acidburn.css. */
+/* Scoped layout and contrast adjustments for /license (/license.html).
+ * Shared Signal vessels, header, hex seal, and mode tokens come from
+ * css/acidburn.css and css/signal-reader.css. */
 
 .license-page .license-section {
-    margin-bottom: var(--space-xl);
+    padding: 22px 26px 24px;
+    margin-bottom: 20px;
 }
 
 .license-page [id] {
     scroll-margin-top: 76px;
+}
+
+.license-page .license-section .section-header {
+    margin-bottom: 14px;
+}
+
+.license-page .license-prose {
+    font-family: var(--font-mono);
+    font-size: 0.88rem;
+    line-height: 1.65;
+    color: var(--text);
 }
 
 .license-page .license-prose > :first-child {
@@ -20,6 +33,11 @@
 .license-page .license-prose h3 {
     margin-top: var(--space-lg);
     margin-bottom: var(--space-sm);
+    font-family: var(--font-display);
+    font-size: 0.85rem;
+    letter-spacing: 0.1em;
+    color: var(--accent);
+    text-transform: uppercase;
 }
 
 .license-page .license-prose ul {
@@ -29,24 +47,34 @@
 
 .license-page .license-prose li {
     overflow-wrap: anywhere;
+    margin-bottom: 0.45rem;
 }
 
 .license-page .license-text-block {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    font-family: 'Share Tech Mono', monospace;
+    font-family: var(--font-mono);
     font-size: var(--text-sm);
     line-height: 1.65;
     margin: var(--space-md) 0 0;
+    padding: 16px 18px;
+    background: rgba(8, 6, 18, 0.72);
+    border: 1px solid var(--stroke-subtle);
 }
 
 .license-page .license-text-block code {
     font-family: inherit;
     font-size: inherit;
     white-space: pre-wrap;
+    background: none;
+    padding: 0;
 }
 
-/* Light Cobalt contrast inside .author-card (#f8fbff background) */
+/* Light Cobalt contrast inside .author-card / .vessel (#f8fbff background) */
+body.light-mode.license-page .author-card {
+    background: #f8fbff;
+}
+
 body.light-mode.license-page .license-prose {
     color: #16233d;
 }
@@ -92,4 +120,10 @@ body.light-mode.license-page .license-prose a {
 body.light-mode.license-page .license-prose a:hover {
     color: #1d4ed8;
     border-bottom-color: #1d4ed8;
+}
+
+@media (max-width: 680px) {
+    .license-page .license-section {
+        padding: 18px 16px 20px;
+    }
 }

@@ -14,68 +14,70 @@
     <meta property="og:url" content="https://lastnpcalex.agency/license">
     <meta property="og:image" content="https://lastnpcalex.agency/img/banner.png">
     <meta property="og:locale" content="en_US">
-    <meta name="theme-color" content="#0a0a1a">
+    <meta name="theme-color" content="#07060d">
     <meta name="msapplication-TileColor" content="#bf00ff">
-    <link rel="icon" href="img/favicon.ico" sizes="any">
-    <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
-    <link rel="icon" type="image/png" sizes="16x16" href="img/favicon-16.png">
-    <link rel="apple-touch-icon" sizes="180x180" href="img/apple-touch-icon.png">
+    <link rel="icon" href="/img/favicon.ico" sizes="any">
+    <link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
+    <link rel="icon" type="image/png" sizes="16x16" href="/img/favicon-16.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="/img/apple-touch-icon.png">
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Orbitron:wght@400;500;700;900&family=Share+Tech+Mono&family=Source+Serif+4:ital,opsz,wght@0,8..60,400..700;1,8..60,400..600&family=Space+Mono:ital,wght@0,400;0,700;1,400&family=VT323&display=swap" rel="stylesheet">
 
-    <link rel="stylesheet" href="css/acidburn.css">
-    <link rel="stylesheet" href="css/license.css">
-
-    <script defer src="js-libs/three.min.js"></script>
-    <script defer src="js-libs/jquery-2.1.4.min.js"></script>
-    <script defer src="js-libs/Detector.js"></script>
-    <script defer src="js-libs/ShaderLoader.min.js"></script>
-    <script defer src="js-libs/mustache.min.js"></script>
-    <script defer src="three-js-monkey-patch.js"></script>
-    <script defer src="js/acidburn-galaxy.js"></script>
-    <script defer src="js/acidburn-mode.js"></script>
-    <script defer src="js/acidburn-blackhole.js"></script>
-    <script defer src="nav-menu.js"></script>
+    <link rel="stylesheet" href="/css/acidburn.css">
+    <link rel="stylesheet" href="/css/signal-reader.css">
+    <link rel="stylesheet" href="/css/license.css">
 </head>
-<body class="license-page">
+<body class="signal-hub license-page" data-theme="space" data-low-motion="false" data-border="og-frame" data-field="braille" data-core="bh" data-motion="calm" data-ink="slop-loom">
     <a href="#main" class="skip-link">Skip to main content</a>
-    <div class="static-bg" aria-hidden="true"></div>
-    <div id="blackhole-container" aria-hidden="true"></div>
 
-    <header class="header-bar" role="banner">
-        <div class="header-texture" aria-hidden="true"></div>
-        <div class="header-noise" aria-hidden="true"></div>
+    <canvas id="braille-well-canvas" aria-hidden="true"></canvas>
+    <canvas id="space-bh-canvas" aria-hidden="true"></canvas>
+
+    <header class="header-bar signal-header" role="banner">
         <div id="nav-menu"></div>
         <div class="header-content-wrapper">
-            <a href="/" class="header-brand">lastnpcalex.agency</a>
+            <a href="/" class="header-brand" id="header-brand">lastnpcalex.agency</a>
+            <span class="brand-slash" aria-hidden="true">/</span>
+            <span class="brand-sub" id="header-sub">license</span>
+        </div>
+        <div class="header-actions">
+            <button type="button" class="pill-btn landing-only-btn" id="btn-low-motion" aria-pressed="false" title="Switch to Low Motion (static isolines)">
+                <span class="btn-desktop-label">Low motion</span><span class="btn-mobile-label">Calm</span>
+            </button>
+            <button type="button" class="pill-btn" id="btn-theme" aria-pressed="false" title="Switch between Dark and Light">
+                <span id="theme-label">Light</span>
+            </button>
+            <button type="button" class="pill-btn landing-only-btn" id="btn-hide-ui" aria-pressed="false" title="Hide page content to view only the background">
+                <span class="btn-desktop-label">Hide UI</span><span class="btn-mobile-label">Hide</span>
+            </button>
         </div>
     </header>
 
-    <main id="main" class="main-content" role="main">
-        <section class="author-card" aria-labelledby="license-title">
-            <div class="author-header">
-                <div class="author-avatar" aria-hidden="true">
-                    <span>§</span>
+    <main id="main" class="study-main" role="main">
+        <section class="vessel identity-vessel author-card" aria-labelledby="license-title">
+            <div class="identity-row">
+                <div class="hex-seal has-photo author-avatar">
+                    <img class="hex-photo" src="/img/license-icon.svg" alt="">
                 </div>
-                <div class="author-info">
+                <div class="identity-text author-info">
                     <h1 id="license-title">LICENSES &amp; NOTICES</h1>
-                    <div class="author-handle">lastnpcalex.agency</div>
-                    <div class="author-tagline">open code (MIT-0) ;; attributed worlds &amp; prose (CC BY 4.0)</div>
+                    <div class="identity-handle author-handle">@lastnpcalex.agency</div>
+                    <div class="identity-tagline author-tagline">open code (MIT-0) ;; attributed worlds &amp; prose (CC BY 4.0)</div>
                 </div>
             </div>
-            <div class="author-bio has-prose">
+            <div class="identity-bio author-bio has-prose">
                 <p>Original website code, visualizers, and tooling are dedicated without attribution requirements under <strong>MIT-0</strong>. All original worldbuilding, maps, lore, 3D schematics, fiction, and site prose are shared under <strong>CC BY 4.0</strong>.</p>
             </div>
         </section>
 
-        <section class="links-section" aria-labelledby="summary-heading">
+        <section class="vessel hub-links-vessel links-section" aria-labelledby="summary-heading">
             <div class="section-header">
                 <h2 id="summary-heading">// SUMMARY</h2>
                 <div class="section-line"></div>
             </div>
-            <div class="links-grid">
+            <div class="links-grid links-grid--home">
                 <a class="link-card" href="#code">
                     <div class="link-card-content">
                         <span class="link-icon" aria-hidden="true">{ }</span>
@@ -106,16 +108,15 @@
             </div>
         </section>
 
-        <section class="license-section" id="code" aria-labelledby="code-heading">
+        <section class="vessel license-section author-card" id="code" aria-labelledby="code-heading">
             <div class="section-header">
                 <h2 id="code-heading">// WEBSITE CODE (MIT-0)</h2>
                 <div class="section-line"></div>
             </div>
-            <div class="author-card">
-                <div class="post-content license-prose">
-                    <p>Original software, HTML, CSS, JavaScript, GLSL shader additions, Cloudflare Worker routes, and build scripts authored by <strong>A.N. Alex (lastnpcalex)</strong> for <code>lastnpcalex.agency</code> are licensed under the <strong>MIT No Attribution (<code>MIT-0</code>)</strong> license.</p>
-                    <p>This applies only to original code in this website repository. Upstream components and third-party libraries retain their own licenses listed below.</p>
-                    <pre class="license-text-block"><code>MIT No Attribution
+            <div class="post-content license-prose">
+                <p>Original software, HTML, CSS, JavaScript, GLSL shader additions, Cloudflare Worker routes, and build scripts authored by <strong>A.N. Alex (lastnpcalex)</strong> for <code>lastnpcalex.agency</code> are licensed under the <strong>MIT No Attribution (<code>MIT-0</code>)</strong> license.</p>
+                <p>This applies only to original code in this website repository. Upstream components and third-party libraries retain their own licenses listed below.</p>
+                <pre class="license-text-block"><code>MIT No Attribution
 
 Copyright 2026 A.N. Alex (lastnpcalex)
 
@@ -133,62 +134,58 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.</code></pre>
-                </div>
             </div>
         </section>
 
-        <section class="license-section" id="worldbuilding" aria-labelledby="worldbuilding-heading">
+        <section class="vessel license-section author-card" id="worldbuilding" aria-labelledby="worldbuilding-heading">
             <div class="section-header">
                 <h2 id="worldbuilding-heading">// WORLDBUILDING &amp; PROSE (CC BY 4.0)</h2>
                 <div class="section-line"></div>
             </div>
-            <div class="author-card">
-                <div class="post-content license-prose">
-                    <p>All original creative and worldbuilding content published on <code>lastnpcalex.agency</code> is licensed under the <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">Creative Commons Attribution 4.0 International License (CC BY 4.0)</a>.</p>
-                    <h3>Covered Material</h3>
-                    <ul>
-                        <li><strong>EXU maps &amp; astrogation data:</strong> K-Tube routes, system metrics, factions, and landmarks in the Galactic Star Map and Transit Network.</li>
-                        <li><strong>System atlases &amp; artwork:</strong> Ya Ke System Atlas entries, moon lore, and reference sheets.</li>
-                        <li><strong>Vehicles, spacecraft &amp; xeno-ecology:</strong> Ex Astris Umbra ship schematics/models, CHOMP vehicle models and specs, and Xeno Rock lore.</li>
-                        <li><strong>Fiction &amp; transmissions:</strong> Speculative Futures exofiction and website essays/posts.</li>
-                    </ul>
-                    <h3>Attribution &amp; Exclusions</h3>
-                    <ul>
-                        <li><strong>How to attribute:</strong> Credit <strong>A.N. Alex (lastnpcalex.agency)</strong>, link to <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">creativecommons.org/licenses/by/4.0/</a>, and indicate if changes were made.</li>
-                        <li><strong>Novel rights excluded:</strong> Full-book publication and commercial rights to the novel <em>A Mote in Shadow</em> are excluded from this grant and remain reserved by the author.</li>
-                    </ul>
-                </div>
+            <div class="post-content license-prose">
+                <p>All original creative and worldbuilding content published on <code>lastnpcalex.agency</code> is licensed under the <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">Creative Commons Attribution 4.0 International License (CC BY 4.0)</a>.</p>
+                <h3>Covered Material</h3>
+                <ul>
+                    <li><strong>EXU maps &amp; astrogation data:</strong> K-Tube routes, system metrics, factions, and landmarks in the Galactic Star Map and Transit Network.</li>
+                    <li><strong>System atlases &amp; artwork:</strong> Ya Ke System Atlas entries, moon lore, and reference sheets.</li>
+                    <li><strong>Vehicles, spacecraft &amp; xeno-ecology:</strong> Ex Astris Umbra ship schematics/models, CHOMP vehicle models and specs, and Xeno Rock lore.</li>
+                    <li><strong>Fiction &amp; transmissions:</strong> Speculative Futures exofiction and website essays/posts.</li>
+                </ul>
+                <h3>Attribution &amp; Exclusions</h3>
+                <ul>
+                    <li><strong>How to attribute:</strong> Credit <strong>A.N. Alex (lastnpcalex.agency)</strong>, link to <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">creativecommons.org/licenses/by/4.0/</a>, and indicate if changes were made.</li>
+                    <li><strong>Novel rights excluded:</strong> Full-book publication and commercial rights to the novel <em>A Mote in Shadow</em> are excluded from this grant and remain reserved by the author.</li>
+                </ul>
             </div>
         </section>
 
-        <section class="license-section" id="third-party" aria-labelledby="third-party-heading">
+        <section class="vessel license-section author-card" id="third-party" aria-labelledby="third-party-heading">
             <div class="section-header">
                 <h2 id="third-party-heading">// UPSTREAM &amp; THIRD-PARTY NOTICES</h2>
                 <div class="section-line"></div>
             </div>
-            <div class="author-card">
-                <div class="post-content license-prose">
-                    <ul>
-                        <li><strong>Black hole raytracer base:</strong> Upstream files from <a href="https://github.com/oseiskar/black-hole" target="_blank" rel="noopener">oseiskar/black-hole</a> (<code>Copyright (c) 2015 Otto Seiskari</code>) remain under the <strong>MIT License</strong>.</li>
-                        <li><strong>JavaScript libraries (<code>js-libs/</code> &amp; bundled Three.js):</strong> Three.js, jQuery, Detector.js, OrbitControls.js, stats.js, mustache.js, and ShaderLoader.js are licensed under the <strong>MIT License</strong>; <code>dat.GUI</code> is licensed under the <strong>Apache License 2.0</strong>.</li>
-                        <li><strong>Vendor reading/math libraries (<code>js/vendor/</code>):</strong> Marked and Turndown are licensed under the <strong>MIT License</strong>; DOMPurify and MathJax 3.2.2 are shipped under the <strong>Apache License 2.0</strong>.</li>
-                        <li><strong>Fonts:</strong> Bundled Teko, Orbitron, and Share Tech Mono assets are licensed under the <strong>SIL Open Font License 1.1</strong>.</li>
-                        <li><strong>Milky Way texture (<code>img/milkyway.jpg</code>):</strong> From Stellarium, based on Nick Risinger's Photopic Sky Survey under <a href="https://creativecommons.org/licenses/by-nc/2.0/" target="_blank" rel="noopener">CC BY-NC 2.0</a>.</li>
-                    </ul>
-                </div>
+            <div class="post-content license-prose">
+                <ul>
+                    <li><strong>Black hole raytracer base:</strong> Upstream files from <a href="https://github.com/oseiskar/black-hole" target="_blank" rel="noopener">oseiskar/black-hole</a> (<code>Copyright (c) 2015 Otto Seiskari</code>) remain under the <strong>MIT License</strong>.</li>
+                    <li><strong>JavaScript libraries (<code>js-libs/</code> &amp; bundled Three.js):</strong> Three.js, jQuery, Detector.js, OrbitControls.js, stats.js, mustache.js, and ShaderLoader.js are licensed under the <strong>MIT License</strong>; <code>dat.GUI</code> is licensed under the <strong>Apache License 2.0</strong>.</li>
+                    <li><strong>Vendor reading/math libraries (<code>js/vendor/</code>):</strong> Marked and Turndown are licensed under the <strong>MIT License</strong>; DOMPurify and MathJax 3.2.2 are shipped under the <strong>Apache License 2.0</strong>.</li>
+                    <li><strong>Fonts:</strong> Bundled Teko, Orbitron, and Share Tech Mono assets are licensed under the <strong>SIL Open Font License 1.1</strong>.</li>
+                    <li><strong>Milky Way texture (<code>img/milkyway.jpg</code>):</strong> From Stellarium, based on Nick Risinger's Photopic Sky Survey under <a href="https://creativecommons.org/licenses/by-nc/2.0/" target="_blank" rel="noopener">CC BY-NC 2.0</a>.</li>
+                </ul>
             </div>
         </section>
 
-        <footer class="footer author-card footer-card" role="contentinfo">
+        <footer class="vessel footer-vessel footer" role="contentinfo">
             <p>code <a href="/license#code">MIT-0</a> · worldbuilding &amp; prose <a href="/license#worldbuilding">CC BY 4.0</a> · <a href="/license#third-party">third-party notices</a></p>
+            <p class="footer-seed-line">SIGNAL_SEED // <span id="seed-display"></span></p>
         </footer>
     </main>
 
-    <script id="vertex-shader" type="x-shader/x-vertex">
-        void main() {
-            gl_Position = vec4(position, 1.0);
-        }
-    </script>
-    <script data-src="raytracer.glsl" data-name="raytracer" type="x-shader/x-fragment"></script>
+    <button type="button" class="pill-btn show-ui-pill" id="btn-show-ui" hidden aria-label="Show page content">Show UI</button>
+
+    <script src="/js/space-braille-bh.js"></script>
+    <script src="/js/signal-braille.js"></script>
+    <script src="/js/signal-page.js"></script>
+    <script src="/nav-menu.js"></script>
 </body>
 </html>

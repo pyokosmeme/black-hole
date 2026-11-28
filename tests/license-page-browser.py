@@ -172,17 +172,25 @@ def run():
         page.evaluate('window.scrollTo(0, 0)')
 
         page.evaluate("AcidburnMode.setMode('bh')")
-        page.wait_for_function('window.AcidburnBlackhole?.isReady', timeout=30000)
+        page.wait_for_function('document.body.classList.contains("space-mode")')
         settle(page, 400)
-        assert page.locator('#blackhole-container canvas').count() == 1
+        assert page.locator('#space-bh-canvas').count() == 1
         assert page.evaluate("localStorage.getItem('acidburn-mode') === 'bh'")
+        assert page.locator('#btn-low-motion').is_visible() and page.locator('#btn-hide-ui').is_visible()
+        page.locator('#btn-hide-ui').click()
+        settle(page, 150)
+        assert page.evaluate('document.body.classList.contains("ui-hidden")') and page.locator('#btn-show-ui').is_visible()
+        page.keyboard.press('Escape')
+        settle(page, 150)
+        assert not page.evaluate('document.body.classList.contains("ui-hidden")')
         page.screenshot(path=str(SHOTS / 'license-bh-1366.png'))
 
-        # Reload persists BH mode without duplicate canvases
+        # Reload persists BH mode cleanly
         page.reload()
-        page.wait_for_function('window.AcidburnBlackhole?.isReady', timeout=30000)
+        page.wait_for_function('document.body.classList.contains("space-mode")')
         settle(page, 300)
-        assert page.locator('#blackhole-container canvas').count() == 1
+        assert page.locator('#space-bh-canvas').count() == 1
+        assert 'SIGNAL_SEED //' in page.locator('footer.footer').inner_text()
         assert not errors, f'errors in dark/light/bh pass: {errors}'
         ctx.close()
 
@@ -198,8 +206,8 @@ def run():
         attach_error_listeners(page_bh, errors_bh)
         page_bh.add_init_script("localStorage.setItem('acidburn-mode','bh')")
         page_bh.goto('https://site.test/license.html')
-        page_bh.wait_for_function('window.AcidburnBlackhole?.isReady', timeout=30000)
-        assert page_bh.locator('#blackhole-container canvas').count() == 1
+        page_bh.wait_for_function('window.AcidburnMode && document.body.getAttribute("data-low-motion") === "true"')
+        assert page_bh.locator('#braille-well-canvas').count() == 1
         assert not errors_bh, f'errors in first-load BH reduced-motion pass: {errors_bh}'
         ctx_bh.close()
 
@@ -216,7 +224,7 @@ def run():
         )
         page_nowgl.goto('https://site.test/license')
         page_nowgl.wait_for_function('document.body.classList.contains("no-webgl")')
-        assert page_nowgl.locator('#blackhole-container canvas').count() == 0
+        assert page_nowgl.locator('#braille-well-canvas').count() == 1
         assert page_nowgl.locator('#code-heading').is_visible()
         assert not errors_nowgl, f'errors in WebGL fallback pass: {errors_nowgl}'
         ctx_nowgl.close()
