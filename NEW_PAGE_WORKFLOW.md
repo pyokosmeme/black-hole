@@ -21,76 +21,71 @@ Content and novel interactions come afterward. Do not approximate the aesthetic.
 
 | Responsibility | Source to inspect and reuse |
 | --- | --- |
-| Fonts, tokens, panels, buttons, header, responsive width | `css/acidburn.css` |
+| Canonical Signal shell & build sync (fonts, header, canvases, scripts) | `scripts/sync-signal-shell.mjs`, `tests/signal-shell.test.mjs` |
+| Tokens, panels, buttons, Signal header, responsive width | `css/acidburn.css`, `css/signal-reader.css` |
 | Standalone interactive page shell | `yake.html` |
 | Map window: viewport, corner HUD overlays, closable panes | `css/map-window.css`, `js/map-window.js` (see their header comments) |
 | Labels on a moving 3D scene | `js/scene-label-layout.js` (`createTracker`) |
-| Content-hub markup and `PAGE_CONFIG` | `maps.html`, `index.html`, `js/acidburn-author.js` |
-| Shared display modes and toggle | `js/acidburn-mode.js` |
-| Real black-hole background and dependencies | `js/acidburn-blackhole.js`, `js/acidburn-galaxy.js`, `yake.html` |
+| Content-hub markup and `PAGE_CONFIG` | `maps.html`, `index.html`, `js/signal-hub.js` |
+| Standalone Signal mode & Orbit/Braille background controller | `js/signal-page.js`, `js/space-braille-bh.js`, `js/signal-braille.js` |
 | Dropdown navigation | `nav-menu.js`, `pagelayout.json` |
 | Transmission workflow | `TRANSMISSIONS.md`, relevant section's config and Markdown index |
 | Routing, assets, publication | `wrangler.json`, `_worker.js`, `.assetsignore` |
 
 These are references, not permission to clone whole applications. In particular,
 do not copy Ya Ke's world data, camera controls, or full-viewport layout into an
-ordinary reading page. Legacy files and device-detection comments can be stale:
-the current mode implementation uses `bh`, `dark`, and `light`, not the older
-FULL/LITE/AUTO UI described in historical material.
+ordinary reading page. Legacy files (`js/acidburn-mode.js`,
+`js/acidburn-blackhole.js`, `#blackhole-container`, `.static-bg`,
+`raytracer.glsl`) are deprecated: every public page in `pagelayout.json` plus
+`admin.html` must stay synced to the Signal shell (`space-light` default, Light/Dark
+polarity, and Low motion toggle).
 
 Before implementation, briefly state: page type, reused shell/components, and
 what requires new page-specific CSS. Ask only about choices that materially affect
 the result; do not make the user reconfirm that they want the real shared theme.
 
-## 2. Build the shared shell first
+## 2. Build the shared shell via `scripts/sync-signal-shell.mjs`
 
-- Load `css/acidburn.css` before the page-specific sheet.
-- Reuse the current Google Fonts declaration from the reference page. Body and
-  ordinary controls inherit Share Tech Mono; shared heading classes use Orbitron.
-  Special reading/code styles have their own shared assignments. Do not globally
-  replace these with a vaguely similar monospace or sci-fi font.
-- Include the accessible skip link and its target, `.static-bg`,
-  `#blackhole-container`, `.header-bar`, `#nav-menu`, `.header-content-wrapper`,
-  `.header-brand`, and `main.main-content` with real page-specific metadata.
-- Let `.main-content` own normal width, centering, and header clearance. Its
-  current 900px maximum includes padding: do not invent a wider near-match.
-- Use existing `.author-card`, `.section-header`, `.section-line`,
-  `.author-info`, `.author-bio`, `.post-date`, `.link-card`, and `.acidburn-button`
-  where appropriate. Preserve semantic HTML: real buttons for actions, links for
-  navigation, meaningful headings and accessible names.
-- Load `nav-menu.js` and the shared mode scripts, rather than drawing replacement
-  menu or theme controls. Do not hard-code a permanent `bh-mode`/`dark-mode` body.
-- For a content hub, keep `PAGE_CONFIG` before the content engine and preserve
-  the engine's required element IDs. For transmissions, use the existing Markdown
-  workflow rather than manually recreating cards or post HTML.
+Never hand-copy header HTML, background canvases, or mode scripts into drift.
+- Register the new page in `SIGNAL_PAGES` inside `scripts/sync-signal-shell.mjs`
+  (`kind: 'hub' | 'standalone'`, `bodyClass`, `headerSub`, `headerLeaf`,
+  `scriptsPlacement`).
+- Place the four shell slot markers in your HTML (`<!-- @signal-shell:styles -->`,
+  `<!-- @signal-shell:chrome -->`, `<!-- @signal-shell:show-ui -->`,
+  `<!-- @signal-shell:scripts -->`) and run:
+  `node scripts/sync-signal-shell.mjs`
+- Keep `<body class="signal-hub ..." ...>` and load page-specific CSS *after* the
+  `styles` slot (`css/acidburn.css` + `css/signal-reader.css`).
+- Reuse the synced `.header-bar.signal-header`, `#nav-menu`, breadcrumb links,
+  `Low motion` (`Calm` on mobile), `Dark` / `Light`, `Hide UI` (`Hide`), and
+  `#btn-show-ui`. Do not draw replacement menus or mode switches, and do not
+  hard-code a static-only dark class.
+- Let `.main-content` (or `.map-window-shell` / `.study-main`) own width,
+  centering, and header clearance (`--site-header-h`). Use `.vessel` or
+  `.author-card`, `.section-header`, `.section-line`, `.pill-btn` /
+  `.acidburn-button` where appropriate, with semantic headings and buttons.
+- For a content hub, keep `PAGE_CONFIG` before `signal-hub.js` and preserve the
+  engine's required element IDs. For transmissions, use the Markdown workflow.
 
 **Gate:** render the shell with a small amount of real content before adding
-complex interactions. Check it next to an existing page. The shared fonts, header,
-panel framing, mode toggle, and content edges must already match.
+complex interactions. Check it next to an existing page and run
+`node --test tests/signal-shell.test.mjs`.
 
-## 3. Wire the real background, not a substitute
+## 3. Wire the real Orbit / Braille background, not a substitute
 
-The black hole is a renderer, not a CSS gradient or an empty container. Follow the
-current dependency ordering in `yake.html`: bundled Three.js and its supporting
-libraries, `three-js-monkey-patch.js`, galaxy script, shared mode script, then
-black-hole script. Keep the `vertex-shader` block and the `data-name="raytracer"`
-fragment-shader declaration referencing `raytracer.glsl`. Inspect the source when
-choosing dependencies; do not upgrade or duplicate Three.js incidentally.
-
-- The renderer must be able to initialize when the page first opens in BH mode
-  **and** when the user switches from Dark/Light to BH later.
-- Do not copy an old conditional loader that permanently skips dependencies on
-  mobile or static-mode startup and leaves the BH toggle nonfunctional.
-- Keep the static fallback and useful content when WebGL is unavailable.
-- If the page has its own 3D scene, keep its renderer separate from the background
-  renderer. Each should have exactly one canvas; disabling the background must
-  not disable the page's actual functionality.
-- Use shared mode behavior and respect reduced-motion needs in new animations.
-  Do not add moving dots, decorative particles, or other unsolicited effects.
-- For nested URLs, inspect all relative paths, including shader/texture requests
-  and the mode-icon paths. `nav-menu.js` supports `window.NAV_CONFIG_PATH`; set an
-  appropriate path before loading it. Changing HTML stylesheet paths alone is
-  not sufficient. Test both direct loading and refresh at the actual route.
+The shared background renders via `#braille-well-canvas` (spacetime ripple
+isolines) and `#space-bh-canvas` (Orbit Light/Dark Braille Black Hole), driven
+by `scripts/sync-signal-shell.mjs` (`space-braille-bh.js`, `signal-braille.js`,
+and `signal-hub.js` or `signal-page.js`).
+- Keep WebGL2 Orbit BH active in normal motion (`space-light` default / `space`
+  dark) and Braille isolines / reduced-motion static fallback in `Low motion`.
+- If the page has its own 3D/WebGL scene (`xeno-rock`, `yake`, `galaxy`,
+  `ship-viewer`, `vehicle-viewer`, `neon-black-hole`), keep its viewport canvas
+  inside `<main>` separate from the fixed background canvases and listen to
+  `acidburn-mode-change` if scene lighting responds to Dark/Light mode.
+- Nested routes still resolve `/css/*`, `/js/*`, `/pagelayout.json`, and `/img/`
+  Cleanly; keep `window.NAV_CONFIG_PATH` supported for `nav-menu.js`. Test both
+  direct loading and browser refresh on the clean route.
 
 ## 4. Add only the unique page behavior
 

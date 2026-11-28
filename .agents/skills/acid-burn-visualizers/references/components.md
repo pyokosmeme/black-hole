@@ -6,29 +6,31 @@ repository root.
 
 | Responsibility | Implementation to inspect |
 | --- | --- |
-| Palette, spacing, typography, modes, panels, buttons | `css/acidburn.css` |
-| Ordinary site/content hub shell | `maps.html`, `index.html` |
-| Interactive map shell | `yake.html`, the specific target visualizer HTML |
+| Canonical shell sync & invariant check | `scripts/sync-signal-shell.mjs`, `tests/signal-shell.test.mjs` |
+| Palette, spacing, typography, modes, panels, buttons | `css/acidburn.css`, `css/signal-reader.css` |
+| Ordinary site/content hub shell | `maps.html`, `index.html`, `js/signal-hub.js` |
+| Interactive map shell | `yake.html`, `xeno-rock.html`, or target visualizer HTML |
 | Window geometry and panes | `css/map-window.css`, `js/map-window.js` |
 | Scene labels and collision handling | `js/scene-label-layout.js` |
-| Mode state and toggles | `js/acidburn-mode.js` |
-| Shared BH background lifecycle | `js/acidburn-blackhole.js` |
+| Mode state, Orbit BH & Braille background lifecycle | `js/signal-page.js`, `js/space-braille-bh.js`, `js/signal-braille.js` |
 | Shared navigation | `nav-menu.js`, `pagelayout.json` |
 | Speculative map links | `maps/config.json` |
 
-Body and controls inherit Share Tech Mono; shared headings use Orbitron. Reuse
-the live font declaration and tokens such as `--cyan`, `--purple`, `--space-*`
-and `--text-*`. Colors alone do not reproduce the theme. Preserve the shared
-striped borders, heading treatment, mode colors, focus states, and panel framing
-by using `.author-card`, `.section-header`, `.section-line`, `.acidburn-button`,
-and `.acidburn-field` as appropriate. Page CSS handles scene layout and genuinely
-unique content, not global replacements of these components.
+Body and controls inherit Share Tech Mono / JetBrains Mono; shared headings use
+Orbitron. Reuse the live font declaration, `@signal-shell:*` slots via
+`scripts/sync-signal-shell.mjs`, and tokens such as `--cyan`, `--purple`,
+`--space-*`, and `--text-*`. Preserve the shared striped borders, heading
+treatment, mode colors, focus states, and panel framing by using `.vessel` or
+`.author-card`, `.section-header`, `.section-line`, `.pill-btn`,
+`.acidburn-button`, and `.acidburn-field` as appropriate. Page CSS handles scene
+layout and genuinely unique content, not global replacements of these components.
 
-The shared shell includes the skip link, `.static-bg`, `#blackhole-container`,
-`.header-bar`, `#nav-menu`, `.header-content-wrapper`, `.header-brand`, and
-`main.main-content`. Keep the current shared width/header clearance; do not
-rebuild a visually similar header or mode switch. Resolve imports relative to
-the actual page route, including nested shader, image, and navigation paths.
+The shared shell is stamped and enforced by `scripts/sync-signal-shell.mjs` and
+includes the skip link, `#braille-well-canvas`, `#space-bh-canvas`,
+`.header-bar.signal-header`, `#nav-menu`, clickable breadcrumb links in
+`.header-content-wrapper`, `.header-actions` (`Low motion`, `Dark` / `Light`,
+`Hide UI`), `#btn-show-ui`, and Signal scripts. Keep the current shared
+width/header clearance; do not rebuild a visually similar header or mode switch.
 
 Map windows use `.author-card.map-window[data-map-window]`, a
 `.section-header.window-toolbar`, `.window-actions`, `[data-window-expand]`,

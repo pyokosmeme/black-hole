@@ -25,11 +25,13 @@
   <title>Spacecraft View · Exography</title>
   <meta name="description" content="Ex Astris Umbra ships, at true scale.">
   <link rel="icon" href="img/favicon.ico">
+  <!-- @signal-shell:styles -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Orbitron:wght@400;500;700;900&family=Share+Tech+Mono&family=Source+Serif+4:ital,opsz,wght@0,8..60,400..700;1,8..60,400..600&family=Space+Mono:ital,wght@0,400;0,700;1,400&family=VT323&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/acidburn.css">
   <link rel="stylesheet" href="/css/signal-reader.css">
+  <!-- /signal-shell:styles -->
   <link rel="stylesheet" href="css/map-window.css?v=10">
   <link rel="stylesheet" href="css/ship-viewer.css?v=4">
   <script defer src="js/map-window.js?v=10"></script>
@@ -38,18 +40,27 @@
   <script defer src="js/ship-renderer.js?v=13"></script>
   <script defer src="js/ship-viewer.js?v=21"></script>
   <script defer src="js-libs/three.min.js"></script>
+  <!-- @signal-shell:scripts -->
   <script defer src="/js/space-braille-bh.js"></script>
   <script defer src="/js/signal-braille.js"></script>
   <script defer src="/js/signal-page.js"></script>
   <script defer src="/nav-menu.js"></script>
+  <!-- /signal-shell:scripts -->
 </head>
 <body class="signal-hub ship-viewer" data-theme="space-light" data-low-motion="false" data-border="og-frame" data-field="braille" data-core="bh" data-motion="calm" data-ink="slop-loom">
-  <a class="skip-link" href="#main">Skip to schematic</a>
+  <!-- @signal-shell:chrome -->
+  <a href="#main" class="skip-link">Skip to schematic</a>
   <canvas id="braille-well-canvas" aria-hidden="true"></canvas>
   <canvas id="space-bh-canvas" aria-hidden="true"></canvas>
   <header class="header-bar signal-header" role="banner">
     <div id="nav-menu"></div>
-    <div class="header-content-wrapper"><a href="/" class="header-brand">lastnpcalex.agency</a><span class="brand-slash" aria-hidden="true">/</span><a href="/maps" class="brand-sub brand-link">exography</a><span class="brand-slash" aria-hidden="true">/</span><span class="brand-sub brand-leaf">spacecraft</span></div>
+    <div class="header-content-wrapper">
+      <a href="/" class="header-brand" id="header-brand">lastnpcalex.agency</a>
+      <span class="brand-slash" aria-hidden="true">/</span>
+      <a href="/maps" class="brand-sub brand-link" id="header-sub">exography</a>
+      <span class="brand-slash" aria-hidden="true">/</span>
+      <span class="brand-sub brand-leaf" id="header-leaf">spacecraft</span>
+    </div>
     <div class="header-actions">
       <button type="button" class="pill-btn" id="btn-low-motion" aria-pressed="false" title="Switch to Low Motion (static isolines)">
         <span class="btn-desktop-label">Low motion</span><span class="btn-mobile-label">Calm</span>
@@ -62,6 +73,7 @@
       </button>
     </div>
   </header>
+  <!-- /signal-shell:chrome -->
   <main id="main" class="main-content map-window-shell">
     <section class="author-card map-window" data-map-window aria-labelledby="chart-title">
       <div class="section-header window-toolbar"><h2 id="chart-title">SPACECRAFT VIEW</h2><div class="section-line"></div><div class="window-actions" role="group" aria-label="Window controls">
@@ -127,7 +139,9 @@
     </section>
     <noscript>This interactive schematic needs JavaScript.</noscript>
   </main>
+  <!-- @signal-shell:show-ui -->
   <button type="button" class="pill-btn show-ui-pill" id="btn-show-ui" hidden aria-label="Show page content">Show UI</button>
+  <!-- /signal-shell:show-ui -->
 
 </body>
 </html>

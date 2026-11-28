@@ -16,11 +16,11 @@ versions can change. Read data sources as well as rendering code before editing.
 
 ## Scene ownership
 
-The shared BH background and a visualizer's scene are different renderers. Keep
-exactly one canvas per intended scene. A viewer can disable the shared background
-with the existing `data-disable-bh-background` body attribute without changing
-the user's stored mode or disabling its own scene. Inspect `js/acidburn-mode.js`
-and `js/acidburn-blackhole.js` for current lifecycle behavior.
+The shared Orbit/Braille background (`#braille-well-canvas`, `#space-bh-canvas`
+via `js/signal-page.js` and `js/space-braille-bh.js`) and a visualizer's own
+viewport scene are separate renderers. Keep the Signal shell canvases synced via
+`scripts/sync-signal-shell.mjs` and respond to `acidburn-mode-change` for any
+page-level Light/Dark scene or HUD adjustments.
 
 Preserve bundled renderer versions and dependency order. Reuse current resize,
 pause, visibility, pointer-capture and cleanup paths. Controls and 3D labels
