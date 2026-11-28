@@ -1,17 +1,11 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <title>hard SF transmissions from A.N. Alex</title>
     <meta charset="utf-8">
+    <title>hard SF transmissions from A.N. Alex</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    
-    <!-- ═══════════════════════════════════════════════════════════════
-         META TAGS
-         ═══════════════════════════════════════════════════════════════ -->
     <meta name="description" content="hard SF transmissions from A.N. Alex ;; A Mote in Shadow. physics as constraint. humanity as nodes pulsing in the dark, transmitting into the UNKNOWN.">
     <meta name="author" content="Author NPC Alex">
-
-    <!-- Open Graph -->
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="lastnpcalex.agency">
     <meta property="og:title" content="lastnpcalex.agency">
@@ -22,421 +16,257 @@
     <meta property="og:image:height" content="630">
     <meta property="og:image:alt" content="Retro-futuristic space scene with black hole and neon grid">
     <meta property="og:locale" content="en_US">
-
-    <!-- Theme -->
-    <meta name="theme-color" content="#0a0a1a">
+    <meta name="theme-color" content="#07060d">
     <meta name="msapplication-TileColor" content="#bf00ff">
 
-    <!-- Favicon -->
-    <link rel="icon" href="img/favicon.ico" sizes="any">
-    <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
-    <link rel="icon" type="image/png" sizes="16x16" href="img/favicon-16.png">
-    <link rel="apple-touch-icon" sizes="180x180" href="img/apple-touch-icon.png">
-
-    <!-- RSS autodiscovery -->
+    <link rel="icon" href="/img/favicon.ico" sizes="any">
+    <link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
+    <link rel="icon" type="image/png" sizes="16x16" href="/img/favicon-16.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="/img/apple-touch-icon.png">
     <link rel="alternate" type="application/rss+xml" title="lastnpcalex — transmissions" href="/feed.xml">
 
-    <!-- ═══════════════════════════════════════════════════════════════
-         FONTS
-         ═══════════════════════════════════════════════════════════════ -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;700;900&family=Share+Tech+Mono&family=Space+Mono:ital,wght@0,400;0,700;1,400&family=VT323&display=swap" rel="stylesheet">
-    
-    <!-- ═══════════════════════════════════════════════════════════════
-         STYLES
-         ═══════════════════════════════════════════════════════════════ -->
-    <link rel="stylesheet" href="css/acidburn.css">
-    <link rel="stylesheet" href="css/futures-reading.css">
-    
-    <!-- ═══════════════════════════════════════════════════════════════
-         WEBGL DEPENDENCIES (loaded conditionally by acidburn-mode.js)
-         Only load if not in lite mode
-         ═══════════════════════════════════════════════════════════════ -->
-    <script>
-        // Quick check before loading heavy scripts
-        (function() {
-            var mode = localStorage.getItem('acidburn-mode') || 'auto';
-            var isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth < 768;
-            var reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-            
-            // Skip WebGL deps if definitely in lite mode
-            if (mode === 'lite' || (mode === 'auto' && (isMobile || reducedMotion))) {
-                document.documentElement.classList.add('skip-webgl');
-                console.log('[ACIDBURN] Skipping WebGL dependencies (lite mode detected)');
-            }
-        })();
-    </script>
-    <script>
-     window.PAGE_CONFIG = {
-      configPath: 'author/config.json',  // path to config.json
-      contentDir: 'author/',              // base path for content files
-      titleSuffix: 'hard SF transmissions from A.N. Alex',  // appended to page title
-      section: 'author',
-      subscriptionTopic: 'blog'
-     };
-     </script>
-     <script src="js/acidburn-author.js"></script>
-    <!-- WebGL scripts - only loaded if not skipping -->
-    <script>
-        if (!document.documentElement.classList.contains('skip-webgl')) {
-            document.write('<script src="js-libs/jquery-2.1.4.min.js"><\/script>');
-            document.write('<script src="js-libs/three.min.js"><\/script>');
-            document.write('<script src="js-libs/OrbitControls.js"><\/script>');
-            document.write('<script src="js-libs/Detector.js"><\/script>');
-            document.write('<script src="js-libs/stats.min.js"><\/script>');
-            document.write('<script src="js-libs/ShaderLoader.min.js"><\/script>');
-            document.write('<script src="js-libs/mustache.min.js"><\/script>');
-            document.write('<script src="js-libs/dat.gui.min.js"><\/script>');
-            document.write('<script src="three-js-monkey-patch.js"><\/script>');
-            document.write('<script src="js/acidburn-galaxy.js"><\/script>');
-        }
-    </script>
-    
-    <!-- Marked.js for markdown rendering -->
-    <script src="/js/vendor/marked-18.0.11.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Orbitron:wght@400;500;700;900&family=Share+Tech+Mono&family=Source+Serif+4:ital,opsz,wght@0,8..60,400..700;1,8..60,400..600&family=Space+Mono:ital,wght@0,400;0,700;1,400&family=VT323&display=swap" rel="stylesheet">
 
-    <!-- MathJax: renders LaTeX in transmissions. Posts are injected after
-         load, so acidburn-author.js calls MathJax.typesetPromise() once the
-         markdown is in the DOM; MathJax's own on-load pass is the fallback. -->
+    <link rel="stylesheet" href="/css/acidburn.css">
+    <link rel="stylesheet" href="/css/signal-reader.css">
+
+    <script>
+      window.PAGE_CONFIG = {
+      configPath: 'author/config.json',
+      contentDir: 'author/',
+      titleSuffix: 'hard SF transmissions from A.N. Alex',
+      stubBasePath: '/p',
+      section: 'author',
+      headerSub: 'signal',
+      collectionLabel: 'transmissions',
+      subscriptionTopic: 'blog'
+      };
+    </script>
+    <script src="/js/vendor/marked-18.0.11.js"></script>
     <script>
       window.MathJax = {
         tex: {
           inlineMath: [['\\(', '\\)']],
           displayMath: [['\\[', '\\]']]
-        }
+        },
+        svg: { fontCache: 'none' }
       };
     </script>
-    <script id="MathJax-script" async src="/js/vendor/mathjax-3.2.2/tex-chtml.js"></script>
+    <script id="MathJax-script" async src="/js/vendor/mathjax-3.2.2/tex-svg.js"></script>
 </head>
-<body>
-    <!-- Skip to main content (accessibility) -->
-    <a href="#main" class="skip-link">Skip to main content</a>
-    
-    <!-- Static Background (lite mode fallback) -->
-    <div class="static-bg" aria-hidden="true"></div>
-    
-    <!-- Black hole container - simulation renders here -->
-    <div id="blackhole-container" aria-hidden="true"></div>
+<body class="signal-hub" data-theme="space" data-low-motion="false" data-border="og-frame" data-field="braille" data-core="bh" data-motion="calm" data-ink="slop-loom" data-reader-surface="loom-dark" data-reader-font="serif" data-reader-size="md" data-reader-measure="standard" data-reader-isolines="calm">
+  <a href="#main" class="skip-link">Skip to main content</a>
 
-    <!-- Original black hole UI elements (hidden by CSS) -->
-    <div id="hint-text" class="hidden-phone initially-hidden"></div>
-    <div class="info"><div id="loader">Loading...</div></div>
-    <div class="link-bar"></div>
+  <!-- Live spacetime-ripple isoline field & Orbit Dark/Light black hole WebGL2 canvas -->
+  <canvas id="braille-well-canvas" aria-hidden="true"></canvas>
+  <canvas id="space-bh-canvas" aria-hidden="true"></canvas>
 
-    <!-- ═══════════════════════════════════════════════════════════════
-         HEADER
-         ═══════════════════════════════════════════════════════════════ -->
-    <header class="header-bar" role="banner">
-        <div class="header-texture" aria-hidden="true"></div>
-        <div class="header-noise" aria-hidden="true"></div>
-        <div class="header-shimmer" aria-hidden="true"></div>
+  <header class="header-bar signal-header" role="banner">
+    <div id="nav-menu"></div>
+    <div class="header-content-wrapper">
+      <a href="/" class="header-brand" id="header-brand">lastnpcalex.agency</a>
+      <span class="brand-slash" aria-hidden="true">/</span>
+      <span class="brand-sub" id="header-sub">signal</span>
+    </div>
 
-        
+    <div class="header-actions">
+      <button type="button" class="pill-btn landing-only-btn" id="btn-reader" title="Open latest transmission in Reader Mode">Reader</button>
+      <button type="button" class="pill-btn landing-only-btn" id="btn-low-motion" aria-pressed="false" title="Switch to Low Motion (calm StudioBraille isolines)">
+        <span class="btn-desktop-label">Low motion</span><span class="btn-mobile-label">Calm</span>
+      </button>
+      <button type="button" class="pill-btn reader-only-btn" id="reader-back-btn" title="Return to index">
+        <span aria-hidden="true">&#x2190;</span><span class="btn-full-label"> index</span>
+      </button>
+      <button type="button" class="pill-btn reader-only-btn" id="reader-outline-btn" aria-expanded="false" aria-controls="reader-drawer" title="Outline and transmissions (O)">
+        <span class="btn-desktop-label">Outline</span><span class="btn-mobile-label">TOC</span>
+      </button>
+      <button type="button" class="pill-btn reader-only-btn" id="reader-prefs-btn" aria-expanded="false" aria-controls="reader-prefs" title="Reading display settings">Aa</button>
+      <button type="button" class="pill-btn reader-only-btn" id="reader-share-btn" title="Copy link to this transmission">
+        <span class="btn-desktop-label">Copy link</span><span class="btn-mobile-label">Share</span>
+      </button>
+      <button type="button" class="pill-btn" id="btn-theme" aria-pressed="false" title="Switch between Dark and Light">
+        <span id="theme-label">Light</span>
+      </button>
+      <button type="button" class="pill-btn landing-only-btn" id="btn-tuning" aria-expanded="false" aria-controls="tuning-drawer" title="Show or hide visual tuning">Tune</button>
+    </div>
+    <div class="reader-progress-track" aria-hidden="true"><div class="reader-progress-fill" id="reader-progress-fill"></div></div>
+  </header>
 
-        <div id="nav-menu"></div>
+  <aside class="tuning-drawer" id="tuning-drawer" aria-label="Visual display controls" hidden>
+    <div class="tuning-inner">
+      <div class="tune-group" role="group" aria-label="Color theme">
+        <span class="tune-label">Mode</span>
+        <button type="button" class="tune-btn" data-tune-theme="space" aria-pressed="true">Orbit Dark</button>
+        <button type="button" class="tune-btn" data-tune-theme="space-light" aria-pressed="false">Orbit Light</button>
+        <button type="button" class="tune-btn" data-tune-theme="dark" aria-pressed="false">Low Motion Dark</button>
+        <button type="button" class="tune-btn" data-tune-theme="light" aria-pressed="false">Low Motion Light</button>
+      </div>
+      <div class="tune-group" role="group" aria-label="OG border style">
+        <span class="tune-label">Border</span>
+        <button type="button" class="tune-btn" data-tune-border="og-frame" aria-pressed="true">Full Frame</button>
+        <button type="button" class="tune-btn" data-tune-border="og-crown" aria-pressed="false">Header + Crown</button>
+      </div>
+      <div class="tune-group" role="group" aria-label="Spacetime medium">
+        <span class="tune-label">Medium</span>
+        <button type="button" class="tune-btn" data-tune-field="braille" aria-pressed="true">Braille</button>
+        <button type="button" class="tune-btn" data-tune-field="vector" aria-pressed="false">Smooth</button>
+      </div>
+      <div class="tune-group" role="group" aria-label="Braille ink palette">
+        <span class="tune-label">Ink</span>
+        <button type="button" class="tune-btn" data-tune-ink="slop-loom" aria-pressed="true">Violet&#x2013;Cyan</button>
+        <button type="button" class="tune-btn" data-tune-ink="cobalt-cyan" aria-pressed="false">Cobalt&#x2013;Cyan</button>
+        <button type="button" class="tune-btn" data-tune-ink="cobalt-violet" aria-pressed="false">Cobalt&#x2013;Orchid</button>
+      </div>
+      <div class="tune-group" role="group" aria-label="Motion">
+        <span class="tune-label">Motion</span>
+        <button type="button" class="tune-btn" data-tune-motion="calm" aria-pressed="true">Normal</button>
+        <button type="button" class="tune-btn" data-tune-motion="low" aria-pressed="false">Low Motion</button>
+        <button type="button" class="tune-btn" data-tune-motion="active" aria-pressed="false">Active</button>
+        <button type="button" class="tune-btn" data-tune-motion="paused" aria-pressed="false">Pause</button>
+      </div>
+    </div>
+  </aside>
 
-        <div class="header-content-wrapper">
-            <a href="#" class="header-brand" id="header-brand" onclick="showIndex(); return false;">LOADING</a>
-            <span class="header-post-title" id="header-post-title"></span>
+  <aside class="reader-popover reader-drawer" id="reader-drawer" aria-label="Outline and transmissions" hidden>
+    <div class="reader-popover-head">
+      <div class="reader-tab-group" role="tablist" aria-label="Reader drawer views">
+        <button type="button" class="tune-btn" id="drawer-tab-outline" data-drawer-tab="outline" role="tab" aria-selected="true" aria-pressed="true">Outline</button>
+        <button type="button" class="tune-btn" id="drawer-tab-posts" data-drawer-tab="posts" role="tab" aria-selected="false" aria-pressed="false">Transmissions</button>
+      </div>
+      <div class="reader-popover-meta">
+        <span class="reader-pct-label" id="reader-pct-label">0%</span>
+        <button type="button" class="pill-btn reader-close-icon" id="reader-drawer-close" aria-label="Close outline">&#x00D7;</button>
+      </div>
+    </div>
+    <div class="reader-drawer-panel" id="reader-toc-panel" role="tabpanel" aria-labelledby="drawer-tab-outline">
+      <ol class="reader-toc-list" id="reader-toc-list"></ol>
+    </div>
+    <div class="reader-drawer-panel" id="reader-posts-panel" role="tabpanel" aria-labelledby="drawer-tab-posts" hidden>
+      <div class="reader-posts-list" id="reader-posts-list"></div>
+    </div>
+  </aside>
+
+  <aside class="reader-popover reader-prefs" id="reader-prefs" aria-label="Reading display settings" hidden>
+    <div class="reader-popover-head">
+      <span class="tune-label">Display</span>
+      <button type="button" class="pill-btn reader-close-icon" id="reader-prefs-close" aria-label="Close display settings">&#x00D7;</button>
+    </div>
+    <div class="reader-prefs-grid">
+      <div class="tune-group" role="group" aria-label="Reader surface">
+        <span class="tune-label">Surface</span>
+        <button type="button" class="tune-btn" data-rpref-surface="loom-dark" aria-pressed="true">Slop Loom</button>
+        <button type="button" class="tune-btn" data-rpref-surface="warm-dark" aria-pressed="false">Warm Ink</button>
+        <button type="button" class="tune-btn" data-rpref-surface="cobalt-light" aria-pressed="false">Light Cobalt</button>
+        <button type="button" class="tune-btn" data-rpref-surface="warm-light" aria-pressed="false">Warm Paper</button>
+      </div>
+      <div class="tune-group" role="group" aria-label="Body typeface">
+        <span class="tune-label">Type</span>
+        <button type="button" class="tune-btn" data-rpref-font="serif" aria-pressed="true">Serif</button>
+        <button type="button" class="tune-btn" data-rpref-font="mono" aria-pressed="false">Mono</button>
+      </div>
+      <div class="tune-group" role="group" aria-label="Text size">
+        <span class="tune-label">Size</span>
+        <button type="button" class="tune-btn" data-rpref-size="sm" aria-pressed="false">S</button>
+        <button type="button" class="tune-btn" data-rpref-size="md" aria-pressed="true">M</button>
+        <button type="button" class="tune-btn" data-rpref-size="lg" aria-pressed="false">L</button>
+      </div>
+      <div class="tune-group" role="group" aria-label="Line measure">
+        <span class="tune-label">Measure</span>
+        <button type="button" class="tune-btn" data-rpref-measure="narrow" aria-pressed="false">Narrow</button>
+        <button type="button" class="tune-btn" data-rpref-measure="standard" aria-pressed="true">Standard</button>
+        <button type="button" class="tune-btn" data-rpref-measure="wide" aria-pressed="false">Wide</button>
+      </div>
+      <div class="tune-group" role="group" aria-label="Reader Braille background">
+        <span class="tune-label">Background</span>
+        <button type="button" class="tune-btn" data-rpref-isolines="calm" aria-pressed="true">Extra Calm</button>
+        <button type="button" class="tune-btn" data-rpref-isolines="still" aria-pressed="false">Still</button>
+        <button type="button" class="tune-btn" data-rpref-isolines="off" aria-pressed="false">Off</button>
+      </div>
+    </div>
+  </aside>
+
+  <div id="route-toast" class="route-toast" role="status" aria-live="polite" hidden></div>
+
+  <main id="main" class="study-main" role="main">
+    <div id="index-view" class="index-view">
+      <div class="well-aperture" aria-hidden="true"></div>
+
+      <section class="vessel identity-vessel author-card" aria-label="Signal identity">
+        <div class="identity-row">
+          <div class="hex-seal author-avatar" id="author-avatar-box">
+            <img id="author-avatar-img" class="hex-photo" alt="">
+            <canvas id="avatar-spinner" class="hex-canvas" aria-hidden="true"></canvas>
+            <span id="author-avatar" class="sr-only">&#x25EC;</span>
+          </div>
+          <div class="identity-text author-info">
+            <h1 id="author-name">Loading...</h1>
+            <div class="identity-handle" id="author-handle">@lastnpcalex.agency</div>
+            <div class="identity-tagline" id="author-tagline">...</div>
+          </div>
         </div>
-
-        
-    </header>
-    <!-- ═══════════════════════════════════════════════════════════════
-         MAIN CONTENT
-         ═══════════════════════════════════════════════════════════════ -->
-    <main id="main" class="main-content" role="main">
-        
-        <!-- Index View -->
-        <div class="index-view" id="index-view">
-            
-            <!-- Author Card -->
-            <section class="author-card">
-                <div class="author-header">
-                    <div class="author-avatar">
-                        <span id="author-avatar">◬</span>
-                    </div>
-                    <div class="author-info">
-                        <h1 id="author-name">Loading...</h1>
-                        <div class="author-handle" id="author-handle">@...</div>
-                        <div class="author-tagline" id="author-tagline">...</div>
-                    </div>
-                </div>
-                <div class="author-bio" id="author-bio">
-                    <p>Loading signal...</p>
-                </div>
-            </section>
-
-            <!-- Links Section -->
-            <section class="links-section">
-                <div class="section-header">
-                    <h2>// NODES</h2>
-                    <div class="section-line"></div>
-                </div>
-                <div class="links-grid" id="links-grid"></div>
-            </section>
-
-            <!-- Posts Section -->
-            <section class="posts-section">
-                <div class="section-header">
-                    <h2>// TRANSMISSIONS</h2>
-                    <div class="section-line"></div>
-                </div>
-                <div id="tag-filter">
-                    <a class="section-feed-btn" href="/feed.xml" title="RSS feed — transmissions" target="_blank" rel="noopener">
-                        <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="6.18" cy="17.82" r="2.18"/><path d="M4 4.44v2.83c7.03 0 12.73 5.7 12.73 12.73h2.83c0-8.59-6.97-15.56-15.56-15.56z"/><path d="M4 10.1v2.83c3.9 0 7.07 3.17 7.07 7.07h2.83c0-5.47-4.43-9.9-9.9-9.9z"/></svg>
-                        RSS
-                    </a>
-                </div>
-                <div id="posts-list"></div>
-            </section>
-            
+        <div class="identity-bio author-bio" id="author-bio">
+          <p>Loading signal...</p>
         </div>
+        <div class="contact-inline" id="contact-inline" aria-label="Contact links"></div>
+      </section>
 
-        <!-- Post View -->
-        <article class="post-view" id="post-view">
-            <button class="post-close-btn" onclick="showIndex()" title="Close transmission">✕ CLOSE</button>
-            <button class="post-subscribe-btn" id="post-subscribe-btn" type="button" title="Subscribe to transmissions">◈ SUBSCRIBE</button>
-            <button class="post-share-btn" id="post-share-btn" title="Copy shareable link">⎘ COPY LINK</button>
-            <div class="post-view-meta">
-                <div class="post-view-title" id="post-view-title"></div>
-                <div class="post-view-date" id="post-view-date"></div>
-                <div class="post-view-tags" id="post-view-tags"></div>
-            </div>
-            <div class="post-content" id="post-content"></div>
-            <div id="post-comments-host"></div>
-        </article>
+      <nav class="quick-strip" id="quick-strip" aria-label="Worlds and direct channels" hidden></nav>
 
-        <!-- Footer -->
-        <footer class="footer" role="contentinfo">
-            <p>code <a href="/license#code">MIT-0</a> · worldbuilding &amp; prose <a href="/license#worldbuilding">CC BY 4.0</a> · <a href="/license">license &amp; notices</a></p>
-        </footer>
-        
-        
-    </main>
+      <section class="vessel hub-links-vessel links-section" id="hub-links-vessel" aria-labelledby="links-heading" hidden>
+        <div class="section-header">
+          <h2 id="links-heading">// NODES</h2>
+          <div class="section-line"></div>
+        </div>
+        <div class="links-grid" id="links-grid"></div>
+      </section>
 
-    <!-- ═══════════════════════════════════════════════════════════════
-         BLACK HOLE SHADERS
-         ═══════════════════════════════════════════════════════════════ -->
-    <script id="vertex-shader" type="x-shader/x-vertex">
-        void main() {
-            gl_Position = vec4(position, 1.0);
-        }
-    </script>
-    <script data-src="raytracer.glsl" data-name="raytracer" type="x-shader/x-fragment"></script>
+      <section class="vessel tx-vessel posts-section" id="tx-vessel" aria-labelledby="tx-heading">
+        <div class="tx-head">
+          <h2 id="tx-heading">transmissions</h2>
+          <div class="tx-filters" id="tag-filter">
+            <a class="tx-chip tx-rss section-feed-btn" href="/feed.xml" title="lastnpcalex — transmissions" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="6.18" cy="17.82" r="2.18"/><path d="M4 4.44v2.83c7.03 0 12.73 5.7 12.73 12.73h2.83c0-8.59-6.97-15.56-15.56-15.56z"/><path d="M4 10.1v2.83c3.9 0 7.07 3.17 7.07 7.07h2.83c0-5.47-4.43-9.9-9.9-9.9z"/></svg><span>RSS</span></a>
+          </div>
+        </div>
+        <div class="tx-list" id="posts-list"></div>
+      </section>
+    </div>
 
-    <!-- ═══════════════════════════════════════════════════════════════
-         APPLICATION SCRIPTS
-         ═══════════════════════════════════════════════════════════════ -->
-    
-    <!-- Mode Toggle (FULL/LITE/AUTO) -->
-    <script src="js/acidburn-mode.js"></script>
-    
-    <!-- Black Hole Renderer (only runs if not in lite mode) -->
-    <script src="js/acidburn-blackhole.js"></script>
-    
-    <!-- Author Content System -->
-    <script src="js/acidburn-author.js"></script>
-    
-    <!-- Navigation Menu (optional) -->
-    <script src="nav-menu.js"></script>
+    <article class="reader-article post-view" id="post-view" aria-label="Transmission reader" hidden>
+      <header class="reader-head post-view-meta">
+        <div class="reader-meta">
+          <span class="reader-collection" id="post-view-collection"></span>
+          <span class="reader-date" id="post-view-date"></span>
+          <span class="reader-readtime" id="post-view-readtime"></span>
+          <div class="reader-tags" id="post-view-tags"></div>
+        </div>
+        <h1 class="reader-title" id="post-view-title"></h1>
+      </header>
+      <div class="post-content" id="post-content"></div>
+      <nav class="reader-pager" id="reader-pager" aria-label="Adjacent transmissions"></nav>
+      <div id="post-comments-host"></div>
+      <footer class="reader-footer" aria-label="Transmission actions">
+        <button type="button" class="pill-btn" id="post-close-btn">&#x2190; back to transmissions</button>
+        <div class="reader-footer-right">
+          <button type="button" class="pill-btn" id="post-subscribe-btn">subscribe</button>
+          <button type="button" class="pill-btn" id="post-share-btn">copy link</button>
+        </div>
+      </footer>
+    </article>
 
-    <!-- Transmission Comments (ATproto, OAuth, collapsed footer) -->
-    <script type="module">
-      import { mount as mountComments } from './js/transmission-comments.js';
+    <footer class="footer" role="contentinfo">
+      <p>code <a href="/license#code">MIT-0</a> · worldbuilding &amp; prose <a href="/license#worldbuilding">CC BY 4.0</a> · <a href="/license">license &amp; notices</a></p>
+      <p style="margin-top: 6px; font-size: 0.7rem; opacity: 0.45;">SIGNAL_SEED // <span id="seed-display"></span></p>
+    </footer>
+  </main>
 
-      const SITE_DID = 'did:plc:ccxl3ictrlvtrrgh5swvvg47';
-      window.__TRANSMISSION_COMMENTS = { mountComments, SITE_DID };
-    </script>
+  <button type="button" class="pill-btn reader-return-pill" id="reader-return-pill" hidden>&#x21A9; back to text</button>
 
-    <script>
-    // Post view chrome: title bar + mode toggle + comments widget.
-    // NOTE: handleHashChange() inside acidburn-author.js calls the LOCAL
-    // loadPost, not window.AcidburnAuthor.loadPost. So we can't rely on
-    // patching loadPost alone — we use a hashchange listener + DOM observer.
-    (function() {
-        const check = setInterval(() => {
-            if (!window.AcidburnAuthor) return;
-            clearInterval(check);
-
-            const origLoadPost = window.AcidburnAuthor.loadPost;
-            const origShowIndex = window.showIndex;
-
-            function setTitle(slug) {
-                const el = document.getElementById('post-view-title');
-                if (!el) return;
-                if (!slug) { el.textContent = ''; return; }
-                const posts = window.AcidburnAuthor.getPosts() || [];
-                const post = posts.find(p => p.slug === slug);
-                if (post && post.title) {
-                    el.textContent = post.title.toUpperCase();
-                    return;
-                }
-                // Posts index not loaded yet — show slug as fallback, then
-                // retry until the index resolves the real title.
-                el.textContent = slug.toUpperCase();
-                const start = Date.now();
-                const retry = setInterval(() => {
-                    if (window.location.hash.replace('#post/', '') !== slug) {
-                        clearInterval(retry);
-                        return;
-                    }
-                    const p = (window.AcidburnAuthor.getPosts() || []).find(x => x.slug === slug);
-                    if (p && p.title) {
-                        el.textContent = p.title.toUpperCase();
-                        clearInterval(retry);
-                    } else if (Date.now() - start > 10000) {
-                        clearInterval(retry);
-                    }
-                }, 100);
-            }
-
-            async function mountWidget(slug) {
-                if (!slug) return;
-                const tc = window.__TRANSMISSION_COMMENTS;
-                if (!tc) return;
-                const host = document.getElementById('post-comments-host');
-                if (!host || host._txMounted) return;
-                host._txMounted = true;
-                host.innerHTML = '';
-                const el = document.createElement('div');
-                host.appendChild(el);
-                await tc.mountComments(el, { slug, authorDid: tc.SITE_DID });
-            }
-
-            function getSlugFromHash() {
-                const h = window.location.hash;
-                if (h.startsWith('#post/')) return h.replace('#post/', '');
-                return null;
-            }
-
-            // Patch public API for programmatic calls (e.g. post card clicks)
-            window.AcidburnAuthor.loadPost = async function(slug) {
-                await origLoadPost(slug);
-                setTitle(slug);
-                if (window.AcidburnMode) window.AcidburnMode.setMode(window.AcidburnMode.getMode());
-                mountWidget(slug);
-            };
-            window.showIndex = function() {
-                origShowIndex();
-                setTitle(null);
-                if (window.AcidburnMode) window.AcidburnMode.setMode(window.AcidburnMode.getMode());
-                const host = document.getElementById('post-comments-host');
-                if (host) { host.innerHTML = ''; host._txMounted = false; }
-            };
-
-            // Hash-change listener for direct-link loads and manual navigation.
-            // This is the reliable path because handleHashChange() bypasses our patch.
-            window.addEventListener('hashchange', () => {
-                const slug = getSlugFromHash();
-                const host = document.getElementById('post-comments-host');
-                if (slug) {
-                    setTitle(slug);
-                    if (host) { host.innerHTML = ''; host._txMounted = false; }
-                    const wc = setInterval(() => {
-                        const pc = document.getElementById('post-content');
-                        const host = document.getElementById('post-comments-host');
-                        if (pc?.innerHTML.trim() && host && !host._txMounted) {
-                            clearInterval(wc);
-                            mountWidget(slug);
-                        }
-                    }, 80);
-                } else {
-                    setTitle(null);
-                    if (host) { host.innerHTML = ''; host._txMounted = false; }
-                }
-            });
-
-            // Handle initial hash on page load (no hashchange event fires for the first load)
-            const hash = window.location.hash;
-            if (hash.startsWith('#post/')) {
-                const slug = hash.replace('#post/', '');
-                const wait = setInterval(() => {
-                    const pc = document.getElementById('post-content');
-                    const host = document.getElementById('post-comments-host');
-                    if (pc?.innerHTML.trim() && host && !host._txMounted) {
-                        clearInterval(wait);
-                        setTitle(slug);
-                        if (window.AcidburnMode) window.AcidburnMode.setMode(window.AcidburnMode.getMode());
-                        mountWidget(slug);
-                    }
-                }, 80);
-            }
-
-            // Copy-link button: copies the shareable /p/<slug> URL
-            const shareBtn = document.getElementById('post-share-btn');
-            if (shareBtn) {
-                shareBtn.addEventListener('click', async () => {
-                    const h = window.location.hash;
-                    if (!h.startsWith('#post/')) return;
-                    const slug = h.replace('#post/', '');
-                    const stubBase = (window.PAGE_CONFIG && window.PAGE_CONFIG.stubBasePath) || '/p';
-                    const url = `${window.location.origin}${stubBase}/${slug}`;
-                    const orig = shareBtn.textContent;
-                    try {
-                        await navigator.clipboard.writeText(url);
-                        shareBtn.textContent = '✓ COPIED';
-                    } catch {
-                        // Fallback for older browsers / insecure contexts
-                        const ta = document.createElement('textarea');
-                        ta.value = url;
-                        document.body.appendChild(ta);
-                        ta.select();
-                        try { document.execCommand('copy'); } catch {}
-                        document.body.removeChild(ta);
-                        shareBtn.textContent = '✓ COPIED';
-                    }
-                    shareBtn.classList.add('copied');
-                    setTimeout(() => {
-                        shareBtn.textContent = orig;
-                        shareBtn.classList.remove('copied');
-                    }, 1600);
-                });
-            }
-
-            // Tag filter — wait until posts are loaded
-            const tagCheck = setInterval(() => {
-                const posts = window.AcidburnAuthor.getPosts();
-                if (!posts.length) return;
-                clearInterval(tagCheck);
-
-                const filterEl = document.getElementById('tag-filter');
-                if (!filterEl) return;
-
-                const seen = new Set();
-                const tags = [];
-                posts.forEach(p => (p.tags || []).forEach(t => {
-                    if (!seen.has(t)) { seen.add(t); tags.push(t); }
-                }));
-                if (!tags.length) return;
-
-                function applyFilter(tag) {
-                    filterEl.querySelectorAll('.tag-filter-btn').forEach(btn => {
-                        btn.classList.toggle('active', btn.dataset.tag === (tag || ''));
-                    });
-                    document.querySelectorAll('#posts-list .post-card').forEach(card => {
-                        const post = posts.find(p => p.slug === card.dataset.slug);
-                        const match = !tag || (post && (post.tags || []).includes(tag));
-                        card.style.display = match ? '' : 'none';
-                    });
-                }
-
-                filterEl.insertAdjacentHTML('beforeend',
-                    `<button class="tag-filter-btn active" data-tag="">ALL</button>` +
-                    tags.map(t => `<button class="tag-filter-btn" data-tag="${t}">#${t}</button>`).join(''));
-
-                filterEl.addEventListener('click', e => {
-                    if (e.target.closest('.section-feed-btn')) return;
-                    const btn = e.target.closest('.tag-filter-btn');
-                    if (!btn) return;
-                    applyFilter(btn.dataset.tag || null);
-                });
-            }, 50);
-        }, 50);
-    })();
-    </script>
-
-    <script src="js/subscriptions.js"></script>
+  <script src="/js/space-braille-bh.js"></script>
+  <script src="/js/signal-braille.js"></script>
+  <script src="/js/signal-hub.js"></script>
+  <script src="/nav-menu.js"></script>
+  <script src="/js/subscriptions.js"></script>
 </body>
 </html>

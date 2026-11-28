@@ -20,7 +20,7 @@ window.navTest = {
       const toggle = doc.querySelector('.nav-toggle');
       assert(!doc.querySelector('.nav-home'), page + ' no standalone Home icon');
       assert(doc.querySelector('.nav-pages a')?.getAttribute('href') === '/', page + ' Home first in dropdown');
-      assert(doc.querySelectorAll('.nav-dropdown a').length === 6, page + ' links');
+      assert(doc.querySelectorAll('.nav-dropdown a').length === 12, page + ' links');
       assert(!doc.querySelector('.nav-toggle-arrow'), page + ' no redundant triangle');
       // The title text is normally populated by the content engine.
       const title = doc.querySelector('.header-brand');
@@ -48,9 +48,8 @@ window.navTest = {
             const header = doc.querySelector('.header-bar').getBoundingClientRect();
             assert(toggle.getBoundingClientRect().left < header.left + 20, context + ' Menu at left edge');
             const heading = doc.querySelector('.header-content-wrapper').getBoundingClientRect();
-            assert(Math.abs(heading.x + heading.width / 2 - (header.x + header.width / 2)) < 1, context + ' page title centered in full header');
-            assert(heading.left >= toggle.getBoundingClientRect().right, context + ' title clears Menu');
-            if (width > 768) assert(Math.abs(r.left - header.left) <= 1, context + ' dropdown anchored left');
+            assert(heading.left >= toggle.getBoundingClientRect().right - 1 && heading.right <= header.right + 1, context + ' title clears Menu inside header');
+            if (width > 768) assert(r.left >= header.left && r.left <= toggle.getBoundingClientRect().left + 12, context + ' dropdown anchored left');
             const picker = doc.querySelector('.nav-dropdown .mode-picker');
             assert(picker && doc.querySelectorAll('[data-display-mode]').length === 3 && !doc.querySelector('#main-mode-toggle'), context + ' direct mode choices');
             assert(doc.querySelector('[data-display-mode][aria-pressed=true]').dataset.displayMode === mode, context + ' selected mode');

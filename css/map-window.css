@@ -10,7 +10,7 @@
  *             same title bar and a close button (right-docked on wide screens,
  *             a bottom sheet on phones). */
 .map-window-shell,.map-window,.window-toolbar,.window-actions,.map-viewport,.map-hud,.map-pane { transition-property:background-color,border-color,box-shadow; }
-.map-window-shell { --window-gap:clamp(12px,2vmin,24px); height:100vh; height:100dvh; display:flex; flex-direction:column; padding-top:calc(50px + var(--window-gap)); padding-bottom:calc(var(--window-gap) + env(safe-area-inset-bottom,0px)); }
+.map-window-shell { --window-gap:clamp(12px,2vmin,24px); height:100vh; height:100dvh; display:flex; flex-direction:column; padding-top:calc(var(--site-header-h,53px) + var(--window-gap)); padding-bottom:calc(var(--window-gap) + env(safe-area-inset-bottom,0px)); }
 .map-window { padding:0; margin-bottom:0; min-height:0; flex:1; display:flex; flex-direction:column; transition-property:background-color,border-color,box-shadow; }
 .window-toolbar { flex:none; padding:var(--space-sm); margin-bottom:0; gap:var(--space-sm); }
 .window-toolbar h2 { min-width:0; overflow-wrap:anywhere; }
@@ -23,13 +23,16 @@
 .map-window .acidburn-button:focus-visible,.map-pane .acidburn-button:focus-visible { outline:2px solid var(--cyan); outline-offset:2px; }
 .map-window .acidburn-button[aria-pressed=true],.map-window .acidburn-button[aria-expanded=true] { background:rgba(0,255,255,.12); border-color:var(--cyan); color:#fff; }
 body.map-window-expanded { overflow:hidden; }
-body.map-window-expanded .main-content { z-index:2000; }
-.map-window.is-expanded { position:fixed; z-index:2000; inset:var(--window-gap,12px); bottom:calc(var(--window-gap,12px) + env(safe-area-inset-bottom,0px)); margin:0; isolation:isolate; background:#12121a; }
+body.map-window-expanded .main-content { z-index:900; }
+.map-window.is-expanded { position:fixed; z-index:900; top:var(--site-header-h,53px); left:0; right:0; bottom:0; padding-bottom:env(safe-area-inset-bottom,0px); margin:0; isolation:isolate; border-top-width:0; background:var(--void,#07060d); }
+.map-window.is-expanded::before { display:none; }
+body.neon-standalone .map-window.is-expanded { top:0; z-index:2000; border-top-width:3px; }
+body.neon-standalone .map-window.is-expanded::before { display:block; }
 /* A translucent normal panel belongs over the site background. An expanded
- * application window should read as its own surface, not reveal the header
- * stripes through its toolbar. */
-body.bh-mode .map-window.is-expanded { background:rgba(5,5,15,.98); }
-body.light-mode .map-window.is-expanded { background:#fdfaf5; }
+ * application window should read as its own edge-to-edge surface directly
+ * beneath the fixed site header. */
+body.bh-mode .map-window.is-expanded { background:rgba(7,6,13,.98); }
+body.light-mode .map-window.is-expanded { background:var(--panel,#f8fbff); }
 
 /* ── Viewport: the map is always dark space, in every display mode. ───────── */
 .map-viewport { --hud-inset:var(--space-sm); --pane-w:min(340px,calc(100% - 2 * var(--hud-inset))); position:relative; flex:1 1 0; min-height:0; overflow:hidden; isolation:isolate; background:#05050f; color:#fff; }
@@ -59,12 +62,12 @@ body.bh-mode .map-viewport { background:rgba(5,5,15,.6); }
 /* Light mode: the map stays dark space, so overlay controls keep an opaque
  * light plate matching the light panels and panes, and pressed states use
  * the light theme's ink rather than white. */
-body.light-mode .map-window .acidburn-button[aria-pressed=true],body.light-mode .map-window .acidburn-button[aria-expanded=true] { background:rgba(191,0,255,.1); border-color:var(--purple); color:#1a1816; }
-body.light-mode .map-hud .acidburn-button { background:rgba(253,250,245,.94); }
-body.light-mode .map-hud .acidburn-button:hover { background:#f1e9f6; }
-body.light-mode .map-hud .acidburn-button[aria-pressed=true],body.light-mode .map-hud .acidburn-button[aria-expanded=true] { background:#efdcf7; }
-body.light-mode .map-picker select { color:#4a1868; border-color:rgba(74,24,104,.3); background:linear-gradient(45deg,transparent 50%,#4a1868 50%) no-repeat calc(100% - 16px) 50% / 5px 5px, linear-gradient(135deg,#4a1868 50%,transparent 50%) no-repeat calc(100% - 11px) 50% / 5px 5px, rgba(253,250,245,.94); }
-body.light-mode .map-picker select option { background:#fdfaf5; color:#2e2a26; }
+body.light-mode .map-window .acidburn-button[aria-pressed=true],body.light-mode .map-window .acidburn-button[aria-expanded=true] { background:rgba(29,78,216,.12); border-color:var(--accent-alt,#1d4ed8); color:var(--text-heading,#0b1630); }
+body.light-mode .map-hud .acidburn-button { background:rgba(247,250,255,.94); }
+body.light-mode .map-hud .acidburn-button:hover { background:#e8f2fe; }
+body.light-mode .map-hud .acidburn-button[aria-pressed=true],body.light-mode .map-hud .acidburn-button[aria-expanded=true] { background:#dbeafe; }
+body.light-mode .map-picker select { color:#0b1630; border-color:rgba(29,78,216,.34); background:linear-gradient(45deg,transparent 50%,#1d4ed8 50%) no-repeat calc(100% - 16px) 50% / 5px 5px, linear-gradient(135deg,#1d4ed8 50%,transparent 50%) no-repeat calc(100% - 11px) 50% / 5px 5px, rgba(247,250,255,.95); }
+body.light-mode .map-picker select option { background:#f8fbff; color:#16233d; }
 /* A pane tall enough to reach the bottom corner pushes the controls beside
  * it; the hint steps aside rather than running underneath them. */
 .map-viewport.pane-reaches-bottom .map-hud-br { right:calc(var(--pane-w) + 2 * var(--hud-inset)); }
@@ -81,7 +84,7 @@ button.map-label { cursor:pointer; }
 /* ── Panes: secondary windows over the map ─────────────────────────────────── */
 .author-card.map-pane { position:absolute; z-index:8; top:calc(var(--hud-inset) + var(--hud-top,0px)); right:var(--hud-inset); width:var(--pane-w); max-height:calc(100% - 2 * var(--hud-inset) - var(--hud-top,0px)); padding:0; margin:0; display:flex; flex-direction:column; box-shadow:0 14px 36px rgba(0,0,0,.6); }
 .author-card.map-pane[hidden] { display:none; }
-body.bh-mode .author-card.map-pane,body.dark-mode .author-card.map-pane { background:rgba(12,12,22,.95); }
+body.bh-mode .author-card.map-pane,body.dark-mode .author-card.map-pane { background:rgba(14,10,26,.95); }
 .map-pane .window-toolbar { padding:var(--space-xs) var(--space-xs) var(--space-xs) var(--space-sm); }
 .map-pane .window-toolbar h2 { font-size:var(--text-xs); letter-spacing:.2em; text-transform:uppercase; }
 .map-pane .window-actions .acidburn-button { width:40px; height:40px; }
@@ -95,7 +98,7 @@ body.bh-mode .author-card.map-pane,body.dark-mode .author-card.map-pane { backgr
   .map-viewport.pane-reaches-bottom .map-hud-br { max-width:calc(100% - var(--pane-w) - 3 * var(--hud-inset)); }
 }
 @media(max-width:600px) {
-  .map-window-shell { padding-top:calc(44px + var(--window-gap)); }
+  .map-window-shell { padding-top:calc(var(--site-header-h,47px) + var(--window-gap)); }
   .window-toolbar .section-line { display:none; }
   .map-viewport { --hud-inset:6px; }
 }

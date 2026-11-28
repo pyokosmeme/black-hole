@@ -59,6 +59,9 @@ GEOMETRY = '''() => {
   return {
     w: innerWidth, h: innerHeight,
     sw: document.documentElement.scrollWidth, sh: document.documentElement.scrollHeight,
+    header: R(document.querySelector('.header-bar')),
+    expanded: document.querySelector('[data-map-window]').classList.contains('is-expanded'),
+    navToggleHit: hit(document.querySelector('#nav-menu .nav-toggle')),
     panel: R(document.querySelector('[data-map-window]')), view: R(vp),
     actions: [...document.querySelectorAll('.map-window > .window-toolbar .window-actions > :is(a, button)')].map(e => ({name: name(e), hit: hit(e), ...R(e)})),
     huds: [...vp.querySelectorAll(':scope > .map-hud')].filter(shown).map(e => ({name: e.className, ...R(e)})),
@@ -80,7 +83,12 @@ def check(page, where):
     ctx = (where, g['w'], g['h'])
     assert g['sw'] <= g['w'] + 1 and g['sh'] <= g['h'] + 1, (ctx, 'document overflow', g['sw'], g['sh'])
     p = g['panel']
-    assert p['x'] >= 8 and p['r'] <= g['w'] - 8 and p['b'] <= g['h'] - 8, (ctx, 'window outside viewport', p)
+    h = g['header']
+    if g['expanded']:
+        assert abs(p['x']) <= 1 and abs(p['r'] - g['w']) <= 1 and abs(p['b'] - g['h']) <= 1 and abs(p['y'] - h['b']) <= 1, (ctx, 'expanded window not edge-to-edge below header', p, h)
+        assert g['navToggleHit'], (ctx, 'header menu blocked when expanded')
+    else:
+        assert p['x'] >= 8 and p['r'] <= g['w'] - 8 and p['b'] <= g['h'] - 8 and p['y'] >= h['b'] + 8, (ctx, 'window outside viewport', p, h)
     for a in g['actions']:
         assert a['hit'] and a['w'] >= 44 and a['h'] >= 44, (ctx, 'window control', a)
     for hud in g['huds']:

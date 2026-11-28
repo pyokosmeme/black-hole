@@ -173,9 +173,11 @@
                 });
             }
             slot.appendChild(picker);
+            ensureHeaderActions();
             updateToggleUI();
             return;
         }
+        ensureHeaderActions();
         if (existing) {
             updateToggleUI();
             return;
@@ -215,6 +217,54 @@
 
         updateToggleUI();
     }
+    function ensureHeaderActions() {
+        const header = document.querySelector('.header-bar');
+        if (!header) return;
+        if (header.querySelector('.admin-nav') || header.querySelector('.header-actions:not(#acidburn-header-actions)')) {
+            return;
+        }
+        let actions = header.querySelector('#acidburn-header-actions');
+        if (!actions) {
+            actions = document.createElement('div');
+            actions.id = 'acidburn-header-actions';
+            actions.className = 'header-actions';
+
+            const bhBtn = document.createElement('button');
+            bhBtn.type = 'button';
+            bhBtn.id = 'btn-header-bh';
+            bhBtn.className = 'pill-btn';
+            bhBtn.textContent = 'BH';
+            bhBtn.addEventListener('click', () => {
+                applyMode(currentMode === 'bh' ? lastStaticMode : 'bh');
+            });
+
+            const themeBtn = document.createElement('button');
+            themeBtn.type = 'button';
+            themeBtn.id = 'btn-header-theme';
+            themeBtn.className = 'pill-btn';
+            themeBtn.addEventListener('click', () => {
+                const next = (currentMode === 'light' || (currentMode === 'bh' && lastStaticMode === 'light'))
+                    ? 'dark'
+                    : 'light';
+                lastStaticMode = next;
+                localStorage.setItem('acidburn-static-mode', next);
+                const postView = document.getElementById('post-view');
+                const isReading = !!(postView && postView.classList.contains('active'));
+                if (isReading && currentMode === 'bh') {
+                    applyMode('bh');
+                } else {
+                    applyMode(next);
+                }
+            });
+
+            actions.appendChild(bhBtn);
+            actions.appendChild(themeBtn);
+            header.appendChild(actions);
+        }
+        const h = Math.ceil(header.getBoundingClientRect().height);
+        if (h > 0) document.documentElement.style.setProperty('--site-header-h', `${h}px`);
+    }
+
     function updateToggleUI() {
         const postView = document.getElementById('post-view');
         const isReading = !!(postView && postView.classList.contains('active'));
@@ -241,6 +291,23 @@
         if (legacy) {
             legacy.checked = localStorage.getItem('acidburn-bh-legacy') === 'true';
             legacy.closest('label').hidden = currentMode !== 'bh' || backgroundDisabled;
+        }
+
+        const headerBh = document.getElementById('btn-header-bh');
+        if (headerBh) {
+            headerBh.hidden = backgroundDisabled;
+            headerBh.disabled = isReading;
+            headerBh.setAttribute('aria-pressed', String(!isReading && currentMode === 'bh'));
+            headerBh.title = isReading ? 'BH is paused while reading' : 'Toggle Black Hole background';
+        }
+        const headerTheme = document.getElementById('btn-header-theme');
+        if (headerTheme) {
+            const polarity = displayMode === 'light' ? 'light' : 'dark';
+            const nextPolarity = polarity === 'light' ? 'Dark' : 'Light';
+            headerTheme.textContent = nextPolarity;
+            headerTheme.setAttribute('aria-pressed', String(polarity === 'light'));
+            headerTheme.setAttribute('aria-label', `Switch to ${nextPolarity} mode`);
+            headerTheme.title = `Switch to ${nextPolarity} mode`;
         }
 
         const btn = document.getElementById('main-mode-toggle');

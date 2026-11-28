@@ -52,7 +52,7 @@ def run():
             row['introVisible']=page.locator('#world-pane .card-intro').is_visible()
             assert page.evaluate('({scroll:scrollY,top:document.querySelector(".atlas-scene").getBoundingClientRect().top})')==before_open
             row['openingDoesNotShiftMap']=True
-            assert page.locator('#world-pane').evaluate("e=>getComputedStyle(e).backgroundColor==='rgba(12, 12, 22, 0.95)'")
+            assert page.locator('#world-pane').evaluate("e=>getComputedStyle(e).backgroundColor==='rgba(14, 10, 26, 0.95)'")
             # Continue using real controls, including keyboard activation.
             page.locator('[data-open-view=jin]').click()
             page.wait_for_function("__sceneTest.currentView==='jin'")

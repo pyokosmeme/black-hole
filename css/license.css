@@ -46,50 +46,50 @@
     white-space: pre-wrap;
 }
 
-/* Light mode contrast inside .author-card (#fdfaf5 background) */
+/* Light Cobalt contrast inside .author-card (#f8fbff background) */
 body.light-mode.license-page .license-prose {
-    color: #2e2a26;
+    color: #16233d;
 }
 
 body.light-mode.license-page .license-prose h3 {
-    color: #4a1868;
+    color: #1642a8;
 }
 
 body.light-mode.license-page .license-prose li {
-    color: #2e2a26;
+    color: #16233d;
 }
 
 body.light-mode.license-page .license-prose strong {
-    color: #1a1816;
+    color: #0b1630;
     text-shadow: none;
 }
 
 body.light-mode.license-page .license-prose em {
-    color: #4a4040;
+    color: #33486e;
 }
 
 body.light-mode.license-page .license-prose code {
-    background: rgba(74, 24, 104, 0.08);
-    color: #4a1868;
+    background: rgba(29, 78, 216, 0.08);
+    color: #1e40af;
 }
 
 body.light-mode.license-page .license-prose pre {
-    background: rgba(46, 42, 38, 0.05);
-    border-color: rgba(191, 0, 255, 0.35);
-    color: #2e2a26;
+    background: rgba(229, 238, 250, 0.85);
+    border-color: rgba(29, 78, 216, 0.28);
+    color: #16233d;
 }
 
 body.light-mode.license-page .license-prose pre code {
     background: none;
-    color: #2e2a26;
+    color: #16233d;
 }
 
 body.light-mode.license-page .license-prose a {
-    color: #4a1868;
-    border-bottom-color: #bf00ff;
+    color: #0369a1;
+    border-bottom-color: rgba(3, 105, 161, 0.4);
 }
 
 body.light-mode.license-page .license-prose a:hover {
-    color: #bf00ff;
-    border-bottom-color: #4a1868;
+    color: #1d4ed8;
+    border-bottom-color: #1d4ed8;
 }

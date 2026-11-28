@@ -158,7 +158,7 @@ with sync_playwright() as p:
     assert not page.locator('.map-window').evaluate('e=>e.classList.contains("is-expanded")')
     page.evaluate("AcidburnMode.setMode('light')")
     page.wait_for_timeout(350)
-    assert page.locator('.author-card').first.evaluate('e=>getComputedStyle(e).backgroundColor')=='rgb(253, 250, 245)'
+    assert page.locator('.author-card').first.evaluate('e=>getComputedStyle(e).backgroundColor')=='rgb(248, 251, 255)'
     assert page.locator('#neon-scene canvas').count()==1
     page.screenshot(path=str(SHOTS/'viewer-light.png'))
     page.evaluate("AcidburnMode.setMode('bh')")

@@ -10,7 +10,13 @@
   const button = panel.querySelector('[data-window-expand]');
   const open = [];
   const notify = () => document.dispatchEvent(new CustomEvent('mapwindow:layout'));
+  function syncHeaderOffset() {
+    const header = document.querySelector('.header-bar');
+    const height = header ? Math.ceil(header.getBoundingClientRect().height) : 0;
+    document.documentElement.style.setProperty('--site-header-h', `${height}px`);
+  }
   function setExpanded(expanded) {
+    syncHeaderOffset();
     panel.classList.toggle('is-expanded', expanded);
     document.body.classList.toggle('map-window-expanded', expanded);
     button.setAttribute('aria-pressed', String(expanded));
@@ -47,9 +53,20 @@
     });
   }
   const hudSizes = window.ResizeObserver ? new ResizeObserver(() => { fitHud(); notify(); }) : null;
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { fitHud(); notify(); });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { syncHeaderOffset(); fitHud(); notify(); }).catch(() => {});
   const paneSizes = window.ResizeObserver ? new ResizeObserver(() => { fitPanes(); notify(); }) : null;
-  window.addEventListener('resize', () => { fitHud(); fitPanes(); });
+  const headerBar = document.querySelector('.header-bar');
+  if (headerBar && window.ResizeObserver) {
+    new ResizeObserver(() => { syncHeaderOffset(); fitHud(); fitPanes(); }).observe(headerBar);
+  }
+  syncHeaderOffset();
+  window.addEventListener('resize', () => {
+    syncHeaderOffset();
+    fitHud();
+    fitPanes();
+    requestAnimationFrame(syncHeaderOffset);
+  });
+  document.addEventListener('acidburn-mode-change', syncHeaderOffset);
   function syncPanes() {
     document.querySelectorAll('[data-map-pane]').forEach(pane => {
       if (paneSizes && !pane.dataset.observed) { paneSizes.observe(pane); pane.dataset.observed = '1'; }

@@ -24,8 +24,8 @@
 }
 
 .admin-header.header-bar {
-  width: calc(100% - var(--space-md) * 2);
-  max-width: calc(1500px - var(--space-md) * 2);
+  width: 100%;
+  max-width: none;
 }
 
 .admin-header .header-content-wrapper {

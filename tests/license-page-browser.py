@@ -159,12 +159,12 @@ def run():
         assert toggle.get_attribute('aria-expanded') == 'false'
         assert page.evaluate('document.activeElement.classList.contains("nav-toggle")')
 
-        # Light mode + switch to BH mode + mode persistence across reload
+        # Light Cobalt mode + switch to BH mode + mode persistence across reload
         page.evaluate("AcidburnMode.setMode('light')")
         settle(page, 250)
-        assert page.evaluate("getComputedStyle(document.querySelector('.author-card')).backgroundColor === 'rgb(253, 250, 245)'")
-        assert page.evaluate("getComputedStyle(document.querySelector('#worldbuilding .license-prose li')).color === 'rgb(46, 42, 38)'")
-        assert page.evaluate("getComputedStyle(document.querySelector('#worldbuilding .license-prose h3')).color === 'rgb(74, 24, 104)'")
+        assert page.evaluate("getComputedStyle(document.querySelector('.author-card')).backgroundColor === 'rgb(248, 251, 255)'")
+        assert page.evaluate("getComputedStyle(document.querySelector('#worldbuilding .license-prose li')).color === 'rgb(22, 35, 61)'")
+        assert page.evaluate("getComputedStyle(document.querySelector('#worldbuilding .license-prose h3')).color === 'rgb(22, 66, 168)'")
         page.screenshot(path=str(SHOTS / 'license-light-1366.png'))
         page.locator('#worldbuilding').scroll_into_view_if_needed()
         settle(page, 150)

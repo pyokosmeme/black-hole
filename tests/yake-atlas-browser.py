@@ -91,9 +91,9 @@ def run():
                 return result;
             }""")
             page.evaluate("AcidburnMode.setMode('light')")
-            page.wait_for_function("getComputedStyle(document.querySelector('.atlas-chart')).backgroundColor==='rgb(253, 250, 245)'")
+            page.wait_for_function("getComputedStyle(document.querySelector('.atlas-chart')).backgroundColor==='rgb(248, 251, 255)'")
             page.evaluate("AcidburnMode.setMode('dark')")
-            page.wait_for_function("getComputedStyle(document.querySelector('.atlas-chart')).backgroundColor==='rgb(18, 18, 26)'")
+            page.wait_for_function("getComputedStyle(document.querySelector('.atlas-chart')).backgroundColor==='rgba(14, 10, 26, 0.94)'")
             for world in ['jin', 'shu', 'celosia', 'gullinkambi', 'five']:
                 label = page.locator(f'[data-pick={world}]')
                 if not label.is_visible():
@@ -165,7 +165,7 @@ def run():
             assert page.locator('.scene-label[aria-pressed=true]').count() == 0
             assert overview_angle()
             page.locator('[data-window-expand]').click()
-            page.wait_for_function("!!document.elementFromPoint(innerWidth/2,20)?.closest('.atlas-chart')")
+            page.wait_for_function("(()=>{const c=document.querySelector('.atlas-chart').getBoundingClientRect(),h=document.querySelector('.header-bar').getBoundingClientRect();return Math.abs(c.top-h.bottom)<=1&&Math.abs(c.left)<=1&&Math.abs(c.right-innerWidth)<=1&&Math.abs(c.bottom-innerHeight)<=1&&!!document.elementFromPoint(innerWidth/2,h.bottom+20)?.closest('.atlas-chart');})()")
             page.keyboard.press('Escape')
             assert page.locator('.is-expanded').count() == 0
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), width

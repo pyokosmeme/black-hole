@@ -38,8 +38,16 @@ with sync_playwright() as p:
     page=context.new_page()
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.on('console',lambda m:errors.append(m.text) if m.type=='error' and 'THREE.WebGL' in m.text else None)
-    # Dark/Light startup, then BH. Mobile startup on index used to omit dependencies.
-    for mode,url,width in [('dark','index.html',390),('light','maps.html',800),('dark','futures.html',800),('bh','ams.html',800),('bh','yake.html',800),('bh','ship-viewer.html',800),('bh','galaxy.html',800),('bh','vehicle-viewer.html',800)]:
+    # Dark/Light startup, then BH across legacy-BH map/viewer pages + SpaceBraille/Signal hubs.
+    for url, width in [('index.html',390),('maps.html',800),('futures.html',800),('ams.html',800)]:
+        page.set_viewport_size({'width':width,'height':600})
+        page.goto('https://background.test/'+url)
+        page.evaluate("AcidburnMode.setMode('dark')")
+        assert page.locator('#braille-well-canvas').count()==1
+        page.evaluate("AcidburnMode.setMode('bh')")
+        assert page.locator('#space-bh-canvas').count()==1
+        print('PASS hub Signal background:',url,width,flush=True)
+    for mode,url,width in [('bh','yake.html',800),('bh','ship-viewer.html',800),('bh','galaxy.html',800),('bh','vehicle-viewer.html',800)]:
         page.set_viewport_size({'width':width,'height':600})
         page.goto('https://background.test/'+url)
         page.evaluate('(mode)=>{localStorage.setItem("acidburn-bh-legacy","false");AcidburnMode.setMode(mode);}',mode)

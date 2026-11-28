@@ -47,7 +47,7 @@ def labels_clear(page):
     return result['count']
 
 def bounds(page):
-    assert page.evaluate('''()=>{const r=document.querySelector('[data-map-window]').getBoundingClientRect();return document.documentElement.scrollWidth<=innerWidth+1&&document.documentElement.scrollHeight<=innerHeight+1&&r.bottom<=innerHeight-8&&r.left>=8}''')
+    assert page.evaluate('''()=>{const el=document.querySelector('[data-map-window]'),r=el.getBoundingClientRect(),h=document.querySelector('.header-bar').getBoundingClientRect(),exp=el.classList.contains('is-expanded');return document.documentElement.scrollWidth<=innerWidth+1&&document.documentElement.scrollHeight<=innerHeight+1&&(exp?(Math.abs(r.left)<=1&&Math.abs(r.right-innerWidth)<=1&&Math.abs(r.bottom-innerHeight)<=1&&Math.abs(r.top-h.bottom)<=1):(r.bottom<=innerHeight-8&&r.left>=8&&r.right<=innerWidth-8&&r.top>=h.bottom+8))}''')
     assert page.locator('.map-window > .window-toolbar .window-actions > :is(a,button)').evaluate_all('''es=>es.every(e=>{const r=e.getBoundingClientRect();return r.width>=44&&r.height>=44&&e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})''')
 
 def comparison_clear(page):
