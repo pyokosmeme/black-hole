@@ -215,7 +215,7 @@
             bhBtn.type = 'button';
             bhBtn.id = 'btn-header-bh';
             bhBtn.className = 'pill-btn';
-            bhBtn.textContent = 'BH';
+            bhBtn.innerHTML = '<span class="btn-desktop-label">Low motion</span><span class="btn-mobile-label">Calm</span>';
             bhBtn.addEventListener('click', () => {
                 applyMode(currentMode === 'bh' ? lastStaticMode : 'bh');
             });
@@ -269,10 +269,13 @@
 
         const headerBh = document.getElementById('btn-header-bh');
         if (headerBh) {
+            const isLow = isReading || currentMode !== 'bh';
             headerBh.hidden = backgroundDisabled;
             headerBh.disabled = isReading;
-            headerBh.setAttribute('aria-pressed', String(!isReading && currentMode === 'bh'));
-            headerBh.title = isReading ? 'BH is paused while reading' : 'Toggle Black Hole background';
+            headerBh.setAttribute('aria-pressed', String(isLow));
+            headerBh.title = isReading
+                ? 'Black Hole background is paused while reading'
+                : (isLow ? 'Low Motion active (click to enable Black Hole background)' : 'Switch to Low Motion (static background)');
         }
         const headerTheme = document.getElementById('btn-header-theme');
         if (headerTheme) {

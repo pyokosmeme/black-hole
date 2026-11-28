@@ -9,30 +9,42 @@
   <link rel="icon" href="/img/favicon.ico" sizes="any">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;700;900&family=Share+Tech+Mono&family=Space+Mono:ital,wght@0,400;0,700;1,400&family=VT323&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Orbitron:wght@400;500;700;900&family=Share+Tech+Mono&family=Source+Serif+4:ital,opsz,wght@0,8..60,400..700;1,8..60,400..600&family=Space+Mono:ital,wght@0,400;0,700;1,400&family=VT323&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/acidburn.css">
+  <link rel="stylesheet" href="/css/signal-reader.css">
   <link rel="stylesheet" href="/css/admin.css">
   <script src="/js/vendor/marked-18.0.11.js"></script>
   <script src="/js/vendor/purify-3.4.15.js"></script>
   <script src="/js/vendor/turndown-7.2.0.js"></script>
 </head>
-<body class="lite-mode admin-page">
+<body class="signal-hub admin-page" data-theme="space-light" data-low-motion="false" data-border="og-frame" data-field="braille" data-core="bh" data-motion="calm" data-ink="slop-loom">
   <a href="#admin-main" class="skip-link">Skip to admin workspace</a>
-  <div class="static-bg" aria-hidden="true"></div>
+  <canvas id="braille-well-canvas" aria-hidden="true"></canvas>
+  <canvas id="space-bh-canvas" aria-hidden="true"></canvas>
 
-  <header class="header-bar admin-header" role="banner">
+  <header class="header-bar signal-header admin-header" role="banner">
+    <div id="nav-menu"></div>
     <div class="header-content-wrapper">
-      <a class="header-brand" href="/">lastnpcalex.agency</a>
-      <span class="admin-header-title">// transmission control</span>
+      <a class="header-brand" id="header-brand" href="/">lastnpcalex.agency</a>
+      <span class="brand-slash" aria-hidden="true">/</span>
+      <a class="brand-sub brand-link" id="header-sub" href="/admin">admin</a>
     </div>
-    <nav class="admin-nav" aria-label="Admin navigation">
-      <a class="admin-header-action" href="/">View site</a>
-      <button id="logout-button" type="button" hidden>Log out</button>
-    </nav>
+    <div class="header-actions admin-nav">
+      <button type="button" class="pill-btn" id="btn-low-motion" aria-pressed="false" title="Switch to Low Motion (static isolines)">
+        <span class="btn-desktop-label">Low motion</span><span class="btn-mobile-label">Calm</span>
+      </button>
+      <button type="button" class="pill-btn" id="btn-theme" aria-pressed="true" title="Switch to Dark">
+        <span id="theme-label">Dark</span>
+      </button>
+      <button type="button" class="pill-btn landing-only-btn" id="btn-hide-ui" aria-pressed="false" title="Hide page content to view only the background">
+        <span class="btn-desktop-label">Hide UI</span><span class="btn-mobile-label">Hide</span>
+      </button>
+      <button id="logout-button" class="pill-btn" type="button" hidden>Log out</button>
+    </div>
   </header>
 
   <main id="admin-main" class="main-content admin-main">
-    <section id="auth-panel" class="auth-panel author-card">
+    <section id="auth-panel" class="vessel auth-panel author-card">
       <div class="section-header">
         <h2>// OWNER ACCESS</h2>
         <div class="section-line"></div>
@@ -50,12 +62,12 @@
     </section>
 
     <div id="workspace" hidden>
-      <div class="workspace-meta admin-surface">
+      <div class="workspace-meta vessel admin-surface">
         <p id="admin-identity"></p>
         <p id="email-state">Posts load by section. Maintenance data loads only when requested.</p>
       </div>
 
-      <section class="editor-layout admin-surface" aria-labelledby="editor-title">
+      <section class="editor-layout vessel admin-surface" aria-labelledby="editor-title">
         <aside class="transmission-index">
           <div class="panel-heading section-header">
             <h2 id="editor-title">// TRANSMISSIONS</h2>
@@ -67,7 +79,7 @@
             <select id="section-filter">
               <option value="author">Main page</option>
               <option value="ams">A Mote in Shadow</option>
-              <option value="futures">Speculative futures</option>
+              <option value="futures">Exofiction</option>
               <option value="maps">Exography</option>
             </select>
           </label>
@@ -83,7 +95,7 @@
                 <select name="section" required>
                   <option value="author">Main page transmissions</option>
                   <option value="ams">A Mote in Shadow</option>
-                  <option value="futures">Speculative futures</option>
+                  <option value="futures">Exofiction</option>
                   <option value="maps">Exography</option>
                 </select>
               </label>
@@ -162,7 +174,7 @@
         <p>Automatic signup, unsubscribe, and player-label processing run independently of this page.</p>
         <button id="load-maintenance" type="button">Load maintenance data</button>
         <p id="maintenance-status" class="status" role="status"></p>
-      <section class="subscriber-panel admin-surface" aria-labelledby="subscriber-title">
+      <section class="subscriber-panel vessel admin-surface" aria-labelledby="subscriber-title">
         <div class="panel-heading section-header">
           <h2 id="subscriber-title">// SUBSCRIBERS <span id="subscriber-count">not loaded</span></h2>
           <div class="section-line"></div>
@@ -191,7 +203,7 @@
         </form>
       </section>
 
-      <section class="subscriber-panel admin-surface" aria-labelledby="player-title">
+      <section class="subscriber-panel vessel admin-surface" aria-labelledby="player-title">
         <div class="panel-heading section-header">
           <h2 id="player-title">// PLAYER CHARACTERS <span id="player-count">not loaded</span></h2>
           <div class="section-line"></div>
@@ -204,7 +216,7 @@
           </table>
         </div>
       </section>
-    <section class="subscriber-panel admin-surface" aria-labelledby="labeler-title">
+    <section class="subscriber-panel vessel admin-surface" aria-labelledby="labeler-title">
       <div class="panel-heading section-header">
         <h2 id="labeler-title">// LABELER <span id="label-count">not loaded</span></h2>
         <div class="section-line"></div>
@@ -246,7 +258,7 @@
   </main>
 
   <div id="acid-confirm" class="acid-confirm" hidden>
-    <div class="acid-confirm-box" role="alertdialog" aria-modal="true" aria-labelledby="acid-confirm-msg">
+    <div class="acid-confirm-box vessel" role="alertdialog" aria-modal="true" aria-labelledby="acid-confirm-msg">
       <p class="acid-confirm-title">// CONFIRM</p>
       <p id="acid-confirm-msg" class="acid-confirm-msg"></p>
       <div class="acid-confirm-actions">
@@ -256,6 +268,12 @@
     </div>
   </div>
 
+  <button type="button" class="pill-btn show-ui-pill" id="btn-show-ui" hidden aria-label="Show page content">Show UI</button>
+
+  <script src="/js/space-braille-bh.js"></script>
+  <script src="/js/signal-braille.js"></script>
+  <script src="/js/signal-page.js"></script>
+  <script src="/nav-menu.js"></script>
   <script type="module" src="/js/admin.js"></script>
 </body>
 </html>

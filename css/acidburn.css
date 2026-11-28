@@ -450,6 +450,21 @@ body.light-mode .static-bg {
     vertical-align: middle;
 }
 
+.btn-mobile-label {
+    display: none;
+}
+
+@media (max-width: 480px) {
+    .btn-desktop-label,
+    .btn-full-label {
+        display: none;
+    }
+
+    .btn-mobile-label {
+        display: inline;
+    }
+}
+
 @media (max-width: 560px) {
     .header-content-wrapper {
         gap: 5px;

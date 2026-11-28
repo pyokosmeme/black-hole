@@ -822,7 +822,19 @@
     var nextPrefs = which === 'prefs' && prefs && prefs.hidden;
 
     if (drawer) drawer.hidden = !nextDrawer;
-    if (prefs) prefs.hidden = !nextPrefs;
+    if (prefs) {
+      prefs.hidden = !nextPrefs;
+      if (nextPrefs && prefsBtn && window.innerWidth > 420) {
+        var br = prefsBtn.getBoundingClientRect();
+        var topPx = Math.round(br.bottom + 6);
+        var rightPx = Math.max(12, Math.round(window.innerWidth - br.right));
+        prefs.style.top = topPx + 'px';
+        prefs.style.right = rightPx + 'px';
+      } else {
+        prefs.style.top = '';
+        prefs.style.right = '';
+      }
+    }
     if (outlineBtn) outlineBtn.setAttribute('aria-expanded', nextDrawer ? 'true' : 'false');
     if (prefsBtn) prefsBtn.setAttribute('aria-expanded', nextPrefs ? 'true' : 'false');
     if (nextDrawer) {
