@@ -254,7 +254,14 @@ function renderGate() {
     gateActions.appendChild(el('button', {
       type: 'button',
       class: 'forum-btn forum-btn--primary',
-      onclick: () => Auth.login(me.handle, location.href, { scopeProfile: 'forum' }),
+      onclick: async () => {
+        gateStatus.textContent = 'Opening ATProto authentication…';
+        try {
+          await Auth.login(me.handle, location.href, { scopeProfile: 'forum' });
+        } catch (err) {
+          gateStatus.textContent = err.message;
+        }
+      },
     }, 'Re-authorize with Forum Space'));
   }
   gateActions.appendChild(el('button', {
@@ -1149,27 +1156,51 @@ async function renderModPanel(tab = 'boards') {
     body.innerHTML = '';
 
     const ownerControls = el('div', { class: 'forum-postbit-actions', style: 'margin-bottom:16px;padding-bottom:14px;border-bottom:1px solid var(--stroke-subtle)' });
-    if (!me.hasManageScope) {
-      ownerControls.appendChild(el('button', {
-        type: 'button',
-        class: 'forum-btn forum-btn--primary forum-btn--sm',
-        onclick: () => Auth.login(me.handle, location.href, { scopeProfile: 'owner-manage' }),
-      }, 'Authorize Owner Space Management'));
-    } else {
+    if (!me.lexiconsPublished) {
       ownerControls.appendChild(el('button', {
         type: 'button',
         class: 'forum-btn forum-btn--primary forum-btn--sm',
         onclick: async () => {
-          setBanner('Bootstrapping ATProto Spaces & publishing Lexicons…');
+          setBanner('Publishing Space Lexicons to your PDS…');
           try {
-            await api('/api/admin/spaces/bootstrap', { method: 'POST' });
-            setBanner('Spaces bootstrapped, Lexicons published, and pending memberships synced.', 'ok');
+            await api('/api/admin/spaces/publish-lexicons', { method: 'POST' });
+            me = await api('/api/forum/me');
+            setBanner('Space Lexicons published to your PDS. Next, click Step 2 to authorize Space Management.', 'ok');
             renderModPanel('admins');
           } catch (err) {
             setBanner(err.message, 'error');
           }
         },
-      }, 'Bootstrap Spaces & Publish Lexicons'));
+      }, '1. Publish Space Lexicons'));
+    } else if (!me.hasManageScope) {
+      ownerControls.appendChild(el('button', {
+        type: 'button',
+        class: 'forum-btn forum-btn--primary forum-btn--sm',
+        onclick: async () => {
+          setBanner('Opening ATProto Owner Space authorization…');
+          try {
+            await Auth.login(me.handle, location.href, { scopeProfile: 'owner-manage' });
+          } catch (err) {
+            setBanner(err.message, 'error');
+          }
+        },
+      }, '2. Authorize Owner Space Management'));
+    } else {
+      ownerControls.appendChild(el('button', {
+        type: 'button',
+        class: 'forum-btn forum-btn--primary forum-btn--sm',
+        onclick: async () => {
+          setBanner('Bootstrapping ATProto Spaces & seeding boards…');
+          try {
+            await api('/api/admin/spaces/bootstrap', { method: 'POST' });
+            me = await api('/api/forum/me');
+            setBanner('Spaces bootstrapped, Lexicons verified, and pending memberships synced.', 'ok');
+            renderModPanel('admins');
+          } catch (err) {
+            setBanner(err.message, 'error');
+          }
+        },
+      }, '3. Bootstrap Spaces & Seed Boards'));
     }
     ownerControls.appendChild(el('button', {
       type: 'button',
@@ -1244,7 +1275,11 @@ async function renderRoute() {
   viewerBadgeEl.className = `forum-role-badge${me.role !== 'member' ? ` forum-role-badge--${me.role}` : ''}`;
   modTabEl.hidden = !me.isAdmin;
 
-  if (!me.hasSpaceScope) {
+  if (me.isOwner && !me.lexiconsPublished) {
+    setBanner('Spaces are not initialized yet. Open Mod / Admin → Admins (or click Open Space Bootstrap) to publish Space Lexicons first.');
+  } else if (me.isOwner && !me.spaceInitialized && !me.hasManageScope) {
+    setBanner('Space Lexicons are published. Open Mod / Admin → Admins to authorize Space Management and create the Spaces.');
+  } else if (!me.hasSpaceScope) {
     setBanner('Your ATProto session lacks Forum Space permissions. Posting requires re-authorization (click Profile or Sign out and back in).');
   } else if (me.isOwner && me.pdsSyncPendingCount > 0) {
     setBanner(`${me.pdsSyncPendingCount} admin membership change(s) pending PDS sync. Open Mod / Admin -> Admins to flush.`);
@@ -1295,6 +1330,19 @@ document.querySelectorAll('.forum-tab-btn[data-nav]').forEach(a => {
 window.addEventListener('popstate', renderRoute);
 
 async function boot() {
+  const url = new URL(location.href);
+  const authError = url.searchParams.get('auth_error');
+  let pendingAuthError = '';
+  if (authError) {
+    const hints = {
+      invalid_scope: 'Space declarations could not be resolved yet. Ensure Step 1 (Publish Space Lexicons) completed and DNS _lexicon records have propagated.',
+      access_denied: 'ATProto authorization was canceled.',
+    };
+    pendingAuthError = `Authentication error (${authError})${hints[authError] ? `: ${hints[authError]}` : ''}`;
+    url.searchParams.delete('auth_error');
+    history.replaceState(null, '', url.pathname + url.search + url.hash);
+  }
+
   try {
     me = await api('/api/forum/me');
   } catch (err) {
@@ -1302,6 +1350,10 @@ async function boot() {
     gateStatus.textContent = err.message;
   }
   await renderRoute();
+  if (pendingAuthError) {
+    gateStatus.textContent = pendingAuthError;
+    if (!shellEl.hidden) setBanner(pendingAuthError, 'error');
+  }
 }
 
 boot();

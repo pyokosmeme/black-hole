@@ -54,6 +54,39 @@ import {
 import { hasSpaceScope } from './worker-comments.js';
 
 const PAGE_SIZE = 20;
+const LEXICONS_META_URI = 'meta:lexicons';
+
+async function isLexiconsPublished(env) {
+  const row = await env.DB.prepare(
+    'SELECT 1 AS ok FROM space_state WHERE space_uri IN (?, ?, ?) AND initialized = 1 LIMIT 1',
+  ).bind(LEXICONS_META_URI, commentsSpaceUri(env), forumSpaceUri(env)).first();
+  return Boolean(row?.ok);
+}
+
+async function publishAllSpaceLexicons(env, dpop, session) {
+  const publishedLexicons = [];
+  for (const doc of SPACE_LEXICONS) {
+    const res = await dpop('POST', `${session.pds}/xrpc/com.atproto.repo.putRecord`, {
+      repo: session.did,
+      collection: 'com.atproto.lexicon.schema',
+      rkey: doc.id,
+      record: { $type: 'com.atproto.lexicon.schema', ...doc },
+    });
+    if (!res.ok) {
+      const err = new Error(`Failed publishing lexicon ${doc.id}: ${res.text}`);
+      err.status = 502;
+      throw err;
+    }
+    publishedLexicons.push(doc.id);
+  }
+  const metaPolicy = JSON.stringify({ publishedAt: new Date().toISOString(), count: publishedLexicons.length });
+  await env.DB.prepare(
+    `INSERT INTO space_state (space_uri, space_type, authority_did, skey, policy_json, initialized)
+     VALUES (?, 'meta', ?, 'lexicons', ?, 1)
+     ON CONFLICT(space_uri) DO UPDATE SET policy_json = excluded.policy_json, initialized = 1`,
+  ).bind(LEXICONS_META_URI, getAuthorityDid(env), metaPolicy).run();
+  return publishedLexicons;
+}
 const STARTER_BOARDS = [
   {
     slug: 'announcements',
@@ -354,11 +387,13 @@ export async function handleForumRequest(request, env, ctx) {
       const memberCounts = await env.DB.prepare(
         "SELECT COUNT(*) AS total, SUM(CASE WHEN role = 'admin' THEN 1 ELSE 0 END) AS admins, SUM(CASE WHEN pds_sync_pending = 1 THEN 1 ELSE 0 END) AS pending FROM space_members WHERE space_uri = ? AND can_read = 1",
       ).bind(fSpace).first();
+      const lexiconsPublished = await isLexiconsPublished(env);
       const pendingRevokes = revoked.filter(r => r.pds_sync_pending === 1).length;
       return jsonResponse({
         authorityDid,
         isOwner,
         isAdmin,
+        lexiconsPublished,
         hasManageCommentsScope: hasSpaceScope(session, COMMENTS_SPACE_TYPE, { manage: true }),
         hasManageForumScope: hasSpaceScope(session, FORUM_SPACE_TYPE, { manage: true }),
         commentsSpace: {
@@ -384,6 +419,16 @@ export async function handleForumRequest(request, env, ctx) {
 
     if (!sameOriginMutation(request)) return jsonResponse({ error: 'Origin not allowed' }, 403, request);
 
+    if (pathname === '/api/admin/spaces/publish-lexicons' && request.method === 'POST') {
+      if (!isOwner) return jsonResponse({ error: 'Only the space owner can publish Space Lexicons.' }, 403, request);
+      try {
+        const publishedLexicons = await publishAllSpaceLexicons(env, makeDpop(session), session);
+        return jsonResponse({ ok: true, publishedLexicons }, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message }, err.status || 502, request);
+      }
+    }
+
     if (pathname === '/api/admin/spaces/bootstrap' && request.method === 'POST') {
       if (!isOwner) return jsonResponse({ error: 'Only the space owner can bootstrap ATProto Spaces.' }, 403, request);
       if (!hasSpaceScope(session, COMMENTS_SPACE_TYPE, { manage: true }) ||
@@ -395,18 +440,11 @@ export async function handleForumRequest(request, env, ctx) {
       }
 
       const dpop = makeDpop(session);
-      const publishedLexicons = [];
-      for (const doc of SPACE_LEXICONS) {
-        const res = await dpop('POST', `${session.pds}/xrpc/com.atproto.repo.putRecord`, {
-          repo: session.did,
-          collection: 'com.atproto.lexicon.schema',
-          rkey: doc.id,
-          record: { $type: 'com.atproto.lexicon.schema', ...doc },
-        });
-        if (!res.ok) {
-          return jsonResponse({ error: `Failed publishing lexicon ${doc.id}: ${res.text}` }, 502, request);
-        }
-        publishedLexicons.push(doc.id);
+      let publishedLexicons;
+      try {
+        publishedLexicons = await publishAllSpaceLexicons(env, dpop, session);
+      } catch (err) {
+        return jsonResponse({ error: err.message }, err.status || 502, request);
       }
 
       const ensureCreated = async (spaceType, spaceUri, policy) => {
@@ -513,6 +551,7 @@ export async function handleForumRequest(request, env, ctx) {
   // ── GET /api/forum/me (safe gate status — leaks zero private data when unauthorized) ──
   if (pathname === '/api/forum/me' && request.method === 'GET') {
     const fState = await env.DB.prepare('SELECT initialized FROM space_state WHERE space_uri = ?').bind(fSpace).first();
+    const lexiconsPublished = await isLexiconsPublished(env);
     const session = await getSession(env, request);
     if (!session) {
       return jsonResponse({
@@ -525,6 +564,7 @@ export async function handleForumRequest(request, env, ctx) {
         isAdmin: false,
         spaceUri: fSpace,
         spaceInitialized: Boolean(fState?.initialized),
+        lexiconsPublished,
         hasSpaceScope: false,
         hasManageScope: false,
       }, 200, request);
@@ -543,6 +583,7 @@ export async function handleForumRequest(request, env, ctx) {
         isAdmin: false,
         spaceUri: fSpace,
         spaceInitialized: Boolean(fState?.initialized),
+        lexiconsPublished,
         hasSpaceScope: hasScope,
         hasManageScope: hasManage,
       }, 200, request);
@@ -564,6 +605,7 @@ export async function handleForumRequest(request, env, ctx) {
       isAdmin: gate.isAdmin,
       spaceUri: fSpace,
       spaceInitialized: Boolean(fState?.initialized),
+      lexiconsPublished,
       hasSpaceScope: hasScope,
       hasManageScope: hasManage,
       pdsSyncPendingCount,

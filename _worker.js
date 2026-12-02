@@ -6,6 +6,7 @@ import {
   COMMENTS_SPACE_TYPE,
   FORUM_SPACE_TYPE,
   commentsSpaceUri,
+  forumSpaceUri,
   getAuthorityDid,
   handleConfirmRegistration,
   handleNotifySpaceUpdate,
@@ -215,11 +216,23 @@ function jsonResponse(data, status, request) {
 
 // ── Route handlers ──
 
+async function areSpaceLexiconsReady(env) {
+  if (!env?.DB) return true;
+  try {
+    const row = await env.DB.prepare(
+      "SELECT 1 AS ok FROM space_state WHERE space_uri IN ('meta:lexicons', ?, ?) AND initialized = 1 LIMIT 1",
+    ).bind(commentsSpaceUri(env), forumSpaceUri(env)).first();
+    return Boolean(row?.ok);
+  } catch {
+    return false;
+  }
+}
+
 async function handleLogin(request, env) {
   if (request.method !== 'POST') return jsonResponse({ error: 'Method not allowed' }, 405, request);
   if (!sameOriginMutation(request)) return jsonResponse({ error: 'Origin not allowed' }, 403, request);
   const body = await request.json();
-  const handle = typeof body?.handle === 'string' ? body.handle.trim().toLowerCase() : '';
+  const handle = typeof body?.handle === 'string' ? body.handle.trim().replace(/^@+/, '').toLowerCase() : '';
   if (!handle || handle.length > 253 || !/^[a-z0-9.-]+$/.test(handle)) return jsonResponse({ error: 'Valid handle required' }, 400, request);
   try {
     const { did, pds } = await resolveHandle(handle);
@@ -235,15 +248,30 @@ async function handleLogin(request, env) {
     let scope;
     if (identityUpgrade) {
       scope = `${SCOPE} ${IDENTITY_SCOPE}`;
+    } else if (requestedProfile === 'basic') {
+      scope = SCOPE;
     } else if (requestedProfile === 'owner-manage') {
       if (did !== authorityDid) {
         return jsonResponse({ error: 'Only the space owner can authorize space management permissions.' }, 403, request);
       }
+      if (!(await areSpaceLexiconsReady(env))) {
+        return jsonResponse({ error: 'Publish Space Lexicons first (Step 1) before authorizing Space Management.' }, 409, request);
+      }
       scope = `${SCOPE} ${commentsScope}&manage=create&manage=update ${forumScope}&manage=create&manage=update`;
     } else if (requestedProfile === 'forum' || isForumHost(request)) {
-      scope = `atproto ${forumScope}`;
+      const lexReady = await areSpaceLexiconsReady(env);
+      if (!lexReady) {
+        if (did === authorityDid) {
+          scope = SCOPE;
+        } else {
+          return jsonResponse({ error: 'This private forum Space has not been initialized by the owner yet.' }, 503, request);
+        }
+      } else {
+        scope = `atproto ${forumScope}`;
+      }
     } else {
-      scope = `${SCOPE} ${commentsScope}`;
+      const lexReady = await areSpaceLexiconsReady(env);
+      scope = lexReady ? `${SCOPE} ${commentsScope}` : SCOPE;
     }
 
     const clientId = clientIdForRequest(request);

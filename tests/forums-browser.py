@@ -179,6 +179,7 @@ def make_router(state):
                 'isAdmin': role in ('owner', 'admin'),
                 'spaceUri': FORUM_SPACE,
                 'spaceInitialized': True,
+                'lexiconsPublished': True,
                 'hasSpaceScope': True,
                 'hasManageScope': role == 'owner',
                 'pdsSyncPendingCount': 0,

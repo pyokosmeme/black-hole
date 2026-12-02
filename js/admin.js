@@ -600,6 +600,7 @@ if (labelForm) {
 /* ── ATProto Spaces maintenance ── */
 const spacesStatusCopy = document.getElementById('spaces-status-copy');
 const spacesLoadBtn = document.getElementById('spaces-load');
+const spacesPublishLexiconsBtn = document.getElementById('spaces-publish-lexicons');
 const spacesAuthorizeBtn = document.getElementById('spaces-authorize-manage');
 const spacesBootstrapBtn = document.getElementById('spaces-bootstrap');
 const spacesSyncBtn = document.getElementById('spaces-sync');
@@ -617,11 +618,14 @@ function renderSpacesStatus(data) {
     `Forum Space: ${f.initialized ? 'active' : 'not bootstrapped'} (${f.memberCount || 0} members, ${f.adminCount || 0} admins` +
     `${f.pdsSyncPendingCount ? `, ${f.pdsSyncPendingCount} PDS sync pending` : ''})`;
 
+  if (spacesPublishLexiconsBtn) {
+    spacesPublishLexiconsBtn.hidden = !(data.isOwner && !data.lexiconsPublished);
+  }
   if (spacesAuthorizeBtn) {
-    spacesAuthorizeBtn.hidden = !(data.isOwner && (!data.hasManageCommentsScope || !data.hasManageForumScope));
+    spacesAuthorizeBtn.hidden = !(data.isOwner && data.lexiconsPublished && (!data.hasManageCommentsScope || !data.hasManageForumScope));
   }
   if (spacesBootstrapBtn) {
-    spacesBootstrapBtn.hidden = !(data.isOwner && data.hasManageCommentsScope && data.hasManageForumScope);
+    spacesBootstrapBtn.hidden = !(data.isOwner && data.lexiconsPublished && data.hasManageCommentsScope && data.hasManageForumScope);
   }
 
   if (spacesRevokedList) {
@@ -667,10 +671,29 @@ async function refreshSpacesStatus() {
 }
 
 spacesLoadBtn?.addEventListener('click', refreshSpacesStatus);
+spacesPublishLexiconsBtn?.addEventListener('click', async () => {
+  spacesPublishLexiconsBtn.disabled = true;
+  setStatus(spacesActionStatus, 'Publishing Space Lexicons to your PDS…');
+  try {
+    const res = await api('/api/admin/spaces/publish-lexicons', { method: 'POST' });
+    setStatus(spacesActionStatus, `Published ${(res.publishedLexicons || []).length} Space Lexicons. Next, click Step 2 to authorize Space Management.`, 'success');
+    await refreshSpacesStatus();
+  } catch (err) {
+    setStatus(spacesActionStatus, err.message, 'error');
+  } finally {
+    spacesPublishLexiconsBtn.disabled = false;
+  }
+});
 spacesAuthorizeBtn?.addEventListener('click', async () => {
   if (!adminSession?.handle) return;
   spacesAuthorizeBtn.disabled = true;
-  await Auth.login(adminSession.handle, `${location.origin}/admin.html`, { scopeProfile: 'owner-manage' });
+  setStatus(spacesActionStatus, 'Opening ATProto Owner Space authorization…');
+  try {
+    await Auth.login(adminSession.handle, `${location.origin}/admin.html`, { scopeProfile: 'owner-manage' });
+  } catch (err) {
+    setStatus(spacesActionStatus, err.message, 'error');
+    spacesAuthorizeBtn.disabled = false;
+  }
 });
 spacesBootstrapBtn?.addEventListener('click', async () => {
   spacesBootstrapBtn.disabled = true;
@@ -833,9 +856,19 @@ async function removeManagedCopy() {
 
 async function boot() {
   const url = new URL(location.href);
-  if (url.searchParams.has('sid') || url.searchParams.has('logged_in')) {
+  const authError = url.searchParams.get('auth_error');
+  let pendingAuthError = '';
+  if (authError) {
+    const hints = {
+      invalid_scope: 'Space declarations could not be resolved yet. Run Step 1 (Publish Space Lexicons) first.',
+      access_denied: 'ATProto authorization was canceled.',
+    };
+    pendingAuthError = `Authentication error (${authError})${hints[authError] ? `: ${hints[authError]}` : ''}`;
+  }
+  if (url.searchParams.has('sid') || url.searchParams.has('logged_in') || authError) {
     url.searchParams.delete('sid');
     url.searchParams.delete('logged_in');
+    url.searchParams.delete('auth_error');
     history.replaceState(null, '', url.pathname + url.search + url.hash);
   }
 
@@ -848,11 +881,13 @@ async function boot() {
     document.getElementById('admin-identity').textContent = `Authenticated: @${session.handle}`;
     resetEditor();
     await loadWorkspace();
+    if (pendingAuthError) setStatus(spacesActionStatus, pendingAuthError, 'error');
   } catch (error) {
     authPanel.hidden = false;
     workspace.hidden = true;
     logoutButton.hidden = true;
-    if (error.status !== 401) setStatus(authStatus, `Could not verify access: ${error.message}. Reload to retry.`, 'error');
+    if (pendingAuthError) setStatus(authStatus, pendingAuthError, 'error');
+    else if (error.status !== 401) setStatus(authStatus, `Could not verify access: ${error.message}. Reload to retry.`, 'error');
   }
 }
 
@@ -860,7 +895,7 @@ loginButton.addEventListener('click', async () => {
   loginButton.disabled = true;
   setStatus(authStatus, 'Opening ATProto authentication…');
   try {
-    await Auth.login(ownerHandle.value, `${location.origin}/admin.html`);
+    await Auth.login(ownerHandle.value, `${location.origin}/admin.html`, { scopeProfile: 'basic' });
   } catch (error) {
     setStatus(authStatus, error.message, 'error');
     loginButton.disabled = false;

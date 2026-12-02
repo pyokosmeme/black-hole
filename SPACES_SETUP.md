@@ -18,18 +18,20 @@ npx wrangler d1 migrations apply black-hole-spaces --remote
 
 ## 2. Add DNS records in Cloudflare
 
-1. **Lexicon authority TXT record** (allows PDSes to resolve `agency.lastnpcalex.*` schemas):
-   - Type: `TXT`
-   - Name: `_lexicon` (resolves to `_lexicon.lastnpcalex.agency`)
-   - Content: `did=did:plc:ccxl3ictrlvtrrgh5swvvg47`
+1. **Lexicon authority TXT records** (allow PDSes & Bluesky OAuth to resolve `agency.lastnpcalex.*` schemas):
+   - Type: `TXT`, Name: `_lexicon` (`_lexicon.lastnpcalex.agency`), Content: `did=did:plc:ccxl3ictrlvtrrgh5swvvg47`
+   - Type: `TXT`, Name: `_lexicon.forum` (`_lexicon.forum.lastnpcalex.agency`), Content: `did=did:plc:ccxl3ictrlvtrrgh5swvvg47`
 2. **Forum subdomain route** (`forums.lastnpcalex.agency`):
    - Add `forums.lastnpcalex.agency` as a **Custom Domain** under the `black-hole` Worker in the Cloudflare Dashboard (Workers & Pages → `black-hole` → Settings → Domains & Routes → Add → Custom Domain: `forums.lastnpcalex.agency`).
 
 ## 3. Deploy & Bootstrap as Owner
 
 1. Deploy the Worker (`npx wrangler deploy`).
-2. Visit `/admin` (or `https://forums.lastnpcalex.agency`), sign in as **`lastnpcalex.agency`** (`did:plc:ccxl3ictrlvtrrgh5swvvg47`), click **Authorize Space Management (Owner)**, and then click **Bootstrap Spaces & Publish Lexicons**.
-3. This publishes all `agency.lastnpcalex.*` lexicons, creates both `agency.lastnpcalex.comments/main` and `agency.lastnpcalex.forum/main` Spaces on your PDS, registers the Worker sync webhooks, and seeds starter forum boards.
+2. Visit `https://forums.lastnpcalex.agency` (or `https://lastnpcalex.agency/admin`) and sign in as **`lastnpcalex.agency`** (`did:plc:ccxl3ictrlvtrrgh5swvvg47`).
+3. Follow the 3-step Owner setup in **Mod / Admin → Admins** (or **// ATPROTO SPACES** on `/admin`):
+   1. Click **1. Publish Space Lexicons** (writes `com.atproto.lexicon.schema` records to your PDS so OAuth `space:` scopes validate).
+   2. Click **2. Authorize Owner Space Management** (grants OAuth `space:...?manage=create&manage=update`).
+   3. Click **3. Bootstrap Spaces & Seed Boards** (creates both Spaces, registers Worker webhooks, and seeds starter boards).
 
 ## Role Summary
 

@@ -227,3 +227,86 @@ test('BBCode renderer safely escapes HTML/XSS and renders classic tags', () => {
   assert.match(rendered, /<details class="forum-spoiler">/);
   assert.match(rendered, /<ul class="forum-list"><li>one<\/li><li>two<\/li><\/ul>/);
 });
+
+test('Pre-bootstrap OAuth falls back safely and Owner can publish lexicons before Space Management', async () => {
+  const env = await makeSessionEnv({
+    sessions: {
+      ownerBasic: { did: OWNER_DID, handle: 'lastnpcalex.agency', pds: 'https://pds.owner', scope: 'atproto transition:generic' },
+      alice: { did: ALICE_DID, handle: 'alice.example', pds: 'https://pds.alice.example', scope: 'atproto transition:generic' },
+    },
+  });
+
+  const parScopes = [];
+  const log = [];
+  const baseFetch = mockForumPds(log);
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.startsWith('https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle')) {
+      const h = new URL(u).searchParams.get('handle');
+      if (h === 'lastnpcalex.agency') return Response.json({ did: OWNER_DID });
+    }
+    if (u === 'https://pds.owner/.well-known/oauth-protected-resource') {
+      return Response.json({ resource: 'https://pds.owner', authorization_servers: ['https://auth.owner'] });
+    }
+    if (u === 'https://auth.owner/.well-known/oauth-authorization-server') {
+      return Response.json({
+        issuer: 'https://auth.owner',
+        scopes_supported: ['atproto'],
+        authorization_endpoint: 'https://auth.owner/authorize',
+        token_endpoint: 'https://auth.owner/oauth/token',
+        pushed_authorization_request_endpoint: 'https://auth.owner/oauth/par',
+      });
+    }
+    if (u === 'https://auth.owner/oauth/par') {
+      parScopes.push(new URLSearchParams(init.body).get('scope'));
+      return Response.json({ request_uri: 'urn:ietf:params:oauth:request_uri:preboot' });
+    }
+    return baseFetch(url, init);
+  };
+
+  const req = (path, method = 'GET', sessionId = null, body = null) => worker.fetch(new Request(`${FORUM_ORIGIN}${path}`, {
+    method,
+    headers: {
+      ...(sessionId ? { Cookie: `session=${sessionId}` } : {}),
+      ...(method !== 'GET' ? { Origin: FORUM_ORIGIN, 'Content-Type': 'application/json' } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  }), env);
+
+  try {
+    // Before lexicons are published:
+    // - Owner forum login falls back to plain `atproto transition:generic` (no space: scope)
+    const loginPre = await req('/api/oauth/login', 'POST', null, { handle: '@lastnpcalex.agency', scopeProfile: 'forum' });
+    assert.equal(loginPre.status, 200);
+    assert.equal(parScopes.at(-1), 'atproto transition:generic');
+
+    // - Attempting owner-manage before publishing lexicons returns 409
+    const managePre = await req('/api/oauth/login', 'POST', null, { handle: 'lastnpcalex.agency', scopeProfile: 'owner-manage' });
+    assert.equal(managePre.status, 409);
+
+    // - /api/forum/me and /api/admin/spaces/status show lexiconsPublished: false
+    assert.equal((await (await req('/api/forum/me', 'GET', 'ownerBasic')).json()).lexiconsPublished, false);
+    assert.equal((await (await req('/api/admin/spaces/status', 'GET', 'ownerBasic')).json()).lexiconsPublished, false);
+
+    // - Non-owner cannot publish lexicons (403)
+    assert.equal((await req('/api/admin/spaces/publish-lexicons', 'POST', 'alice')).status, 403);
+
+    // - Owner with basic scope publishes all 10 lexicons cleanly
+    const pubRes = await req('/api/admin/spaces/publish-lexicons', 'POST', 'ownerBasic');
+    assert.equal(pubRes.status, 200);
+    const pubData = await pubRes.json();
+    assert.equal(pubData.publishedLexicons.length, 10);
+
+    // - State flips to lexiconsPublished: true in both /api/forum/me and /api/admin/spaces/status
+    assert.equal((await (await req('/api/forum/me', 'GET', 'ownerBasic')).json()).lexiconsPublished, true);
+    assert.equal((await (await req('/api/admin/spaces/status', 'GET', 'ownerBasic')).json()).lexiconsPublished, true);
+
+    // - Now owner-manage login requests full management space scopes!
+    const managePost = await req('/api/oauth/login', 'POST', null, { handle: 'lastnpcalex.agency', scopeProfile: 'owner-manage' });
+    assert.equal(managePost.status, 200);
+    assert.equal(parScopes.at(-1), ownerManageScopes);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
