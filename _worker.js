@@ -407,7 +407,8 @@ async function handleCallback(request, env) {
         'Referrer-Policy': 'no-referrer',
       },
     });
-  } catch {
+  } catch (err) {
+    console.error('[oauth callback]', err?.message || err);
     return jsonResponse({ error: 'OAuth callback failed' }, 500, request);
   }
 }

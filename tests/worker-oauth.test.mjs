@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../_worker.js';
-import { oauthUrl, oauthFetch, oauthText } from '../oauth-security.js';
+import { oauthUrl, oauthFetch, oauthText, grantedScope } from '../oauth-security.js';
 
 class MemoryKv {
   constructor(seed = {}) { this.values = new Map(Object.entries(seed)); }
@@ -428,3 +428,76 @@ for (const valid of [true, false]) {
     } finally { globalThis.fetch = original; }
   });
 }
+
+test('grantedScope accepts ATProto materialized space collections and rejects privilege escalations', () => {
+  const did = 'did:plc:ccxl3ictrlvtrrgh5swvvg47';
+  const requested = [
+    'atproto',
+    'transition:generic',
+    `space:agency.lastnpcalex.comments?authority=${did}&manage=create&manage=update`,
+    `space:agency.lastnpcalex.forum?authority=${did}&manage=create&manage=update`,
+  ].join(' ');
+
+  const materializedComments =
+    `space:agency.lastnpcalex.comments?authority=${encodeURIComponent(did)}` +
+    '&collection=agency.lastnpcalex.comment&collection=agency.lastnpcalex.like' +
+    '&collection=agency.lastnpcalex.sentiment&collection=com.atproto.label.record' +
+    '&manage=create&manage=update';
+  const materializedForum =
+    `space:agency.lastnpcalex.forum?authority=${encodeURIComponent(did)}` +
+    '&collection=agency.lastnpcalex.forum.board&collection=agency.lastnpcalex.forum.modAction' +
+    '&collection=agency.lastnpcalex.forum.post&collection=agency.lastnpcalex.forum.profile' +
+    '&collection=agency.lastnpcalex.forum.role&collection=agency.lastnpcalex.forum.topic' +
+    '&collection=com.atproto.label.record&manage=create&manage=update';
+
+  const granted = grantedScope(
+    tokenReply({
+      sub: did,
+      scope: `atproto transition:generic ${materializedComments} ${materializedForum}`,
+    }),
+    did,
+    requested,
+  );
+  assert.match(granted, /collection=agency\.lastnpcalex\.forum\.board/);
+
+  // Refresh after initial grant compares materialized-to-materialized cleanly
+  const refreshed = grantedScope(
+    tokenReply({ sub: did, scope: granted }),
+    did,
+    granted,
+  );
+  assert.equal(refreshed, granted);
+
+  // Resolves `authority=self` to the expected granting DID
+  assert.equal(
+    grantedScope(
+      tokenReply({ sub: did, scope: `atproto space:agency.lastnpcalex.forum?authority=${did}&collection=agency.lastnpcalex.forum.post` }),
+      did,
+      'atproto space:agency.lastnpcalex.forum',
+    ),
+    `atproto space:agency.lastnpcalex.forum?authority=${did}&collection=agency.lastnpcalex.forum.post`,
+  );
+
+  // Rejects manage escalation, collection=*, wrong authority, extra space type, unknown params, and pinned collection widening
+  for (const badGrant of [
+    `atproto space:agency.lastnpcalex.forum?authority=${did}&manage=create&manage=update&manage=delete`,
+    `atproto space:agency.lastnpcalex.forum?authority=${did}&collection=*`,
+    'atproto space:agency.lastnpcalex.forum?authority=did:plc:attacker123456',
+    `atproto space:agency.lastnpcalex.other?authority=${did}`,
+    `atproto space:agency.lastnpcalex.forum?authority=${did}&unknown=1`,
+  ]) {
+    assert.throws(
+      () => grantedScope(tokenReply({ sub: did, scope: badGrant }), did, requested),
+      /Invalid OAuth grant/,
+    );
+  }
+
+  assert.throws(
+    () => grantedScope(
+      tokenReply({ sub: did, scope: `atproto space:agency.lastnpcalex.forum?authority=${did}&collection=agency.lastnpcalex.forum.post&collection=agency.lastnpcalex.forum.role` }),
+      did,
+      `atproto space:agency.lastnpcalex.forum?authority=${did}&collection=agency.lastnpcalex.forum.post`,
+    ),
+    /Invalid OAuth grant/,
+  );
+});
