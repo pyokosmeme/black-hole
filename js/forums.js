@@ -3,7 +3,7 @@
  */
 
 import * as Auth from './bsky-auth.js';
-import { escapeHtml, renderForumMarkup } from './bbcode.js';
+import { escapeHtml, renderForumMarkup } from './bbcode.js?v=20261202b';
 import { attachHandleTypeahead } from './bsky-typeahead.js';
 
 const BASE = window.location.hostname.toLowerCase() === 'forums.lastnpcalex.agency'
@@ -26,6 +26,7 @@ const viewerAvatarEl = document.getElementById('forum-viewer-avatar');
 const viewerHandleEl = document.getElementById('forum-viewer-handle');
 const viewerBadgeEl = document.getElementById('forum-viewer-badge');
 const viewerPronounsEl = document.getElementById('forum-viewer-pronouns');
+const viewerNsfwBtn = document.getElementById('forum-nsfw-pill');
 const modTabEl = document.getElementById('forum-tab-mod');
 const logoutBtn = document.getElementById('forum-logout-btn');
 
@@ -429,6 +430,10 @@ function syncViewerStrip() {
     viewerPronounsEl.textContent = cleanPronouns;
     viewerPronounsEl.hidden = !cleanPronouns;
   }
+  if (viewerNsfwBtn) {
+    viewerNsfwBtn.textContent = `NSFW: ${nsfwModeLabel(activeSavedPrefs.nsfwMode)}`;
+    viewerNsfwBtn.classList.toggle('forum-nsfw-pill--active', activeSavedPrefs.nsfwMode !== 'hide');
+  }
   if (!viewerAvatarEl) return;
   viewerAvatarEl.innerHTML = '';
   const initials = getInitials(me?.handle || '?');
@@ -503,13 +508,14 @@ function buildBbcodeBar(textarea) {
     ['[Code]', '[code]', '[/code]', 'code'],
     ['[URL]', '[url=https://]', '[/url]', 'link text'],
     ['[Spoiler]', '[spoiler]', '[/spoiler]', 'hidden text'],
+    ['[NSFW]', '[nsfw]', '[/nsfw]', '18+ content', 'forum-bb-btn--nsfw'],
     ['[List]', '[list]\n[*]', '\n[/list]', 'item'],
   ];
   return el('div', { class: 'forum-bbcode-bar', role: 'toolbar', 'aria-label': 'BBCode formatting' },
-    buttons.map(([label, pre, post, ph]) =>
+    buttons.map(([label, pre, post, ph, extraClass]) =>
       el('button', {
         type: 'button',
-        class: 'forum-bb-btn',
+        class: extraClass ? `forum-bb-btn ${extraClass}` : 'forum-bb-btn',
         onclick: () => wrapTextarea(textarea, pre, post, ph),
       }, label),
     ),
@@ -870,7 +876,7 @@ async function renderBoard(slug, page, compose = false) {
 
   // Collapsible New Topic composer
   const titleInp = el('input', { type: 'text', name: 'title', class: 'forum-input', maxlength: '200', required: true, placeholder: 'Topic subject...' });
-  const bodyTa = el('textarea', { name: 'body', class: 'forum-textarea', rows: '6', required: true, placeholder: 'Write your opening post (BBCode & Markdown supported)...' });
+  const bodyTa = el('textarea', { name: 'body', class: 'forum-textarea', rows: '6', required: true, placeholder: 'Write your opening post ([spoiler], ||spoiler||, [nsfw] supported)...' });
   const postBtn = el('button', { type: 'submit', class: 'forum-btn forum-btn--primary' }, 'Post Topic');
   composerWrap = el('form', {
     class: 'forum-composer-vessel',
@@ -1007,7 +1013,7 @@ function buildPostbit(item, { isOp, postNumber, board, topic, onQuote, onRefresh
   }
 
   const bodyEl = el('div', { class: 'forum-post-body' });
-  bodyEl.innerHTML = renderForumMarkup(item.body);
+  bodyEl.innerHTML = renderForumMarkup(item.body, { nsfwMode: activeSavedPrefs.nsfwMode });
 
   if (isAuthor) {
     actions.appendChild(el('button', {
@@ -1099,7 +1105,7 @@ function buildPostbit(item, { isOp, postNumber, board, topic, onQuote, onRefresh
 
   if (prof.signature) {
     const sig = el('div', { class: 'forum-signature' });
-    sig.innerHTML = renderForumMarkup(prof.signature);
+    sig.innerHTML = renderForumMarkup(prof.signature, { nsfwMode: activeSavedPrefs.nsfwMode });
     mainCol.appendChild(sig);
   }
 
@@ -1207,7 +1213,7 @@ async function renderTopic(authorDid, rkey, page) {
   const replyTa = el('textarea', {
     class: 'forum-textarea',
     rows: '5',
-    placeholder: 'Write your reply (BBCode & Markdown supported)...',
+    placeholder: 'Write your reply ([spoiler], ||spoiler||, [nsfw] supported)...',
     required: true,
   });
   let quoteUri = null;
@@ -1513,14 +1519,36 @@ async function renderProfile() {
   const showAvatarsChk = el('input', { type: 'checkbox' });
   const livePreviewChk = el('input', { type: 'checkbox' });
   livePreviewChk.checked = true;
+  const nsfwOptions = [
+    ['hide', 'Hide NSFW (Default): Hide 18+ boards, topics, [nsfw] tags, and search hits'],
+    ['warn', 'Warn before viewing: Gate 18+ boards and collapse [nsfw] tags behind click'],
+    ['show', 'Show NSFW: Display 18+ boards and [nsfw] blocks expanded directly'],
+  ];
   const nsfwSelect = el('select', { class: 'forum-select', name: 'nsfwMode', 'aria-label': 'NSFW Content Filter' },
+    nsfwOptions.map(([val, label]) => el('option', { value: val }, label)),
+  );
+  const nsfwSegButtons = new Map();
+  const nsfwSegGroup = el('div', { class: 'forum-nsfw-seg', role: 'group', 'aria-label': 'NSFW Content Filter Toggle' },
     [
-      ['hide', 'Hide NSFW (Default) — Hide 18+ boards, topics, and search results'],
-      ['warn', 'Warn before viewing — Show 18+ boards with an 18+ confirmation gate'],
-      ['show', 'Show NSFW — Display 18+ boards and threads directly'],
-    ].map(([val, label]) => el('option', { value: val }, label)),
+      ['hide', 'Hide NSFW'],
+      ['warn', 'Warn (18+)'],
+      ['show', 'Show NSFW'],
+    ].map(([val, label]) => {
+      const btn = el('button', {
+        type: 'button',
+        class: 'forum-btn forum-btn--sm forum-nsfw-seg-btn',
+        'data-nsfw-mode': val,
+        onclick: () => {
+          draftPrefs.nsfwMode = val;
+          updateDraft(true);
+        },
+      }, label);
+      nsfwSegButtons.set(val, btn);
+      return btn;
+    }),
   );
 
+  const applyNsfwBtn = el('button', { type: 'button', class: 'forum-btn forum-btn--sm forum-btn--primary' }, 'Save NSFW Filter');
   const dirtyNote = el('span', { class: 'forum-topic-sub' }, 'All saved changes active.');
   const saveBtn = el('button', { type: 'button', class: 'forum-btn forum-btn--primary' }, 'Save Settings');
   const revertBtn = el('button', { type: 'button', class: 'forum-btn forum-btn--sm' }, 'Revert Unsaved');
@@ -1553,6 +1581,10 @@ async function renderProfile() {
       btn.classList.toggle('active', draftPrefs.accent === val);
       btn.setAttribute('aria-pressed', draftPrefs.accent === val ? 'true' : 'false');
     }
+    for (const [val, btn] of nsfwSegButtons.entries()) {
+      btn.classList.toggle('active', draftPrefs.nsfwMode === val);
+      btn.setAttribute('aria-pressed', draftPrefs.nsfwMode === val ? 'true' : 'false');
+    }
   }
 
   function renderLivePreview() {
@@ -1564,14 +1596,15 @@ async function renderProfile() {
     const previewSigEl = previewSig
       ? (() => {
           const d = el('div', { class: 'forum-signature' });
-          d.innerHTML = renderForumMarkup(previewSig);
+          d.innerHTML = renderForumMarkup(previewSig, { nsfwMode: draftPrefs.nsfwMode });
           return d;
         })()
-      : el('div', { class: 'forum-signature forum-topic-sub' }, '(No signature set — add BBCode text on the left to preview it)');
+      : el('div', { class: 'forum-signature forum-topic-sub' }, '(No signature set: add BBCode text on the left to preview it)');
 
     const sampleBody = el('div', { class: 'forum-post-body' });
     sampleBody.innerHTML = renderForumMarkup(
-      `[quote=lastnpcalex.agency]Welcome to the private forum Space.[/quote]\nPreviewing [b]${draftPrefs.theme}[/b] styling with [code=txt]${draftPrefs.font} font · ${draftPrefs.density}[/code] layout!`,
+      `[quote=lastnpcalex.agency]Welcome to the private forum Space.[/quote]\nPreviewing [b]${draftPrefs.theme}[/b] styling with [code=txt]${draftPrefs.font} font · ${draftPrefs.density}[/code]. Also supports ||inline spoilers||.\n[spoiler=Spoiler Tag]Hidden until clicked.[/spoiler]\n[nsfw=18+ Tag]NSFW block visibility follows your filter.[/nsfw]`,
+      { nsfwMode: draftPrefs.nsfwMode },
     );
 
     previewStage.innerHTML = '';
@@ -1725,9 +1758,10 @@ async function renderProfile() {
     setBanner('Loaded Acid Burn defaults in preview. Click Save Settings to keep them.');
   });
 
-  saveBtn.addEventListener('click', async () => {
+  async function persistProfileChanges(triggerBtn, okMessage) {
     saveBtn.disabled = true;
-    setBanner('Saving profile & forum preferences to your Space repo…');
+    applyNsfwBtn.disabled = true;
+    setBanner('Saving profile and forum preferences to your Space repo...');
     try {
       const payload = {
         displayName: dn.value.trim(),
@@ -1767,12 +1801,21 @@ async function renderProfile() {
       avatarStatus.textContent = savedSnapshot.avatarUrl
         ? 'Private Space avatar active.'
         : 'No custom Space avatar set (using monogram).';
-      setBanner('Member settings, Space PFP, and forum appearance saved.', 'ok');
+      setBanner(okMessage, 'ok');
     } catch (err) {
       setBanner(err.message, 'error');
     } finally {
       saveBtn.disabled = false;
+      applyNsfwBtn.disabled = false;
     }
+  }
+
+  applyNsfwBtn.addEventListener('click', () => {
+    persistProfileChanges(applyNsfwBtn, `NSFW filter saved (${nsfwModeLabel(draftPrefs.nsfwMode)}).`);
+  });
+
+  saveBtn.addEventListener('click', () => {
+    persistProfileChanges(saveBtn, 'Member settings, Space PFP, and forum appearance saved.');
   });
 
   const skinGrid = el('div', { class: 'forum-skin-grid', role: 'group', 'aria-label': 'Forum visual skins' });
@@ -1845,9 +1888,13 @@ async function renderProfile() {
       el('div', { class: 'section-line' }),
     ),
     el('p', { class: 'forum-settings-subtitle' },
-      'Choose whether 18+ / NSFW boards and threads are completely hidden, behind an 18+ confirmation screen, or shown directly.',
+      'Control 18+ boards, [nsfw] body blocks, and search results.',
     ),
-    el('label', { class: 'forum-field-label' }, 'NSFW Visibility', nsfwSelect),
+    nsfwSegGroup,
+    el('div', { class: 'forum-nsfw-select-row' },
+      el('label', { class: 'forum-field-label', style: 'flex:1 1 260px' }, 'Filter Mode', nsfwSelect),
+      applyNsfwBtn,
+    ),
   );
 
   const appearanceCard = el('section', { class: 'vessel forum-panel-vessel', 'aria-labelledby': 'appearance-h' },
@@ -1891,7 +1938,7 @@ async function renderProfile() {
 
   viewEl.appendChild(
     el('div', { class: 'forum-settings-layout' },
-      el('div', { class: 'forum-settings-col' }, profileCard, contentFilterCard, appearanceCard, saveBar),
+      el('div', { class: 'forum-settings-col' }, contentFilterCard, profileCard, appearanceCard, saveBar),
       el('div', { class: 'forum-settings-col' }, previewCard),
     ),
   );
@@ -2306,6 +2353,33 @@ loginForm.addEventListener('submit', async e => {
 logoutBtn.addEventListener('click', async () => {
   await Auth.logout();
   location.reload();
+});
+
+if (viewerNsfwBtn) {
+  viewerNsfwBtn.addEventListener('click', async () => {
+    await navigate('/profile');
+    document.getElementById('content-filter-h')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+}
+
+function toggleInlineSpoiler(sp) {
+  if (!sp) return;
+  const open = sp.classList.toggle('is-revealed');
+  sp.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+viewEl.addEventListener('click', e => {
+  const sp = e.target.closest('.forum-inline-spoiler');
+  if (sp) toggleInlineSpoiler(sp);
+});
+
+viewEl.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const sp = e.target.closest('.forum-inline-spoiler');
+  if (sp) {
+    e.preventDefault();
+    toggleInlineSpoiler(sp);
+  }
 });
 
 document.querySelectorAll('.forum-tab-btn[data-nav]').forEach(a => {

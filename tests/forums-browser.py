@@ -226,7 +226,7 @@ def make_forum_state(role='owner'):
             'authorHandle': 'alice.example',
             'rkey': '3mtop2',
             'title': 'Classic Postbit BBCode & Space Sync Check',
-            'body': '[b]Signal locked.[/b] Testing classic BBCode rendering inside the private ATProto Space.\n\n[quote=lastnpcalex.agency]Space records live in each member PDS repo and sync cleanly.[/quote]\n\n[code=js]const space = "at:space/did:plc:ccxl3ictrlvtrrgh5swvvg47/agency.lastnpcalex.forum/main";[/code]\n\n[spoiler=Telemetry Key]0xDEADBEEF :: orbital calibration verified[/spoiler]',
+            'body': '[b]Signal locked.[/b] Testing classic BBCode rendering inside the private ATProto Space.\n\n[quote=lastnpcalex.agency]Space records live in each member PDS repo and sync cleanly.[/quote]\n\n[code=js]const space = "at:space/did:plc:ccxl3ictrlvtrrgh5swvvg47/agency.lastnpcalex.forum/main";[/code]\n\n[spoiler=Telemetry Key]0xDEADBEEF :: orbital calibration verified[/spoiler] · ||inline hidden note||\n\n[nsfw=Mature Tag]Adult detail[/nsfw]',
             'pinned': True,
             'announcement': False,
             'locked': False,
@@ -807,7 +807,8 @@ def run():
         settle(page, 250)
         page.screenshot(path=str(SHOTS / 'forums-index-dark-1366.png'))
 
-        # Verify subforum chips & rolled-up counters on Board Index, and default NSFW filtering (hide mode)
+        # Verify top-bar NSFW pill, subforum chips, and default NSFW filtering (hide mode)
+        assert 'NSFW: Hidden' in (page.locator('#forum-nsfw-pill').text_content() or '')
         assert page.locator('.forum-board-row', has_text='SFW Slop').is_visible()
         assert page.locator('.forum-board-row', has_text='NSFW Slop').count() == 0, 'NSFW board must be hidden by default'
         owner_state['expect_nsfw_403'] = True
@@ -872,6 +873,12 @@ def run():
         assert page.locator('.forum-quote').count() >= 2
         assert page.locator('.forum-code').count() >= 1
         assert page.locator('.forum-spoiler').count() >= 1
+        assert page.locator('.forum-inline-spoiler').count() >= 1
+        assert page.locator('.forum-nsfw-block--hidden').count() >= 1
+        assert 'Adult detail' not in page.locator('.forum-postbit').first.inner_text()
+        inline_sp = page.locator('.forum-inline-spoiler').first
+        inline_sp.click()
+        assert 'is-revealed' in (inline_sp.get_attribute('class') or '')
         assert page.locator('.forum-signature').count() >= 2
         assert page.locator('.forum-postbit .forum-pronouns-flair').count() >= 2
         assert 'she/they' in page.locator('.forum-postbit .forum-pronouns-flair').nth(0).inner_text()
@@ -902,12 +909,16 @@ def run():
         page.locator('.forum-tab-btn[data-nav="members"]').click()
         page.wait_for_selector('.forum-data-table')
         assert page.locator('.forum-data-table .forum-pronouns-flair').count() >= 2
-        page.locator('.forum-tab-btn[data-nav="profile"]').click()
-        page.wait_for_selector('#profile-h')
+        page.locator('#forum-nsfw-pill').click()
+        page.wait_for_selector('#content-filter-h')
         page.wait_for_selector('#forum-settings-preview .forum-postbit')
+        filter_box = page.locator('#content-filter-h').bounding_box()
+        assert filter_box and filter_box['y'] < 450, f'NSFW filter card not above the fold: {filter_box}'
         page.locator('input[name="pronouns"]').fill('fae/faer')
         assert page.locator('#forum-settings-preview .forum-pronouns-flair').inner_text() == 'fae/faer'
-        page.locator('select[aria-label="NSFW Content Filter"]').select_option('warn')
+        page.locator('.forum-nsfw-seg button[data-nsfw-mode="warn"]').click()
+        page.locator('button', has_text='Save NSFW Filter').click()
+        page.wait_for_function("document.querySelector('#forum-nsfw-pill').textContent.includes('Warn')")
         page.screenshot(path=str(SHOTS / 'forums-settings-1366.png'))
 
         # Switch to Classic phpBB skin + Clean Sans + Solid background -> verify preview & live page update cleanly
@@ -958,11 +969,22 @@ def run():
         page.locator('.forum-nsfw-gate button', has_text='Continue (18+)').click()
         page.wait_for_selector('#board-title-h')
         assert 'NSFW SLOP' in page.locator('#board-title-h').inner_text()
-        page.locator('.forum-tab-btn[data-nav="profile"]').click()
-        page.wait_for_selector('select[aria-label="NSFW Content Filter"]')
-        page.locator('select[aria-label="NSFW Content Filter"]').select_option('hide')
-        page.locator('.forum-save-bar button', has_text='Save Settings').click()
-        page.wait_for_function("document.querySelector('#forum-status').textContent.includes('saved')")
+
+        # Verify inline [nsfw] body block under warn mode renders collapsed <details> and expands on click
+        page.locator('#forum-breadcrumbs a', has_text='Board Index').click()
+        page.locator('.forum-board-row', has_text='Void Terminal').locator('.forum-last-link').click()
+        page.wait_for_selector('details.forum-nsfw-block')
+        nsfw_det = page.locator('details.forum-nsfw-block').first
+        assert nsfw_det.get_attribute('open') is None
+        nsfw_det.locator('summary').click()
+        assert nsfw_det.get_attribute('open') is not None
+        assert 'Adult detail' in nsfw_det.inner_text()
+
+        page.locator('#forum-nsfw-pill').click()
+        page.wait_for_selector('.forum-nsfw-seg button[data-nsfw-mode="hide"]')
+        page.locator('.forum-nsfw-seg button[data-nsfw-mode="hide"]').click()
+        page.locator('button', has_text='Save NSFW Filter').click()
+        page.wait_for_function("document.querySelector('#forum-nsfw-pill').textContent.includes('Hidden')")
 
         page.locator('.forum-tab-btn[data-nav="mod"]').click()
         page.wait_for_selector('.forum-admin-tabs')

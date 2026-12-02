@@ -193,6 +193,44 @@
   color: var(--text-soft);
 }
 
+.forum-nsfw-pill {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 0.72rem;
+}
+
+.forum-nsfw-pill--active {
+  border-color: var(--pink);
+  color: var(--pink);
+}
+
+.forum-nsfw-seg {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.forum-nsfw-seg-btn {
+  min-height: 40px;
+  color: var(--text-soft);
+  border-color: var(--stroke-subtle);
+}
+
+.forum-nsfw-seg-btn.active {
+  border-color: var(--pink);
+  background: rgba(255, 0, 153, 0.14);
+  color: var(--text-heading);
+  box-shadow: inset 0 0 0 1px var(--pink);
+}
+
+.forum-nsfw-select-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
 .forum-role-badge {
   display: inline-block;
   padding: 2px 7px;
@@ -854,6 +892,59 @@
   margin-top: 8px;
 }
 
+.forum-nsfw-block {
+  margin: 10px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--pink);
+  background: rgba(255, 0, 153, 0.06);
+}
+
+.forum-nsfw-block summary {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-signal-mono);
+  font-size: 0.78rem;
+  color: var(--pink);
+}
+
+.forum-nsfw-body {
+  margin-top: 8px;
+}
+
+.forum-nsfw-block--hidden {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-signal-mono);
+  font-size: 0.78rem;
+  color: var(--text-soft);
+}
+
+.forum-inline-spoiler {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--stroke);
+  color: transparent;
+  user-select: none;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.forum-inline-spoiler:hover,
+.forum-inline-spoiler:focus-visible {
+  outline: 1px solid var(--accent);
+}
+
+.forum-inline-spoiler.is-revealed {
+  background: var(--vessel-hover);
+  color: var(--text);
+  user-select: text;
+}
+
 .forum-list {
   margin: 10px 0 10px 22px;
 }
@@ -912,6 +1003,11 @@
 .forum-bb-btn:hover {
   border-color: var(--accent);
   color: var(--accent);
+}
+
+.forum-bb-btn--nsfw {
+  border-color: var(--pink);
+  color: var(--pink);
 }
 
 .forum-form-stack {
@@ -1057,9 +1153,36 @@ body[data-theme="space-light"] .forum-tag--nsfw,
 body[data-theme="light"] .forum-tag--nsfw,
 body.light-mode .forum-subforum-chip--nsfw,
 body[data-theme="space-light"] .forum-subforum-chip--nsfw,
-body[data-theme="light"] .forum-subforum-chip--nsfw {
+body[data-theme="light"] .forum-subforum-chip--nsfw,
+body.light-mode .forum-nsfw-pill--active,
+body[data-theme="space-light"] .forum-nsfw-pill--active,
+body[data-theme="light"] .forum-nsfw-pill--active,
+body.light-mode .forum-nsfw-block,
+body[data-theme="space-light"] .forum-nsfw-block,
+body[data-theme="light"] .forum-nsfw-block,
+body.light-mode .forum-nsfw-block summary,
+body[data-theme="space-light"] .forum-nsfw-block summary,
+body[data-theme="light"] .forum-nsfw-block summary,
+body.light-mode .forum-bb-btn--nsfw,
+body[data-theme="space-light"] .forum-bb-btn--nsfw,
+body[data-theme="light"] .forum-bb-btn--nsfw {
   border-color: #b91c1c;
   color: #b91c1c;
+}
+
+body.light-mode .forum-nsfw-block,
+body[data-theme="space-light"] .forum-nsfw-block,
+body[data-theme="light"] .forum-nsfw-block {
+  background: rgba(185, 28, 28, 0.05);
+}
+
+body.light-mode .forum-nsfw-seg-btn.active,
+body[data-theme="space-light"] .forum-nsfw-seg-btn.active,
+body[data-theme="light"] .forum-nsfw-seg-btn.active {
+  border-color: #b91c1c;
+  background: rgba(185, 28, 28, 0.1);
+  color: #1e293b;
+  box-shadow: inset 0 0 0 1px #b91c1c;
 }
 
 body.light-mode .forum-tag--nsfw,
@@ -1804,9 +1927,11 @@ body.forum-page[data-forum-frame="rounded"] .forum-breadcrumbs,
 body.forum-page[data-forum-frame="rounded"] .forum-status-banner,
 body.forum-page[data-forum-frame="rounded"] .forum-skin-card,
 body.forum-page[data-forum-frame="rounded"] .forum-pronouns-flair,
+body.forum-page[data-forum-frame="rounded"] .forum-nsfw-block,
 .forum-preview-stage[data-forum-frame="rounded"] .forum-btn,
 .forum-preview-stage[data-forum-frame="rounded"] .forum-avatar,
-.forum-preview-stage[data-forum-frame="rounded"] .forum-pronouns-flair {
+.forum-preview-stage[data-forum-frame="rounded"] .forum-pronouns-flair,
+.forum-preview-stage[data-forum-frame="rounded"] .forum-nsfw-block {
   border-radius: 6px;
 }
 

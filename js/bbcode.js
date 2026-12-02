@@ -29,11 +29,13 @@ export function sanitizeHttpUrl(raw) {
 }
 
 /**
- * Render classic BBCode ([b], [i], [u], [s], [quote], [code], [url], [spoiler], [list], [hr])
- * and light Markdown (**bold**, *italic*, `code`) into sanitized HTML.
+ * Render classic BBCode ([b], [i], [u], [s], [quote], [code], [url], [spoiler], [nsfw], [list], [hr])
+ * and light Markdown (**bold**, *italic*, `code`, ||spoiler||) into sanitized HTML.
  */
-export function renderForumMarkup(rawInput) {
+export function renderForumMarkup(rawInput, options = {}) {
   if (!rawInput) return '';
+  const rawMode = options?.nsfwMode;
+  const nsfwMode = rawMode === 'hide' || rawMode === 'show' ? rawMode : 'warn';
   const codeBlocks = [];
   let text = String(rawInput).replace(/\r\n/g, '\n');
 
@@ -75,10 +77,19 @@ export function renderForumMarkup(rawInput) {
     html = next;
   }
 
-  // 5. [spoiler] blocks
+  // 5. [spoiler] and [nsfw] blocks
   html = html.replace(/\[spoiler(?:=([^\]]{1,60}))?\]([\s\S]*?)\[\/spoiler\]/gi, (_, label, inner) => {
-    const title = label ? label.trim() : 'Spoiler — click to reveal';
+    const title = label ? label.trim() : 'Spoiler: click to reveal';
     return `<details class="forum-spoiler"><summary>${title}</summary><div class="forum-spoiler-body">${inner.trim()}</div></details>`;
+  });
+
+  html = html.replace(/\[nsfw(?:=([^\]]{1,60}))?\]([\s\S]*?)\[\/nsfw\]/gi, (_, label, inner) => {
+    if (nsfwMode === 'hide') {
+      return '<div class="forum-nsfw-block forum-nsfw-block--hidden" data-nsfw-hidden="true"><span class="forum-tag forum-tag--nsfw">18+ NSFW</span> <span>NSFW content hidden by your profile filter.</span></div>';
+    }
+    const title = label ? label.trim() : '18+ content: click to reveal';
+    const openAttr = nsfwMode === 'show' ? ' open' : '';
+    return `<details class="forum-nsfw-block"${openAttr}><summary><span class="forum-tag forum-tag--nsfw">18+ NSFW</span> ${title}</summary><div class="forum-nsfw-body">${inner.trim()}</div></details>`;
   });
 
   // 6. [list] blocks
@@ -113,6 +124,7 @@ export function renderForumMarkup(rawInput) {
     .replace(/\[i\]([\s\S]*?)\[\/i\]/gi, '<em>$1</em>')
     .replace(/\[u\]([\s\S]*?)\[\/u\]/gi, '<span class="forum-underline">$1</span>')
     .replace(/\[s\]([\s\S]*?)\[\/s\]/gi, '<del>$1</del>')
+    .replace(/\|\|([^\n|]+?)\|\|/g, '<span class="forum-inline-spoiler" tabindex="0" role="button" aria-expanded="false" title="Click to reveal spoiler">$1</span>')
     .replace(/\*\*([^\n*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/(^|[\s(>])\*([^*\n]+)\*(?=[\s.,!?)<]|$)/g, '$1<em>$2</em>');
 
@@ -122,7 +134,7 @@ export function renderForumMarkup(rawInput) {
     .replace(/\n/g, '<br>');
   html = `<p>${html}</p>`
     .replace(/<p>\s*<\/p>/g, '')
-    .replace(/<p>(\s*(?:<blockquote|<div class="forum-code-wrap"|<details class="forum-spoiler"|<ul class="forum-list"|<hr))/gi, '$1')
+    .replace(/<p>(\s*(?:<blockquote|<div class="forum-code-wrap"|<details class="forum-spoiler"|<details class="forum-nsfw-block"|<div class="forum-nsfw-block|<ul class="forum-list"|<hr))/gi, '$1')
     .replace(/(<\/blockquote>|<\/div>|<\/details>|<\/ul>|<hr class="forum-hr">)\s*<\/p>/gi, '$1');
 
   // 11. Restore protected inline code & code blocks

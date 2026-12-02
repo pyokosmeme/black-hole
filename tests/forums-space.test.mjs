@@ -215,7 +215,7 @@ test('Private forum enforces zero-leak privacy, Owner->Admin hierarchy, classic 
 
 test('BBCode renderer safely escapes HTML/XSS and renders classic tags', () => {
   const rendered = renderForumMarkup(
-    '<script>alert(1)</script>[b]Bold[/b] [quote=alice]Hello[/quote] [code=js]<img onerror=alert(1)>[/code] [url=javascript:alert(1)]bad[/url] [url=https://lastnpcalex.agency]ok[/url] [spoiler]secret[/spoiler] [list][*]one[*]two[/list]',
+    '<script>alert(1)</script>[b]Bold[/b] [quote=alice]Hello[/quote] [code=js]<img onerror=alert(1)>[/code] [url=javascript:alert(1)]bad[/url] [url=https://lastnpcalex.agency]ok[/url] [spoiler]secret[/spoiler] ||inline secret|| `||literal code||` [code][nsfw]literal block[/nsfw][/code] [list][*]one[*]two[/list]',
   );
   assert.doesNotMatch(rendered, /<script>/i);
   assert.doesNotMatch(rendered, /href="javascript:/i);
@@ -225,7 +225,24 @@ test('BBCode renderer safely escapes HTML/XSS and renders classic tags', () => {
   assert.match(rendered, /<pre class="forum-code"><code>&lt;img onerror=alert\(1\)&gt;<\/code><\/pre>/);
   assert.match(rendered, /<a class="forum-ext-link" href="https:\/\/lastnpcalex\.agency\/"/);
   assert.match(rendered, /<details class="forum-spoiler">/);
+  assert.match(rendered, /<span class="forum-inline-spoiler" tabindex="0" role="button" aria-expanded="false" title="Click to reveal spoiler">inline secret<\/span>/);
+  assert.match(rendered, /<code class="forum-inline-code">\|\|literal code\|\|<\/code>/);
+  assert.match(rendered, /<pre class="forum-code"><code>\[nsfw\]literal block\[\/nsfw\]<\/code><\/pre>/);
   assert.match(rendered, /<ul class="forum-list"><li>one<\/li><li>two<\/li><\/ul>/);
+
+  const hiddenNsfw = renderForumMarkup('Safe text [nsfw=Adult]secret adult <script>xss</script>[/nsfw]', { nsfwMode: 'hide' });
+  assert.doesNotMatch(hiddenNsfw, /secret adult/i);
+  assert.doesNotMatch(hiddenNsfw, /<script>/i);
+  assert.match(hiddenNsfw, /data-nsfw-hidden="true"/);
+
+  const warnNsfw = renderForumMarkup('[nsfw=Graphic]<script>bad</script> adult text[/nsfw]', { nsfwMode: 'warn' });
+  assert.match(warnNsfw, /^<details class="forum-nsfw-block"><summary>/);
+  assert.match(warnNsfw, /Graphic/);
+  assert.match(warnNsfw, /&lt;script&gt;bad&lt;\/script&gt;/);
+  assert.doesNotMatch(warnNsfw, /<script>/i);
+
+  const showNsfw = renderForumMarkup('[nsfw]adult text[/nsfw]', { nsfwMode: 'show' });
+  assert.match(showNsfw, /<details class="forum-nsfw-block" open>/);
 });
 
 test('Pre-bootstrap OAuth falls back safely and Owner can publish lexicons before Space Management', async () => {
@@ -656,6 +673,12 @@ test('NSFW board flags and profile nsfwMode (hide / warn / show) enforce filteri
       body: 'Safe slopfinder keyword match.',
     });
     assert.equal(sfwTopicRes.status, 201);
+    const sfwTopic = await sfwTopicRes.json();
+
+    assert.equal((await req('/api/forum/posts', 'POST', 'alice', {
+      topicUri: sfwTopic.uri,
+      body: 'SFW slopfinder reply with [spoiler]plot twist[/spoiler], ||hidden word||, and [nsfw]hidden adult phrase[/nsfw].',
+    })).status, 201);
 
     const nsfwTopicRes = await req('/api/forum/topics', 'POST', 'owner', {
       boardSlug: 'nsfw-slop',
@@ -700,7 +723,12 @@ test('NSFW board flags and profile nsfwMode (hide / warn / show) enforce filteri
     const hideSearch = await (await req('/api/forum/search?q=slopfinder', 'GET', 'alice')).json();
     assert.equal(hideSearch.topics.length, 1);
     assert.equal(hideSearch.topics[0].board_slug, 'sfw-slop');
-    assert.equal(hideSearch.posts.length, 0);
+    assert.equal(hideSearch.posts.length, 1);
+    assert.doesNotMatch(hideSearch.posts[0].body, /hidden adult phrase/);
+    assert.doesNotMatch(hideSearch.posts[0].body, /plot twist/);
+    assert.doesNotMatch(hideSearch.posts[0].body, /hidden word/);
+    assert.match(hideSearch.posts[0].body, /\[18\+ NSFW hidden\]/);
+    assert.match(hideSearch.posts[0].body, /\[spoiler hidden\]/);
 
     // 2. Alice switches to nsfwMode='warn': board appears flagged, lastTopic & search snippets are redacted, board returns 200
     assert.equal((await req('/api/forum/profile', 'PUT', 'alice', {
@@ -719,7 +747,8 @@ test('NSFW board flags and profile nsfwMode (hide / warn / show) enforce filteri
     const warnHit = warnSearch.topics.find(t => t.board_slug === 'nsfw-slop');
     assert.equal(warnHit.nsfw, true);
     assert.match(warnHit.title, /^\[18\+\]/);
-    assert.equal(warnSearch.posts[0].body, '18+ reply hidden until opened');
+    const warnNsfwReply = warnSearch.posts.find(p => p.board_slug === 'nsfw-slop');
+    assert.equal(warnNsfwReply.body, '18+ reply hidden until opened');
 
     // 3. Alice switches to nsfwMode='show': full unmasked title and search results are visible
     assert.equal((await req('/api/forum/profile', 'PUT', 'alice', {
@@ -733,7 +762,11 @@ test('NSFW board flags and profile nsfwMode (hide / warn / show) enforce filteri
 
     const showSearch = await (await req('/api/forum/search?q=slopfinder', 'GET', 'alice')).json();
     assert.equal(showSearch.topics.find(t => t.board_slug === 'nsfw-slop').title, 'Late Night Mature Slop');
-    assert.match(showSearch.posts[0].body, /Reply with slopfinder keyword/);
+    const showNsfwReply = showSearch.posts.find(p => p.board_slug === 'nsfw-slop');
+    assert.match(showNsfwReply.body, /Reply with slopfinder keyword/);
+    const showSfwReply = showSearch.posts.find(p => p.board_slug === 'sfw-slop');
+    assert.match(showSfwReply.body, /hidden adult phrase/);
+    assert.doesNotMatch(showSfwReply.body, /plot twist/);
 
     // 4. Admin can toggle NSFW flag via PUT /api/forum/admin/boards/:slug
     const flipRes = await req('/api/forum/admin/boards/sfw-slop', 'PUT', 'owner', { nsfw: true });

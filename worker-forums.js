@@ -298,6 +298,16 @@ function redactNsfwLastTopic(board) {
   };
 }
 
+function redactTagsForSearchSnippet(text, nsfwMode) {
+  let out = String(text || '')
+    .replace(/\[spoiler(?:=[^\]]{1,60})?\][\s\S]*?\[\/spoiler\]/gi, '[spoiler hidden]')
+    .replace(/\|\|[^\n|]+?\|\|/g, '[spoiler hidden]');
+  if (nsfwMode !== 'show') {
+    out = out.replace(/\[nsfw(?:=[^\]]{1,60})?\][\s\S]*?\[\/nsfw\]/gi, '[18+ NSFW hidden]');
+  }
+  return out;
+}
+
 /** Query boards with topic counts, post counts, and latest topic metadata. */
 async function queryBoardListWithStats(env, fSpace, isAdmin, whereSql = 'b.space_uri = ?', params = [fSpace]) {
   const tVis = isAdmin ? 't.deleted = 0' : 't.deleted = 0 AND t.hidden = 0';
@@ -1360,7 +1370,7 @@ export async function handleForumRequest(request, env, ctx) {
         author_handle: t.author_handle,
         rkey: t.rkey,
         title: warnNsfw && nsfw ? `[18+] ${t.title}` : t.title,
-        body: warnNsfw && nsfw ? '18+ content hidden until opened' : t.body,
+        body: warnNsfw && nsfw ? '18+ content hidden until opened' : redactTagsForSearchSnippet(t.body, viewerPrefs.nsfwMode),
         created_at: t.created_at,
         nsfw,
       };
@@ -1374,7 +1384,7 @@ export async function handleForumRequest(request, env, ctx) {
         board_slug: p.board_slug,
         author_did: p.author_did,
         author_handle: p.author_handle,
-        body: warnNsfw && nsfw ? '18+ reply hidden until opened' : p.body,
+        body: warnNsfw && nsfw ? '18+ reply hidden until opened' : redactTagsForSearchSnippet(p.body, viewerPrefs.nsfwMode),
         created_at: p.created_at,
         topic_title: warnNsfw && nsfw ? `[18+] ${p.topic_title}` : p.topic_title,
         nsfw,
