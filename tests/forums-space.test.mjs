@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../_worker.js';
 import { renderForumMarkup } from '../js/bbcode.js';
-import { FORUM_SPACE_TYPE, COMMENTS_SPACE_TYPE, forumSpaceUri } from '../space-protocol.js';
+import { FORUM_SPACE_TYPE, COMMENTS_SPACE_TYPE, COLLECTIONS, forumSpaceUri, projectRecordToDb } from '../space-protocol.js';
 import { makeSessionEnv } from './helpers/memory-d1.mjs';
 
 const OWNER_DID = 'did:plc:ccxl3ictrlvtrrgh5swvvg47';
@@ -553,11 +553,45 @@ test('Subforums persist in D1 and ATProto records, expose hierarchical API views
     assert.deepEqual(topicView.parentBoard, { slug: 'writers-readers', title: 'Writers & Readers Corner' });
     assert.equal(topicView.boards.find(b => b.slug === 'writers').parentSlug, 'writers-readers');
 
+    // Stale PDS board replay (older updatedAt without parentSlug) must NOT clobber newer D1 parent_slug / sort_order
+    const fSpace = forumSpaceUri();
+    await projectRecordToDb(env, fSpace, OWNER_DID, 'lastnpcalex.agency', COLLECTIONS.FORUM_BOARD, 'writers', {
+      $type: COLLECTIONS.FORUM_BOARD,
+      slug: 'writers',
+      category: 'OLD_CATEGORY',
+      title: 'Stale Writers',
+      description: 'Old PDS replay',
+      sortOrder: 99,
+      locked: false,
+      createdAt: '2025-01-01T00:00:00.000Z',
+      updatedAt: '2025-01-01T00:00:00.000Z',
+    });
+    const afterStale = await (await req('/api/forum/index', 'GET', 'alice')).json();
+    const afterStaleWriters = afterStale.boards.find(b => b.slug === 'writers');
+    assert.equal(afterStaleWriters.parentSlug, 'writers-readers');
+    assert.equal(afterStaleWriters.title, 'Writers');
+
     // Deleting parent promotes child subforums to top-level rather than orphaning them
     assert.equal((await req('/api/forum/admin/boards/writers-readers', 'DELETE', 'owner')).status, 200);
     const postDeleteIdx = await (await req('/api/forum/index', 'GET', 'alice')).json();
     assert.equal(postDeleteIdx.boards.find(b => b.slug === 'writers').parentSlug, null);
     assert.equal(postDeleteIdx.boards.find(b => b.slug === 'readers').parentSlug, null);
+
+    // Newer PDS board update (newer updatedAt) DOES project normally
+    const futureTs = new Date(Date.now() + 60_000).toISOString();
+    await projectRecordToDb(env, fSpace, OWNER_DID, 'lastnpcalex.agency', COLLECTIONS.FORUM_BOARD, 'writers', {
+      $type: COLLECTIONS.FORUM_BOARD,
+      slug: 'writers',
+      category: 'COMMON CHANNELS',
+      title: 'Writers Updated',
+      description: 'Newer PDS sync',
+      sortOrder: 15,
+      locked: false,
+      createdAt: '2025-01-01T00:00:00.000Z',
+      updatedAt: futureTs,
+    });
+    const afterFresh = await (await req('/api/forum/index', 'GET', 'alice')).json();
+    assert.equal(afterFresh.boards.find(b => b.slug === 'writers').title, 'Writers Updated');
   } finally {
     globalThis.fetch = origFetch;
   }

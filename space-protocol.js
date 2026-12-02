@@ -911,7 +911,8 @@ export async function projectRecordToDb(env, spaceUri, authorDid, authorHandle, 
          description = excluded.description,
          sort_order = excluded.sort_order,
          locked = excluded.locked,
-         updated_at = excluded.updated_at`,
+         updated_at = excluded.updated_at
+       WHERE excluded.updated_at >= forum_boards.updated_at`,
     ).bind(
       slug,
       parentSlug,
