@@ -448,3 +448,117 @@ test('Member settings store private Space PFP, forum-only preferences, and gate 
     globalThis.fetch = origFetch;
   }
 });
+
+test('Subforums persist in D1 and ATProto records, expose hierarchical API views, and enforce 1-level nesting', async () => {
+  const env = await makeSessionEnv({
+    sessions: {
+      owner: { did: OWNER_DID, handle: 'lastnpcalex.agency', pds: 'https://pds.owner', scope: ownerManageScopes },
+      alice: { did: ALICE_DID, handle: 'alice.example', pds: 'https://pds.alice.example', scope: `atproto ${fScope}` },
+    },
+  });
+
+  const log = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = mockForumPds(log);
+
+  const req = (path, method = 'GET', sessionId = null, body = null) => worker.fetch(new Request(`${FORUM_ORIGIN}${path}`, {
+    method,
+    headers: {
+      ...(sessionId ? { Cookie: `session=${sessionId}` } : {}),
+      ...(method !== 'GET' ? { Origin: FORUM_ORIGIN, 'Content-Type': 'application/json' } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  }), env);
+
+  try {
+    await req('/api/admin/spaces/bootstrap', 'POST', 'owner');
+    await req('/api/forum/admin/members', 'POST', 'owner', { handle: 'alice.example' });
+
+    const parentRes = await req('/api/forum/admin/boards', 'POST', 'owner', {
+      slug: 'writers-readers',
+      category: 'COMMON CHANNELS',
+      title: 'Writers & Readers Corner',
+      description: 'Writing, reading, drafts, and book talk.',
+      sortOrder: 70,
+    });
+    assert.equal(parentRes.status, 201);
+
+    const writersRes = await req('/api/forum/admin/boards', 'POST', 'owner', {
+      slug: 'writers',
+      parentSlug: 'writers-readers',
+      category: 'IGNORED CATEGORY',
+      title: 'Writers',
+      description: 'Drafts, craft, worldbuilding, and works in progress.',
+      sortOrder: 10,
+    });
+    assert.equal(writersRes.status, 201);
+    const writersData = await writersRes.json();
+    assert.equal(writersData.parentSlug, 'writers-readers');
+
+    const readersRes = await req('/api/forum/admin/boards', 'POST', 'owner', {
+      slug: 'readers',
+      parentSlug: 'writers-readers',
+      category: 'COMMON CHANNELS',
+      title: 'Readers',
+      description: 'Book discussions, recommendations, and current reads.',
+      sortOrder: 20,
+    });
+    assert.equal(readersRes.status, 201);
+
+    // Reject 2nd-level nesting, missing parent, and self-parenting
+    assert.equal((await req('/api/forum/admin/boards', 'POST', 'owner', {
+      slug: 'poetry',
+      parentSlug: 'writers',
+      title: 'Poetry',
+    })).status, 400);
+    assert.equal((await req('/api/forum/admin/boards', 'POST', 'owner', {
+      slug: 'orphan',
+      parentSlug: 'nonexistent',
+      title: 'Orphan',
+    })).status, 400);
+    assert.equal((await req('/api/forum/admin/boards/writers-readers', 'PUT', 'owner', {
+      parentSlug: 'writers-readers',
+    })).status, 400);
+    // Reject turning a parent that has subforums into a subforum
+    assert.equal((await req('/api/forum/admin/boards/writers-readers', 'PUT', 'owner', {
+      parentSlug: 'general',
+    })).status, 400);
+
+    // Index reflects parentSlug and aligned category inherited from parent
+    const idx = await (await req('/api/forum/index', 'GET', 'alice')).json();
+    const writersRow = idx.boards.find(b => b.slug === 'writers');
+    assert.equal(writersRow.parentSlug, 'writers-readers');
+    assert.equal(writersRow.category, 'COMMON CHANNELS');
+
+    // Topic posted inside a subforum updates subforum stats & resolves parentBoard in topic/board endpoints
+    const tRes = await req('/api/forum/topics', 'POST', 'alice', {
+      boardSlug: 'writers',
+      title: 'Opening scene pacing',
+      body: 'Feedback on draft chapter one.',
+    });
+    assert.equal(tRes.status, 201);
+    const { rkey } = await tRes.json();
+
+    const parentView = await (await req('/api/forum/boards/writers-readers', 'GET', 'alice')).json();
+    assert.equal(parentView.parentBoard, null);
+    assert.deepEqual(parentView.subforums.map(s => s.slug), ['writers', 'readers']);
+    assert.equal(parentView.subforums[0].topicCount, 1);
+    assert.equal(parentView.subforums[0].lastTopic.title, 'Opening scene pacing');
+
+    const childView = await (await req('/api/forum/boards/writers', 'GET', 'alice')).json();
+    assert.deepEqual(childView.parentBoard, { slug: 'writers-readers', title: 'Writers & Readers Corner' });
+    assert.deepEqual(childView.subforums, []);
+
+    const topicView = await (await req(`/api/forum/topics/${encodeURIComponent(ALICE_DID)}/${rkey}`, 'GET', 'alice')).json();
+    assert.deepEqual(topicView.parentBoard, { slug: 'writers-readers', title: 'Writers & Readers Corner' });
+    assert.equal(topicView.boards.find(b => b.slug === 'writers').parentSlug, 'writers-readers');
+
+    // Deleting parent promotes child subforums to top-level rather than orphaning them
+    assert.equal((await req('/api/forum/admin/boards/writers-readers', 'DELETE', 'owner')).status, 200);
+    const postDeleteIdx = await (await req('/api/forum/index', 'GET', 'alice')).json();
+    assert.equal(postDeleteIdx.boards.find(b => b.slug === 'writers').parentSlug, null);
+    assert.equal(postDeleteIdx.boards.find(b => b.slug === 'readers').parentSlug, null);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

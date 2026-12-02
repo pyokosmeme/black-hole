@@ -388,6 +388,69 @@
   line-height: 1.45;
 }
 
+.forum-subforums-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 8px;
+}
+
+.forum-subforums-label {
+  font-family: var(--font-signal-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.forum-subforum-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid var(--stroke);
+  background: var(--vessel-hover);
+  font-family: var(--font-signal-mono);
+  font-size: 0.74rem;
+  color: var(--accent);
+  text-decoration: none;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.forum-subforum-chip:hover,
+.forum-subforum-chip:focus-visible {
+  border-color: var(--stroke-hover, var(--accent));
+  color: var(--text-heading);
+  text-decoration: underline;
+}
+
+.forum-subforums-section {
+  margin: 10px 0 18px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--stroke-subtle);
+}
+
+.forum-subforums-heading {
+  font-family: var(--font-signal-mono);
+  font-size: 0.74rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: 6px;
+}
+
+.forum-admin-parent-tag {
+  display: inline-block;
+  margin-left: 8px;
+  font-family: var(--font-signal-mono);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
 .forum-col-stat {
   font-family: var(--font-signal-mono);
   font-size: 0.82rem;
@@ -924,6 +987,12 @@ body.light-mode .forum-topic-head,
 body[data-theme="space-light"] .forum-topic-head,
 body[data-theme="light"] .forum-topic-head {
   background: rgba(29, 78, 216, 0.08);
+}
+
+body.light-mode .forum-subforum-chip,
+body[data-theme="space-light"] .forum-subforum-chip,
+body[data-theme="light"] .forum-subforum-chip {
+  background: rgba(29, 78, 216, 0.07);
 }
 
 body.light-mode .forum-postbit-author,
@@ -1707,6 +1776,11 @@ body.forum-page[data-forum-frame="rounded"] .forum-pronouns-flair,
 .forum-preview-stage[data-forum-frame="rounded"] .forum-avatar,
 .forum-preview-stage[data-forum-frame="rounded"] .forum-pronouns-flair {
   border-radius: 6px;
+}
+
+body.forum-page[data-forum-frame="rounded"] .forum-subforum-chip,
+.forum-preview-stage[data-forum-frame="rounded"] .forum-subforum-chip {
+  border-radius: 999px;
 }
 
 /* ── Typography Presets ── */

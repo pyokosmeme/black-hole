@@ -898,10 +898,13 @@ export async function projectRecordToDb(env, spaceUri, authorDid, authorHandle, 
     if (!(await isAuthorityOrAdmin(env, spaceUri, authorDid))) return;
     const slug = String(value.slug || rkey || '').trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(slug)) return;
+    const rawParent = typeof value.parentSlug === 'string' ? value.parentSlug.trim().toLowerCase() : '';
+    const parentSlug = (/^[a-z0-9][a-z0-9-]{0,62}$/.test(rawParent) && rawParent !== slug) ? rawParent : null;
     await env.DB.prepare(
-      `INSERT INTO forum_boards (slug, space_uri, record_uri, author_did, category, title, description, sort_order, locked, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO forum_boards (slug, parent_slug, space_uri, record_uri, author_did, category, title, description, sort_order, locked, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(slug) DO UPDATE SET
+         parent_slug = excluded.parent_slug,
          record_uri = excluded.record_uri,
          category = excluded.category,
          title = excluded.title,
@@ -911,6 +914,7 @@ export async function projectRecordToDb(env, spaceUri, authorDid, authorHandle, 
          updated_at = excluded.updated_at`,
     ).bind(
       slug,
+      parentSlug,
       spaceUri,
       recordUri,
       authorDid,

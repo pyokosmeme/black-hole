@@ -253,6 +253,7 @@ function parseProfilePrefs(prefsJson) {
 function formatBoardRow(b) {
   return {
     slug: b.slug,
+    parentSlug: b.parent_slug || null,
     category: b.category,
     title: b.title,
     description: b.description || '',
@@ -268,6 +269,39 @@ function formatBoardRow(b) {
       authorHandle: b.last_topic_author_handle || b.last_topic_author_did,
     } : null,
   };
+}
+
+/** Query boards with topic counts, post counts, and latest topic metadata. */
+async function queryBoardListWithStats(env, fSpace, isAdmin, whereSql = 'b.space_uri = ?', params = [fSpace]) {
+  const tVis = isAdmin ? 't.deleted = 0' : 't.deleted = 0 AND t.hidden = 0';
+  const rows = (await env.DB.prepare(
+    `SELECT
+       b.*,
+       (SELECT COUNT(*) FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis}) AS topic_count,
+       (SELECT COALESCE(SUM(1 + t.reply_count), 0) FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis}) AS post_count,
+       (SELECT t.uri FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis} ORDER BY t.last_post_at DESC LIMIT 1) AS last_topic_uri,
+       (SELECT t.title FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis} ORDER BY t.last_post_at DESC LIMIT 1) AS last_topic_title,
+       (SELECT t.last_post_at FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis} ORDER BY t.last_post_at DESC LIMIT 1) AS last_topic_at,
+       (SELECT t.last_post_author_did FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis} ORDER BY t.last_post_at DESC LIMIT 1) AS last_topic_author_did,
+       (SELECT t.last_post_author_handle FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis} ORDER BY t.last_post_at DESC LIMIT 1) AS last_topic_author_handle
+     FROM forum_boards b
+     WHERE ${whereSql}
+     ORDER BY b.sort_order ASC, b.title ASC`,
+  ).bind(...params).all()).results || [];
+  return rows.map(formatBoardRow);
+}
+
+/** Validate an optional 1-level parent board reference. */
+async function resolveValidParentBoard(env, fSpace, slug, rawParent) {
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(rawParent) || rawParent === slug) {
+    return { error: 'Valid parentSlug required (cannot reference self)' };
+  }
+  const parentRow = await env.DB.prepare(
+    'SELECT slug, category, parent_slug FROM forum_boards WHERE slug = ? AND space_uri = ?',
+  ).bind(rawParent, fSpace).first();
+  if (!parentRow) return { error: 'Parent board not found' };
+  if (parentRow.parent_slug) return { error: 'Subforums can only be nested one level deep' };
+  return { parentSlug: rawParent, parentRow };
 }
 
 function formatTopicRow(t) {
@@ -678,22 +712,7 @@ export async function handleForumRequest(request, env, ctx) {
   // ── GET /api/forum/index ──
   if (pathname === '/api/forum/index' && request.method === 'GET') {
     const tVis = isAdmin ? 't.deleted = 0' : 't.deleted = 0 AND t.hidden = 0';
-    const boardsRaw = (await env.DB.prepare(
-      `SELECT
-         b.*,
-         (SELECT COUNT(*) FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis}) AS topic_count,
-         (SELECT COALESCE(SUM(1 + t.reply_count), 0) FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis}) AS post_count,
-         (SELECT t.uri FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis} ORDER BY t.last_post_at DESC LIMIT 1) AS last_topic_uri,
-         (SELECT t.title FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis} ORDER BY t.last_post_at DESC LIMIT 1) AS last_topic_title,
-         (SELECT t.last_post_at FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis} ORDER BY t.last_post_at DESC LIMIT 1) AS last_topic_at,
-         (SELECT t.last_post_author_did FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis} ORDER BY t.last_post_at DESC LIMIT 1) AS last_topic_author_did,
-         (SELECT t.last_post_author_handle FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis} ORDER BY t.last_post_at DESC LIMIT 1) AS last_topic_author_handle
-       FROM forum_boards b
-       WHERE b.space_uri = ?
-       ORDER BY b.sort_order ASC, b.title ASC`,
-    ).bind(fSpace).all()).results || [];
-
-    const boards = boardsRaw.map(formatBoardRow);
+    const boards = await queryBoardListWithStats(env, fSpace, isAdmin);
     const topicTotals = await env.DB.prepare(
       `SELECT COUNT(*) AS topics, COALESCE(SUM(1 + reply_count), 0) AS posts FROM forum_topics t WHERE t.space_uri = ? AND ${tVis}`,
     ).bind(fSpace).first();
@@ -734,6 +753,11 @@ export async function handleForumRequest(request, env, ctx) {
     const board = await env.DB.prepare('SELECT * FROM forum_boards WHERE slug = ? AND space_uri = ?').bind(slug, fSpace).first();
     if (!board) return jsonResponse({ error: 'Board not found' }, 404, request);
 
+    const parentBoard = board.parent_slug
+      ? await env.DB.prepare('SELECT slug, title FROM forum_boards WHERE slug = ? AND space_uri = ?').bind(board.parent_slug, fSpace).first()
+      : null;
+    const subforums = await queryBoardListWithStats(env, fSpace, isAdmin, 'b.parent_slug = ? AND b.space_uri = ?', [slug, fSpace]);
+
     const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10) || 1);
     const offset = (page - 1) * PAGE_SIZE;
     const visibilityClause = isAdmin ? 't.deleted = 0' : 't.deleted = 0 AND t.hidden = 0';
@@ -756,6 +780,8 @@ export async function handleForumRequest(request, env, ctx) {
 
     return jsonResponse({
       board: formatBoardRow(board),
+      parentBoard: parentBoard ? { slug: parentBoard.slug, title: parentBoard.title } : null,
+      subforums,
       topics: topicsRaw.map(formatTopicRow),
       page,
       totalPages,
@@ -785,6 +811,9 @@ export async function handleForumRequest(request, env, ctx) {
         return jsonResponse({ error: 'Topic not found' }, 404, request);
       }
       const board = await env.DB.prepare('SELECT * FROM forum_boards WHERE slug = ?').bind(topicRow.board_slug).first();
+      const parentBoard = board?.parent_slug
+        ? await env.DB.prepare('SELECT slug, title FROM forum_boards WHERE slug = ? AND space_uri = ?').bind(board.parent_slug, fSpace).first()
+        : null;
       const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10) || 1);
       const offset = (page - 1) * PAGE_SIZE;
       const postVis = isAdmin ? 'p.deleted = 0' : 'p.deleted = 0 AND p.hidden = 0';
@@ -805,12 +834,19 @@ export async function handleForumRequest(request, env, ctx) {
          LIMIT ? OFFSET ?`,
       ).bind(topicUri, PAGE_SIZE, offset).all()).results || [];
 
-      const boards = (await env.DB.prepare(
-        'SELECT slug, title, category FROM forum_boards WHERE space_uri = ? ORDER BY sort_order ASC',
+      const boardsRaw = (await env.DB.prepare(
+        'SELECT slug, title, category, parent_slug FROM forum_boards WHERE space_uri = ? ORDER BY sort_order ASC, title ASC',
       ).bind(fSpace).all()).results || [];
+      const boards = boardsRaw.map(b => ({
+        slug: b.slug,
+        title: b.title,
+        category: b.category,
+        parentSlug: b.parent_slug || null,
+      }));
 
       return jsonResponse({
         board: board ? formatBoardRow(board) : null,
+        parentBoard: parentBoard ? { slug: parentBoard.slug, title: parentBoard.title } : null,
         topic: formatTopicRow(topicRow),
         posts: postsRaw.map(formatPostRow),
         boards,
@@ -1223,6 +1259,7 @@ export async function handleForumRequest(request, env, ctx) {
     if (!isAdmin) return jsonResponse({ error: 'Admin access required' }, 403, request);
     const body = await request.json().catch(() => null);
     const slug = String(body?.slug || '').trim().toLowerCase();
+    const rawParent = typeof body?.parentSlug === 'string' ? body.parentSlug.trim().toLowerCase() : '';
     const category = String(body?.category || 'GENERAL').trim().slice(0, 80);
     const title = String(body?.title || '').trim().slice(0, 120);
     const description = String(body?.description || '').trim().slice(0, 400);
@@ -1234,11 +1271,21 @@ export async function handleForumRequest(request, env, ctx) {
     const existing = await env.DB.prepare('SELECT slug FROM forum_boards WHERE slug = ?').bind(slug).first();
     if (existing) return jsonResponse({ error: 'A board with that slug already exists' }, 409, request);
 
+    let parentSlug = null;
+    let effectiveCategory = category;
+    if (rawParent) {
+      const resolved = await resolveValidParentBoard(env, fSpace, slug, rawParent);
+      if (resolved.error) return jsonResponse({ error: resolved.error }, 400, request);
+      parentSlug = resolved.parentSlug;
+      effectiveCategory = resolved.parentRow.category;
+    }
+
     const nowIso = new Date().toISOString();
     const record = {
       $type: COLLECTIONS.FORUM_BOARD,
       slug,
-      category,
+      ...(parentSlug ? { parentSlug } : {}),
+      category: effectiveCategory,
       title,
       description,
       sortOrder,
@@ -1256,7 +1303,7 @@ export async function handleForumRequest(request, env, ctx) {
       });
     }
     await projectRecordToDb(env, fSpace, session.did, session.handle, COLLECTIONS.FORUM_BOARD, slug, record);
-    return jsonResponse({ ok: true, slug }, 201, request);
+    return jsonResponse({ ok: true, slug, parentSlug }, 201, request);
   }
 
   const boardAdminMatch = pathname.match(/^\/api\/forum\/admin\/boards\/([a-z0-9-]+)$/);
@@ -1268,7 +1315,28 @@ export async function handleForumRequest(request, env, ctx) {
 
     if (request.method === 'PUT') {
       const body = await request.json().catch(() => null);
-      const category = body?.category !== undefined ? String(body.category).trim().slice(0, 80) : existing.category;
+      let parentSlug = existing.parent_slug || null;
+      let parentRow = null;
+      if (body?.parentSlug !== undefined) {
+        const rawParent = typeof body.parentSlug === 'string' ? body.parentSlug.trim().toLowerCase() : '';
+        if (!rawParent) {
+          parentSlug = null;
+        } else {
+          const resolved = await resolveValidParentBoard(env, fSpace, slug, rawParent);
+          if (resolved.error) return jsonResponse({ error: resolved.error }, 400, request);
+          const childCount = await env.DB.prepare(
+            'SELECT COUNT(*) AS cnt FROM forum_boards WHERE parent_slug = ? AND space_uri = ?',
+          ).bind(slug, fSpace).first();
+          if (Number(childCount?.cnt || 0) > 0) {
+            return jsonResponse({ error: 'A board with subforums cannot become a subforum' }, 400, request);
+          }
+          parentSlug = resolved.parentSlug;
+          parentRow = resolved.parentRow;
+        }
+      }
+      const category = parentRow
+        ? parentRow.category
+        : (body?.category !== undefined ? String(body.category).trim().slice(0, 80) : existing.category);
       const title = body?.title !== undefined ? String(body.title).trim().slice(0, 120) : existing.title;
       const description = body?.description !== undefined ? String(body.description).trim().slice(0, 400) : existing.description;
       const sortOrder = body?.sortOrder !== undefined ? Math.max(0, Math.floor(Number(body.sortOrder) || 0)) : existing.sort_order;
@@ -1278,6 +1346,7 @@ export async function handleForumRequest(request, env, ctx) {
       const record = {
         $type: COLLECTIONS.FORUM_BOARD,
         slug,
+        ...(parentSlug ? { parentSlug } : {}),
         category,
         title,
         description,
@@ -1296,10 +1365,10 @@ export async function handleForumRequest(request, env, ctx) {
         });
       }
       await env.DB.prepare(
-        `UPDATE forum_boards SET category = ?, title = ?, description = ?, sort_order = ?, locked = ?, updated_at = ?
+        `UPDATE forum_boards SET parent_slug = ?, category = ?, title = ?, description = ?, sort_order = ?, locked = ?, updated_at = ?
          WHERE slug = ?`,
-      ).bind(category, title, description, sortOrder, locked ? 1 : 0, nowIso, slug).run();
-      return jsonResponse({ ok: true, slug }, 200, request);
+      ).bind(parentSlug, category, title, description, sortOrder, locked ? 1 : 0, nowIso, slug).run();
+      return jsonResponse({ ok: true, slug, parentSlug }, 200, request);
     }
 
     if (request.method === 'DELETE') {
@@ -1319,6 +1388,7 @@ export async function handleForumRequest(request, env, ctx) {
           });
         } catch { /* ignore if absent on PDS */ }
       }
+      await env.DB.prepare('UPDATE forum_boards SET parent_slug = NULL WHERE parent_slug = ? AND space_uri = ?').bind(slug, fSpace).run();
       await env.DB.prepare('DELETE FROM forum_boards WHERE slug = ?').bind(slug).run();
       return jsonResponse({ deleted: true }, 200, request);
     }

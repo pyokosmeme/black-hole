@@ -37,6 +37,7 @@ def make_forum_state(role='owner'):
         'boards': [
             {
                 'slug': 'announcements',
+                'parentSlug': None,
                 'category': 'SIGNAL OPERATIONS',
                 'title': 'Transmissions & Advisories',
                 'description': 'Official announcements, protocol releases, and security advisories.',
@@ -54,6 +55,7 @@ def make_forum_state(role='owner'):
             },
             {
                 'slug': 'general',
+                'parentSlug': None,
                 'category': 'COMMON CHANNELS',
                 'title': 'Void Terminal',
                 'description': 'Open discussion for cleared members of the private space.',
@@ -71,6 +73,7 @@ def make_forum_state(role='owner'):
             },
             {
                 'slug': 'introductions',
+                'parentSlug': None,
                 'category': 'COMMON CHANNELS',
                 'title': 'Introductions',
                 'description': 'Say hello to the rest of the private forum.',
@@ -80,8 +83,80 @@ def make_forum_state(role='owner'):
                 'postCount': 0,
                 'lastTopic': None,
             },
+            {
+                'slug': 'writers-readers',
+                'parentSlug': None,
+                'category': 'COMMON CHANNELS',
+                'title': 'Writers & Readers Corner',
+                'description': 'Writing, reading, drafts, and book talk.',
+                'sortOrder': 40,
+                'locked': False,
+                'topicCount': 0,
+                'postCount': 0,
+                'lastTopic': None,
+            },
+            {
+                'slug': 'writers',
+                'parentSlug': 'writers-readers',
+                'category': 'COMMON CHANNELS',
+                'title': 'Writers',
+                'description': 'Drafts, craft, worldbuilding, and works in progress.',
+                'sortOrder': 10,
+                'locked': False,
+                'topicCount': 1,
+                'postCount': 1,
+                'lastTopic': {
+                    'uri': f'{FORUM_SPACE}/{ALICE_DID}/agency.lastnpcalex.forum.topic/3mtop_w1',
+                    'title': 'Chapter One Draft Notes',
+                    'lastPostAt': '2026-12-02T00:52:00.000Z',
+                    'authorDid': ALICE_DID,
+                    'authorHandle': 'alice.example',
+                },
+            },
+            {
+                'slug': 'readers',
+                'parentSlug': 'writers-readers',
+                'category': 'COMMON CHANNELS',
+                'title': 'Readers',
+                'description': 'Book discussions, recommendations, and current reads.',
+                'sortOrder': 20,
+                'locked': False,
+                'topicCount': 0,
+                'postCount': 0,
+                'lastTopic': None,
+            },
         ],
-        'extra_topics': {},
+        'extra_topics': {
+            '3mtop_w1': {
+                'uri': f'{FORUM_SPACE}/{ALICE_DID}/agency.lastnpcalex.forum.topic/3mtop_w1',
+                'boardSlug': 'writers',
+                'authorDid': ALICE_DID,
+                'authorHandle': 'alice.example',
+                'rkey': '3mtop_w1',
+                'title': 'Chapter One Draft Notes',
+                'body': 'Working through the opening scene pacing.',
+                'pinned': False,
+                'announcement': False,
+                'locked': False,
+                'hidden': False,
+                'replyCount': 0,
+                'createdAt': '2026-12-02T00:52:00.000Z',
+                'updatedAt': None,
+                'lastPostAt': '2026-12-02T00:52:00.000Z',
+                'lastPostAuthorDid': ALICE_DID,
+                'lastPostAuthorHandle': 'alice.example',
+                'authorProfile': {
+                    'displayName': 'Alice Null',
+                    'pronouns': 'she/they',
+                    'title': 'Signal Runner',
+                    'signature': '[i]Orbital relay // node 04[/i]',
+                    'location': 'Ya Ke Lagrange',
+                    'postCount': 15,
+                    'joinedAt': '2026-09-01T00:00:00.000Z',
+                    'role': 'member',
+                },
+            },
+        },
         'topic': {
             'uri': f'{FORUM_SPACE}/{ALICE_DID}/agency.lastnpcalex.forum.topic/3mtop2',
             'boardSlug': 'general',
@@ -250,12 +325,21 @@ def make_router(state):
         if path.startswith('/api/forum/boards/'):
             slug = path.rsplit('/', 1)[-1]
             board = next((b for b in state['boards'] if b['slug'] == slug), state['boards'][0])
+            parent_slug = board.get('parentSlug')
+            parent_board = (
+                next(({'slug': b['slug'], 'title': b['title']} for b in state['boards'] if b['slug'] == parent_slug), None)
+                if parent_slug
+                else None
+            )
+            subforums = [b for b in state['boards'] if b.get('parentSlug') == slug]
             if slug == 'general':
                 topics = [state['topic'], *[t for t in state['extra_topics'].values() if t['boardSlug'] == 'general']]
             else:
                 topics = [t for t in state['extra_topics'].values() if t['boardSlug'] == slug]
             route.fulfill(json={
                 'board': board,
+                'parentBoard': parent_board,
+                'subforums': subforums,
                 'topics': topics,
                 'page': 1,
                 'totalPages': 1,
@@ -321,9 +405,16 @@ def make_router(state):
                 return
             topic = state['extra_topics'].get(rkey, state['topic'])
             board = next((b for b in state['boards'] if b['slug'] == topic['boardSlug']), state['boards'][1])
+            parent_slug = board.get('parentSlug')
+            parent_board = (
+                next(({'slug': b['slug'], 'title': b['title']} for b in state['boards'] if b['slug'] == parent_slug), None)
+                if parent_slug
+                else None
+            )
             posts = [] if rkey in state['extra_topics'] else state['posts']
             route.fulfill(json={
                 'board': board,
+                'parentBoard': parent_board,
                 'topic': topic,
                 'posts': posts,
                 'boards': state['boards'],
@@ -628,6 +719,33 @@ def run():
         settle(page, 250)
         page.screenshot(path=str(SHOTS / 'forums-index-dark-1366.png'))
 
+        # Verify subforum chips & rolled-up counters on Board Index, then navigate Parent -> Subforum -> Parent breadcrumb
+        wr_row = page.locator('.forum-board-row', has_text='Writers & Readers Corner')
+        assert wr_row.locator('.forum-subforum-chip', has_text='Writers').is_visible()
+        assert wr_row.locator('.forum-subforum-chip', has_text='Readers').is_visible()
+        assert wr_row.locator('.forum-last-link', has_text='Chapter One Draft Notes').is_visible()
+        wr_row.locator('.forum-board-title').click()
+        page.wait_for_selector('.forum-subforums-section')
+        assert 'WRITERS & READERS CORNER' in page.locator('#board-title-h').inner_text()
+        assert page.locator('.forum-subforums-section .forum-board-row').count() == 2
+        page.screenshot(path=str(SHOTS / 'forums-subforums-1366.png'))
+
+        page.set_viewport_size({'width': 390, 'height': 844})
+        settle(page, 200)
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'subforums overflow at 390x844'
+        page.set_viewport_size({'width': 1366, 'height': 768})
+        settle(page, 150)
+
+        page.locator('.forum-subforums-section .forum-board-title', has_text='Writers').click()
+        page.wait_for_selector('#board-title-h')
+        assert 'WRITERS' in page.locator('#board-title-h').inner_text()
+        crumbs_text = page.locator('#forum-breadcrumbs').inner_text()
+        assert 'Board Index' in crumbs_text and 'Writers & Readers Corner' in crumbs_text and 'Writers' in crumbs_text
+        page.locator('#forum-breadcrumbs a', has_text='Writers & Readers Corner').click()
+        page.wait_for_selector('.forum-subforums-section')
+        page.locator('#forum-breadcrumbs a', has_text='Board Index').click()
+        page.wait_for_selector('.forum-board-row')
+
         # Verify clicking "Last Post" topic link directly on Board Index opens the valid /topic/did:... URL
         page.locator('.forum-board-row', has_text='Void Terminal').locator('.forum-last-link').click()
         page.wait_for_selector('#topic-head-title')
@@ -733,6 +851,8 @@ def run():
         page.locator('.forum-tab-btn[data-nav="mod"]').click()
         page.wait_for_selector('.forum-admin-tabs')
         page.wait_for_selector('.forum-data-table button:has-text("Open")')
+        assert page.locator('select[aria-label="Parent Board"] option', has_text='Writers & Readers Corner').count() == 1
+        assert page.locator('.forum-admin-parent-tag', has_text='writers-readers').count() == 2
         assert page.locator('.forum-admin-tabs button', has_text='Admins (Owner Only)').is_visible()
         page.locator('.forum-admin-tabs button', has_text='Admins (Owner Only)').click()
         page.wait_for_selector('button:has-text("Grant Admin Role")')

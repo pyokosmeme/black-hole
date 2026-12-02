@@ -119,6 +119,7 @@ export const SPACE_LEXICONS = [
           required: ['slug', 'category', 'title', 'description', 'sortOrder', 'locked', 'createdAt', 'updatedAt'],
           properties: {
             slug: { type: 'string', maxLength: 64 },
+            parentSlug: { type: 'string', maxLength: 64 },
             category: { type: 'string', maxLength: 80 },
             title: { type: 'string', maxLength: 120 },
             description: { type: 'string', maxLength: 400 },

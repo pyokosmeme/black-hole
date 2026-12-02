@@ -519,6 +519,121 @@ function renderGate() {
   }, 'Sign out'));
 }
 
+/* ── Shared Board Hierarchy + Row Builders ── */
+function orderBoardsHierarchically(boards = []) {
+  const bySlug = new Map(boards.map(b => [b.slug, b]));
+  const childrenByParent = new Map();
+  const topLevel = [];
+  for (const b of boards) {
+    if (b.parentSlug && bySlug.has(b.parentSlug)) {
+      if (!childrenByParent.has(b.parentSlug)) childrenByParent.set(b.parentSlug, []);
+      childrenByParent.get(b.parentSlug).push(b);
+    } else {
+      topLevel.push(b);
+    }
+  }
+  const flatHierarchy = [];
+  for (const b of topLevel) {
+    flatHierarchy.push(b);
+    for (const child of childrenByParent.get(b.slug) || []) {
+      flatHierarchy.push(child);
+    }
+  }
+  return { bySlug, topLevel, childrenByParent, flatHierarchy };
+}
+
+function pickLatestTopic(boardsList) {
+  let latest = null;
+  for (const item of boardsList) {
+    const candidate = item?.lastTopic;
+    if (!candidate) continue;
+    if (!latest || String(candidate.lastPostAt || '') > String(latest.lastPostAt || '')) {
+      latest = candidate;
+    }
+  }
+  return latest;
+}
+
+function buildBoardRow(b, subforums = []) {
+  const totalTopics = (b.topicCount || 0) + subforums.reduce((acc, s) => acc + (s.topicCount || 0), 0);
+  const totalPosts = (b.postCount || 0) + subforums.reduce((acc, s) => acc + (s.postCount || 0), 0);
+  const latestTopic = pickLatestTopic([b, ...subforums]);
+
+  const lastCell = el('div', { class: 'forum-last-cell' });
+  if (latestTopic) {
+    const ref = parseSpaceRecordRef(latestTopic.uri);
+    if (ref) {
+      const href = `/topic/${encodeURIComponent(ref.authorDid)}/${encodeURIComponent(ref.rkey)}`;
+      lastCell.appendChild(el('a', {
+        class: 'forum-last-link',
+        href: routePath(href),
+        onclick: e => {
+          e.preventDefault();
+          navigate(href);
+        },
+      }, latestTopic.title));
+    } else {
+      lastCell.appendChild(el('div', { class: 'forum-last-link' }, latestTopic.title));
+    }
+    lastCell.appendChild(el('div', {}, `by @${latestTopic.authorHandle} · ${fmtDate(latestTopic.lastPostAt)}`));
+  } else {
+    lastCell.appendChild(el('div', { class: 'forum-last-empty' }, 'No topics yet'));
+    if (!b.locked || me.isAdmin) {
+      lastCell.appendChild(el('button', {
+        type: 'button',
+        class: 'forum-btn forum-btn--sm forum-btn--primary forum-board-cta',
+        onclick: () => navigate(`/board/${b.slug}?compose=1`),
+      }, '+ New Topic'));
+    } else {
+      lastCell.appendChild(el('button', {
+        type: 'button',
+        class: 'forum-btn forum-btn--sm forum-board-cta',
+        onclick: () => navigate(`/board/${b.slug}`),
+      }, 'View Board'));
+    }
+  }
+
+  const subRow = subforums.length
+    ? el('div', { class: 'forum-subforums-row' },
+        el('span', { class: 'forum-subforums-label' }, 'Subforums:'),
+        subforums.map(sub => el('a', {
+          class: 'forum-subforum-chip',
+          href: routePath(`/board/${sub.slug}`),
+          onclick: e => {
+            e.preventDefault();
+            e.stopPropagation();
+            navigate(`/board/${sub.slug}`);
+          },
+        }, `${sub.locked ? '✖' : '◈'} ${sub.title}`)),
+      )
+    : null;
+
+  return el('div', {
+    class: 'forum-board-row forum-board-row--clickable',
+    onclick: e => {
+      if (e.target.closest('a, button')) return;
+      navigate(`/board/${b.slug}`);
+    },
+  },
+    el('div', { class: 'forum-board-ident' },
+      el('div', { class: 'forum-board-glyph', 'aria-hidden': 'true' }, b.locked ? '✖' : '◈'),
+      el('div', { class: 'forum-board-info' },
+        el('a', {
+          class: 'forum-board-title',
+          href: routePath(`/board/${b.slug}`),
+          onclick: e => { e.preventDefault(); navigate(`/board/${b.slug}`); },
+        }, b.title),
+        b.locked ? el('span', { class: 'forum-tag forum-tag--lock', style: 'margin-left:8px' }, 'LOCKED') : null,
+        el('p', { class: 'forum-board-desc' }, b.description),
+        subRow,
+      ),
+    ),
+    el('div', { class: 'forum-col-stat' }, el('span', { class: 'forum-col-stat-label' }, 'Topics:'), String(totalTopics)),
+    el('div', { class: 'forum-col-stat' }, el('span', { class: 'forum-col-stat-label' }, 'Posts:'), String(totalPosts)),
+    lastCell,
+  );
+}
+
 /* ── View: Board Index ── */
 async function renderIndex() {
   updateSubnav('index');
@@ -527,8 +642,9 @@ async function renderIndex() {
   const data = await api('/api/forum/index');
   viewEl.innerHTML = '';
 
+  const { topLevel, childrenByParent } = orderBoardsHierarchically(data.boards || []);
   const grouped = new Map();
-  for (const b of data.boards || []) {
+  for (const b of topLevel) {
     if (!grouped.has(b.category)) grouped.set(b.category, []);
     grouped.get(b.category).push(b);
   }
@@ -568,63 +684,7 @@ async function renderIndex() {
     );
 
     for (const b of boards) {
-      const lastCell = el('div', { class: 'forum-last-cell' });
-      if (b.lastTopic) {
-        const ref = parseSpaceRecordRef(b.lastTopic.uri);
-        if (ref) {
-          const href = `/topic/${encodeURIComponent(ref.authorDid)}/${encodeURIComponent(ref.rkey)}`;
-          lastCell.appendChild(el('a', {
-            class: 'forum-last-link',
-            href: routePath(href),
-            onclick: e => {
-              e.preventDefault();
-              navigate(href);
-            },
-          }, b.lastTopic.title));
-        } else {
-          lastCell.appendChild(el('div', { class: 'forum-last-link' }, b.lastTopic.title));
-        }
-        lastCell.appendChild(el('div', {}, `by @${b.lastTopic.authorHandle} · ${fmtDate(b.lastTopic.lastPostAt)}`));
-      } else {
-        lastCell.appendChild(el('div', { class: 'forum-last-empty' }, 'No topics yet'));
-        if (!b.locked || me.isAdmin) {
-          lastCell.appendChild(el('button', {
-            type: 'button',
-            class: 'forum-btn forum-btn--sm forum-btn--primary forum-board-cta',
-            onclick: () => navigate(`/board/${b.slug}?compose=1`),
-          }, '+ New Topic'));
-        } else {
-          lastCell.appendChild(el('button', {
-            type: 'button',
-            class: 'forum-btn forum-btn--sm forum-board-cta',
-            onclick: () => navigate(`/board/${b.slug}`),
-          }, 'View Board'));
-        }
-      }
-
-      sec.appendChild(el('div', {
-        class: 'forum-board-row forum-board-row--clickable',
-        onclick: e => {
-          if (e.target.closest('a, button')) return;
-          navigate(`/board/${b.slug}`);
-        },
-      },
-        el('div', { class: 'forum-board-ident' },
-          el('div', { class: 'forum-board-glyph', 'aria-hidden': 'true' }, b.locked ? '✖' : '◈'),
-          el('div', { class: 'forum-board-info' },
-            el('a', {
-              class: 'forum-board-title',
-              href: routePath(`/board/${b.slug}`),
-              onclick: e => { e.preventDefault(); navigate(`/board/${b.slug}`); },
-            }, b.title),
-            b.locked ? el('span', { class: 'forum-tag forum-tag--lock', style: 'margin-left:8px' }, 'LOCKED') : null,
-            el('p', { class: 'forum-board-desc' }, b.description),
-          ),
-        ),
-        el('div', { class: 'forum-col-stat' }, el('span', { class: 'forum-col-stat-label' }, 'Topics:'), String(b.topicCount)),
-        el('div', { class: 'forum-col-stat' }, el('span', { class: 'forum-col-stat-label' }, 'Posts:'), String(b.postCount)),
-        lastCell,
-      ));
+      sec.appendChild(buildBoardRow(b, childrenByParent.get(b.slug) || []));
     }
 
     viewEl.appendChild(sec);
@@ -651,10 +711,13 @@ async function renderBoard(slug, page, compose = false) {
   viewEl.innerHTML = '<div class="vessel forum-panel-vessel">Loading topics…</div>';
   const data = await api(`/api/forum/boards/${encodeURIComponent(slug)}?page=${page}`);
   const { board, topics, totalPages } = data;
-  setBreadcrumbs([
-    { label: 'Board Index', sub: '/' },
-    { label: board.title },
-  ]);
+  const subforums = Array.isArray(data.subforums) ? data.subforums : [];
+  const crumbs = [{ label: 'Board Index', sub: '/' }];
+  if (data.parentBoard) {
+    crumbs.push({ label: data.parentBoard.title, sub: `/board/${data.parentBoard.slug}` });
+  }
+  crumbs.push({ label: board.title });
+  setBreadcrumbs(crumbs);
   viewEl.innerHTML = '';
 
   const canPost = !board.locked || me.isAdmin;
@@ -680,12 +743,26 @@ async function renderBoard(slug, page, compose = false) {
       }, '+ New Topic')
     : null;
 
+  const subSec = subforums.length
+    ? el('div', { class: 'forum-subforums-section', 'aria-label': 'Subforums' },
+        el('div', { class: 'forum-subforums-heading' }, '// SUBFORUMS'),
+        el('div', { class: 'forum-table-head' },
+          el('span', {}, 'Subforum'),
+          el('span', {}, 'Topics'),
+          el('span', {}, 'Posts'),
+          el('span', {}, 'Last Post'),
+        ),
+        ...subforums.map(sub => buildBoardRow(sub, [])),
+      )
+    : null;
+
   const panel = el('section', { class: 'vessel forum-cat-vessel', 'aria-labelledby': 'board-title-h' },
     el('div', { class: 'section-header forum-cat-header' },
       el('h2', { id: 'board-title-h' }, `// ${board.title.toUpperCase()}`),
       el('div', { class: 'section-line' }),
     ),
     el('p', { class: 'forum-board-desc', style: 'margin-bottom:12px' }, board.description),
+    subSec,
     el('div', { class: 'forum-toolbar' },
       newTopicBtn || el('span', { class: 'forum-tag forum-tag--lock' }, 'Board Locked'),
       el('span', { class: 'forum-topic-sub' }, `Page ${data.page} of ${totalPages} (${data.totalTopics} topics)`),
@@ -938,11 +1015,13 @@ async function renderTopic(authorDid, rkey, page) {
   viewEl.innerHTML = '<div class="vessel forum-panel-vessel">Loading thread…</div>';
   const data = await api(`/api/forum/topics/${encodeURIComponent(authorDid)}/${encodeURIComponent(rkey)}?page=${page}`);
   const { board, topic, posts, boards, totalPages } = data;
-  setBreadcrumbs([
-    { label: 'Board Index', sub: '/' },
-    { label: board?.title || topic.boardSlug, sub: `/board/${topic.boardSlug}` },
-    { label: topic.title },
-  ]);
+  const crumbs = [{ label: 'Board Index', sub: '/' }];
+  if (data.parentBoard) {
+    crumbs.push({ label: data.parentBoard.title, sub: `/board/${data.parentBoard.slug}` });
+  }
+  crumbs.push({ label: board?.title || topic.boardSlug, sub: `/board/${topic.boardSlug}` });
+  crumbs.push({ label: topic.title });
+  setBreadcrumbs(crumbs);
   viewEl.innerHTML = '';
 
   const headSec = el('section', { class: 'vessel forum-thread-head', 'aria-labelledby': 'topic-head-title' },
@@ -980,8 +1059,13 @@ async function renderTopic(authorDid, rkey, page) {
       }, label));
     }
 
+    const { flatHierarchy: orderedMoveBoards } = orderBoardsHierarchically(boards || []);
     const moveSel = el('select', { class: 'forum-select', 'aria-label': 'Move topic to board' },
-      (boards || []).map(b => el('option', { value: b.slug, selected: b.slug === topic.boardSlug }, b.title)),
+      orderedMoveBoards.map(b => el(
+        'option',
+        { value: b.slug, selected: b.slug === topic.boardSlug },
+        b.parentSlug ? `↳ ${b.title}` : b.title,
+      )),
     );
     modBar.appendChild(el('div', { class: 'forum-mod-move' },
       moveSel,
@@ -1720,11 +1804,23 @@ async function renderModPanel(tab = 'boards') {
   if (activeTab === 'boards') {
     const data = await api('/api/forum/index');
     body.innerHTML = '';
+    const { topLevel, flatHierarchy } = orderBoardsHierarchically(data.boards || []);
     const slugIn = el('input', { type: 'text', class: 'forum-input', placeholder: 'slug (e.g. off-topic)', pattern: '[a-z0-9-]+', required: true });
     const catIn = el('input', { type: 'text', class: 'forum-input', placeholder: 'Category', value: 'COMMON CHANNELS', required: true });
     const titleIn = el('input', { type: 'text', class: 'forum-input', placeholder: 'Board Title', required: true });
     const descIn = el('input', { type: 'text', class: 'forum-input', placeholder: 'Short description' });
     const sortIn = el('input', { type: 'number', class: 'forum-input', value: '40', min: '0' });
+    const parentSel = el('select', {
+      class: 'forum-select',
+      'aria-label': 'Parent Board',
+      onchange: () => {
+        const chosen = topLevel.find(tb => tb.slug === parentSel.value);
+        if (chosen) catIn.value = chosen.category;
+      },
+    },
+      el('option', { value: '' }, 'None (Top-level)'),
+      ...topLevel.map(tb => el('option', { value: tb.slug }, `${tb.title} (${tb.category})`)),
+    );
 
     body.appendChild(el('form', {
       class: 'forum-form-stack',
@@ -1736,6 +1832,7 @@ async function renderModPanel(tab = 'boards') {
             method: 'POST',
             body: JSON.stringify({
               slug: slugIn.value.trim(),
+              parentSlug: parentSel.value || null,
               category: catIn.value.trim(),
               title: titleIn.value.trim(),
               description: descIn.value.trim(),
@@ -1751,6 +1848,7 @@ async function renderModPanel(tab = 'boards') {
     },
       el('div', { class: 'forum-admin-grid' },
         el('label', { class: 'forum-field-label' }, 'Slug', slugIn),
+        el('label', { class: 'forum-field-label' }, 'Parent Board', parentSel),
         el('label', { class: 'forum-field-label' }, 'Category', catIn),
         el('label', { class: 'forum-field-label' }, 'Title', titleIn),
         el('label', { class: 'forum-field-label' }, 'Order', sortIn),
@@ -1760,15 +1858,18 @@ async function renderModPanel(tab = 'boards') {
     ));
 
     const tbody = el('tbody');
-    for (const b of data.boards || []) {
+    for (const b of flatHierarchy) {
       tbody.appendChild(el('tr', {},
         el('td', {}, b.slug),
         el('td', {}, b.category),
-        el('td', {}, el('a', {
-          class: 'forum-topic-link',
-          href: routePath(`/board/${b.slug}`),
-          onclick: e => { e.preventDefault(); navigate(`/board/${b.slug}`); },
-        }, b.title)),
+        el('td', {},
+          el('a', {
+            class: 'forum-topic-link',
+            href: routePath(`/board/${b.slug}`),
+            onclick: e => { e.preventDefault(); navigate(`/board/${b.slug}`); },
+          }, b.title),
+          b.parentSlug ? el('span', { class: 'forum-admin-parent-tag' }, `↳ ${b.parentSlug}`) : null,
+        ),
         el('td', {}, b.locked ? 'Locked' : 'Open'),
         el('td', {},
           el('div', { class: 'forum-postbit-actions' },
