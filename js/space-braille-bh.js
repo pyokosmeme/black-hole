@@ -613,6 +613,7 @@
       frames: 0,
       timeScale: 0,
       lightMode: false,
+      paused: false,
       error: null
     };
     window.__SIGNAL_SPACE_STATE__ = telemetry;
@@ -622,6 +623,7 @@
       return {
         isAvailable: function () { return false; },
         setMode: function () {},
+        setPaused: function () {},
         resize: function () {},
         dispose: function () {}
       };
@@ -643,6 +645,7 @@
       return {
         isAvailable: function () { return false; },
         setMode: function () {},
+        setPaused: function () {},
         resize: function () {},
         dispose: function () {}
       };
@@ -704,6 +707,8 @@
 
     var cssW = 1280, cssH = 720, dpr = 1, rtW = 960, rtH = 540;
     var active = false;
+    var paused = false;
+    var hasSized = false;
     var inkKey = 'slop-loom';
     var timeScale = 4.2;
     var frameInterval = 32;
@@ -714,20 +719,34 @@
     var lastT = 0;
     var lastDraw = 0;
     var disposed = false;
+    var coarseQuery = window.matchMedia ? window.matchMedia('(hover: none) and (pointer: coarse)') : null;
 
-    function syncSize() {
+    function isCoarseMobile() {
+      return Boolean((coarseQuery && coarseQuery.matches) || (window.innerWidth || 1280) <= 768);
+    }
+
+    function syncSize(force) {
       if (!canvasEl || disposed) return;
-      cssW = Math.max(1, window.innerWidth || 1280);
-      cssH = Math.max(1, window.innerHeight || 720);
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      var nextW = Math.max(1, window.innerWidth || 1280);
+      var nextH = Math.max(1, window.innerHeight || 720);
+      var mobile = isCoarseMobile();
+      /* Skip MRT texture reallocation on iOS Safari URL-bar or soft-keyboard height shifts */
+      if (!force && mobile && hasSized && Math.abs(nextW - cssW) <= 1 && Math.abs(nextH - cssH) < 160) {
+        return;
+      }
+      cssW = nextW;
+      cssH = nextH;
+      hasSized = true;
+      dpr = mobile ? 1 : Math.min(window.devicePixelRatio || 1, 2);
       var pw = Math.round(cssW * dpr);
       var ph = Math.round(cssH * dpr);
       if (canvasEl.width !== pw || canvasEl.height !== ph) {
         canvasEl.width = pw;
         canvasEl.height = ph;
       }
-      var nextRtW = Math.max(240, Math.round(cssW * 0.72));
-      var nextRtH = Math.max(160, Math.round(cssH * 0.72));
+      var rtScale = mobile ? 0.45 : 0.72;
+      var nextRtW = Math.max(240, Math.round(cssW * rtScale));
+      var nextRtH = Math.max(160, Math.round(cssH * rtScale));
       if (nextRtW !== rtW || nextRtH !== rtH) {
         rtW = nextRtW;
         rtH = nextRtH;
@@ -741,7 +760,7 @@
 
     function renderFrame() {
       if (disposed) return;
-      syncSize();
+      syncSize(false);
       var st = obs.state;
       var aspect = rtW / Math.max(1, rtH);
       var hfov = Math.min(Math.PI * 0.5, 2 * Math.atan(Math.tan(72 * DEG * 0.5) * aspect));
@@ -806,7 +825,7 @@
 
     function loop(now) {
       raf = 0;
-      if (!active || disposed) return;
+      if (!active || paused || disposed) return;
       raf = requestAnimationFrame(loop);
       if (document.hidden) {
         lastT = now;
@@ -818,7 +837,8 @@
         raf = 0;
         return;
       }
-      if (now - lastDraw < frameInterval) return;
+      var effectiveInterval = isCoarseMobile() ? Math.max(frameInterval, 55) : frameInterval;
+      if (now - lastDraw < effectiveInterval) return;
       var dt = Math.min(0.08, Math.max(0.001, (now - lastT) * 0.001));
       lastT = now;
       lastDraw = now;
@@ -835,14 +855,18 @@
       }
     }
 
-    syncSize();
+    syncSize(true);
     telemetry.ready = true;
 
     return {
       isAvailable: function () { return true; },
       resize: function () {
-        syncSize();
-        if (active) renderFrame();
+        if (paused || !active) {
+          dirty = true;
+          return;
+        }
+        syncSize(true);
+        renderFrame();
       },
       setMode: function (cfg) {
         cfg = cfg || {};
@@ -852,7 +876,13 @@
         frameInterval = typeof cfg.frameInterval === 'number' ? cfg.frameInterval : 32;
         readerFade = cfg.readerMode ? 0.80 : 0.92;
         lightMode = Boolean(cfg.lightMode);
+        telemetry.paused = paused;
         if (!active) {
+          stopLoop();
+          return;
+        }
+        if (paused) {
+          dirty = true;
           stopLoop();
           return;
         }
@@ -862,6 +892,24 @@
           lastT = performance.now();
           lastDraw = lastT;
           raf = requestAnimationFrame(loop);
+        }
+      },
+      setPaused: function (nextPaused) {
+        var next = Boolean(nextPaused);
+        if (paused === next) return;
+        paused = next;
+        telemetry.paused = paused;
+        if (paused) {
+          stopLoop();
+          return;
+        }
+        if (active && !disposed) {
+          if (dirty) renderFrame();
+          if (timeScale > 0 && !raf) {
+            lastT = performance.now();
+            lastDraw = lastT;
+            raf = requestAnimationFrame(loop);
+          }
         }
       },
       dispose: function () {

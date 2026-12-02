@@ -413,48 +413,65 @@ function renderNsfwGate({ mode, boardTitle, onContinue }) {
   ));
 }
 
+function setAttrIfChanged(node, attr, val) {
+  if (val == null || val === false) {
+    if (node.hasAttribute(attr)) node.removeAttribute(attr);
+    return;
+  }
+  const str = String(val);
+  if (node.getAttribute(attr) !== str) node.setAttribute(attr, str);
+}
+
+function setPropIfChanged(node, prop, val) {
+  if (!val) {
+    if (node.style.getPropertyValue(prop)) node.style.removeProperty(prop);
+    return;
+  }
+  const str = String(val);
+  if (node.style.getPropertyValue(prop) !== str) node.style.setProperty(prop, str);
+}
+
 function applyForumPrefs(rawPrefs, targetEl = document.body) {
   if (!targetEl) return;
   const p = normalizePrefs(rawPrefs);
-  targetEl.setAttribute('data-forum-theme', p.theme);
+  setAttrIfChanged(targetEl, 'data-forum-theme', p.theme);
 
   const canvasMode = (p.background === 'solid' || p.background === 'subtle-grid' || p.background === 'dots' || (p.theme !== 'acidburn' && p.background === 'default'))
     ? 'off'
     : (p.background === 'canvas-dim' ? 'dim' : 'on');
-  targetEl.setAttribute('data-forum-canvas', canvasMode);
+  setAttrIfChanged(targetEl, 'data-forum-canvas', canvasMode);
 
   if (p.background === 'solid' || p.background === 'subtle-grid' || p.background === 'dots') {
-    targetEl.setAttribute('data-forum-bg', p.background);
+    setAttrIfChanged(targetEl, 'data-forum-bg', p.background);
   } else {
-    targetEl.removeAttribute('data-forum-bg');
+    setAttrIfChanged(targetEl, 'data-forum-bg', null);
   }
 
   if (p.customBg && (p.background === 'solid' || p.background === 'subtle-grid' || p.background === 'dots')) {
-    targetEl.style.setProperty('--forum-custom-bg', p.customBg);
+    setPropIfChanged(targetEl, '--forum-custom-bg', p.customBg);
   } else {
-    targetEl.style.removeProperty('--forum-custom-bg');
+    setPropIfChanged(targetEl, '--forum-custom-bg', null);
   }
 
   const effFrame = p.frame === 'default' ? (p.theme === 'acidburn' ? 'default' : 'clean') : p.frame;
-  if (effFrame !== 'default') targetEl.setAttribute('data-forum-frame', effFrame);
-  else targetEl.removeAttribute('data-forum-frame');
-
-  if (p.font !== 'default') targetEl.setAttribute('data-forum-font', p.font);
-  else targetEl.removeAttribute('data-forum-font');
+  setAttrIfChanged(targetEl, 'data-forum-frame', effFrame !== 'default' ? effFrame : null);
+  setAttrIfChanged(targetEl, 'data-forum-font', p.font !== 'default' ? p.font : null);
 
   if (p.accent) {
-    targetEl.setAttribute('data-forum-accent', 'custom');
-    targetEl.style.setProperty('--forum-custom-accent', p.accent);
+    setAttrIfChanged(targetEl, 'data-forum-accent', 'custom');
+    setPropIfChanged(targetEl, '--forum-custom-accent', p.accent);
   } else {
-    targetEl.removeAttribute('data-forum-accent');
-    targetEl.style.removeProperty('--forum-custom-accent');
+    setAttrIfChanged(targetEl, 'data-forum-accent', null);
+    setPropIfChanged(targetEl, '--forum-custom-accent', null);
   }
 
-  if (p.density !== 'comfortable') targetEl.setAttribute('data-forum-density', p.density);
-  else targetEl.removeAttribute('data-forum-density');
+  setAttrIfChanged(targetEl, 'data-forum-density', p.density !== 'comfortable' ? p.density : null);
+  setAttrIfChanged(targetEl, 'data-forum-sigs', p.showSignatures ? 'on' : 'off');
+  setAttrIfChanged(targetEl, 'data-forum-avatars', p.showAvatars ? 'on' : 'off');
 
-  targetEl.setAttribute('data-forum-sigs', p.showSignatures ? 'on' : 'off');
-  targetEl.setAttribute('data-forum-avatars', p.showAvatars ? 'on' : 'off');
+  if (targetEl === document.body && window.AcidburnMode && typeof window.AcidburnMode.setCanvasSuspended === 'function') {
+    window.AcidburnMode.setCanvasSuspended(canvasMode === 'off');
+  }
 }
 
 function loadLocalPrefs(did) {

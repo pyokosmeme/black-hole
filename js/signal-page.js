@@ -36,6 +36,11 @@
 
   var brailleEngine = null;
   var spaceRenderer = null;
+  var typingPaused = false;
+  var canvasSuspended = false;
+  var blurTimer = 0;
+  var resizeTimer = 0;
+  var pendingResize = false;
 
   function isLightTheme(theme) {
     return theme === 'light' || theme === 'space-light';
@@ -43,6 +48,76 @@
 
   function isEffectiveLowMotion() {
     return Boolean(state.lowMotion || state.motion === 'low' || reducedQuery.matches);
+  }
+
+  function isEditableTarget(node) {
+    if (!node || node.nodeType !== 1) return false;
+    var tag = node.tagName;
+    if (tag === 'TEXTAREA' || tag === 'SELECT') {
+      return !node.disabled && !node.readOnly;
+    }
+    if (tag === 'INPUT') {
+      if (node.disabled || node.readOnly) return false;
+      var t = String(node.type || 'text').toLowerCase();
+      return !/^(checkbox|radio|button|submit|reset|file|range|color|image|hidden)$/.test(t);
+    }
+    return Boolean(node.isContentEditable);
+  }
+
+  function isCanvasPaused() {
+    return typingPaused || canvasSuspended;
+  }
+
+  function applyPauseState() {
+    var orbitOn = !isEffectiveLowMotion() && (state.theme === 'space' || state.theme === 'space-light');
+    var paused = isCanvasPaused();
+    if (spaceRenderer && typeof spaceRenderer.setPaused === 'function') {
+      spaceRenderer.setPaused(paused);
+    }
+    if (paused) {
+      if (brailleEngine) brailleEngine.stopLoop();
+      return;
+    }
+    if (orbitOn) {
+      if (spaceRenderer && pendingResize) {
+        pendingResize = false;
+        spaceRenderer.resize();
+      }
+    } else if (brailleEngine) {
+      if (pendingResize) {
+        pendingResize = false;
+        brailleEngine.resize();
+        brailleEngine.measureAperture();
+        brailleEngine.drawFrame();
+      }
+      brailleEngine.startLoop();
+    }
+  }
+
+  function setTypingPaused(next) {
+    var val = Boolean(next);
+    if (typingPaused === val) return;
+    typingPaused = val;
+    if (document.body) document.body.classList.toggle('typing-active', typingPaused);
+    applyPauseState();
+  }
+
+  function scheduleTypingCheck() {
+    if (blurTimer) clearTimeout(blurTimer);
+    /* Short grace avoids restarting GPU rendering between toolbar button taps and field focus */
+    blurTimer = setTimeout(function () {
+      blurTimer = 0;
+      if (!isEditableTarget(document.activeElement)) {
+        setTypingPaused(false);
+      }
+    }, 280);
+  }
+
+  function setCanvasSuspended(next) {
+    var val = Boolean(next);
+    if (canvasSuspended === val) return;
+    canvasSuspended = val;
+    applyPauseState();
   }
 
   function saveMode() {
@@ -140,6 +215,9 @@
           brailleEngine.stopLoop();
           brailleEngine.clear();
         }
+        if (typeof spaceRenderer.setPaused === 'function') {
+          spaceRenderer.setPaused(isCanvasPaused());
+        }
         var spaceScale = reducedQuery.matches ? 0 : 4.2;
         spaceRenderer.setMode({
           active: true,
@@ -151,7 +229,7 @@
         });
       } else {
         body.classList.add('no-webgl');
-        if (brailleEngine) {
+        if (brailleEngine && !canvasSuspended) {
           brailleEngine.resize();
           brailleEngine.measureAperture();
           brailleEngine.drawFrame();
@@ -160,10 +238,16 @@
     } else {
       if (spaceRenderer) spaceRenderer.setMode({ active: false });
       if (brailleEngine) {
-        brailleEngine.resize();
-        brailleEngine.measureAperture();
-        brailleEngine.drawFrame();
-        brailleEngine.startLoop();
+        if (canvasSuspended) {
+          pendingResize = true;
+          brailleEngine.stopLoop();
+        } else {
+          brailleEngine.resize();
+          brailleEngine.measureAperture();
+          brailleEngine.drawFrame();
+          if (!isCanvasPaused()) brailleEngine.startLoop();
+          else brailleEngine.stopLoop();
+        }
       }
     }
 
@@ -266,6 +350,32 @@
       }
     });
 
+    canvasSuspended = Boolean(document.body && document.body.getAttribute('data-forum-canvas') === 'off');
+
+    document.addEventListener('focusin', function (e) {
+      if (isEditableTarget(e.target)) {
+        if (blurTimer) {
+          clearTimeout(blurTimer);
+          blurTimer = 0;
+        }
+        setTypingPaused(true);
+      }
+    });
+
+    document.addEventListener('focusout', function () {
+      if (typingPaused) scheduleTypingCheck();
+    });
+
+    document.addEventListener('submit', function () {
+      if (typingPaused) scheduleTypingCheck();
+    }, true);
+
+    document.addEventListener('pointerdown', function (e) {
+      if (typingPaused && !isEditableTarget(e.target)) {
+        scheduleTypingCheck();
+      }
+    }, { passive: true });
+
     if (window.ResizeObserver) {
       var hb = document.querySelector('.header-bar');
       if (hb) new ResizeObserver(syncHeaderOffset).observe(hb);
@@ -273,11 +383,21 @@
 
     window.addEventListener('resize', function () {
       syncHeaderOffset();
-      if (spaceRenderer && !isEffectiveLowMotion()) spaceRenderer.resize();
-      else if (brailleEngine) {
-        brailleEngine.resize();
-        brailleEngine.drawFrame();
-      }
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(function () {
+        resizeTimer = 0;
+        syncHeaderOffset();
+        if (isCanvasPaused()) {
+          pendingResize = true;
+          return;
+        }
+        pendingResize = false;
+        if (spaceRenderer && !isEffectiveLowMotion()) spaceRenderer.resize();
+        else if (brailleEngine) {
+          brailleEngine.resize();
+          brailleEngine.drawFrame();
+        }
+      }, 160);
     });
 
     reducedQuery.addEventListener('change', syncUi);
@@ -288,7 +408,9 @@
   window.AcidburnMode = {
     setMode: setMode,
     getMode: function () { return acidburnMode; },
-    cycle: cycleMode
+    cycle: cycleMode,
+    setCanvasSuspended: setCanvasSuspended,
+    isTypingPaused: function () { return typingPaused; }
   };
 
   if (document.readyState === 'loading') {
