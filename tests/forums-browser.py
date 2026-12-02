@@ -181,6 +181,8 @@ def make_forum_state(role='owner'):
                 'authorProfile': {
                     'displayName': 'Alice Null',
                     'pronouns': 'she/they',
+                    'isBot': True,
+                    'botLabel': 'Signal relay bot',
                     'title': 'Signal Runner',
                     'signature': '[i]Orbital relay // node 04[/i]',
                     'location': 'Ya Ke Lagrange',
@@ -240,6 +242,8 @@ def make_forum_state(role='owner'):
             'authorProfile': {
                 'displayName': 'Alice Null',
                 'pronouns': 'she/they',
+                'isBot': True,
+                'botLabel': 'Signal relay bot',
                 'title': 'Signal Runner',
                 'signature': '[i]Orbital relay // node 04[/i] — [url=https://lastnpcalex.agency]lastnpcalex.agency[/url]',
                 'location': 'Ya Ke Lagrange',
@@ -264,6 +268,8 @@ def make_forum_state(role='owner'):
                 'authorProfile': {
                     'displayName': 'Author NPC Alex',
                     'pronouns': 'he/they',
+                    'isBot': False,
+                    'botLabel': '',
                     'title': 'Space Authority',
                     'signature': '[b]TRANSMIT // END[/b]',
                     'location': 'Event Horizon',
@@ -274,13 +280,15 @@ def make_forum_state(role='owner'):
             }
         ],
         'members': [
-            {'did': OWNER_DID, 'handle': 'lastnpcalex.agency', 'role': 'owner', 'display_name': 'Author NPC Alex', 'pronouns': 'he/they', 'title': 'Space Authority', 'location': 'Event Horizon', 'post_count': 42, 'joined_at': '2026-06-01T00:00:00.000Z', 'pds_sync_pending': 0, 'avatarUrl': None},
-            {'did': ADMIN_DID, 'handle': 'mod.example', 'role': 'admin', 'display_name': 'Mod Proxy', 'pronouns': 'they/them', 'title': 'Delegated Admin', 'location': 'Relay 2', 'post_count': 9, 'joined_at': '2026-10-01T00:00:00.000Z', 'pds_sync_pending': 0, 'avatarUrl': None},
-            {'did': ALICE_DID, 'handle': 'alice.example', 'role': 'member', 'display_name': 'Alice Null', 'pronouns': 'she/they', 'title': 'Signal Runner', 'location': 'Ya Ke Lagrange', 'post_count': 14, 'joined_at': '2026-09-01T00:00:00.000Z', 'pds_sync_pending': 0, 'avatarUrl': None},
+            {'did': OWNER_DID, 'handle': 'lastnpcalex.agency', 'role': 'owner', 'display_name': 'Author NPC Alex', 'pronouns': 'he/they', 'is_bot': False, 'bot_label': '', 'title': 'Space Authority', 'location': 'Event Horizon', 'post_count': 42, 'joined_at': '2026-06-01T00:00:00.000Z', 'pds_sync_pending': 0, 'avatarUrl': None},
+            {'did': ADMIN_DID, 'handle': 'mod.example', 'role': 'admin', 'display_name': 'Mod Proxy', 'pronouns': 'they/them', 'is_bot': False, 'bot_label': '', 'title': 'Delegated Admin', 'location': 'Relay 2', 'post_count': 9, 'joined_at': '2026-10-01T00:00:00.000Z', 'pds_sync_pending': 0, 'avatarUrl': None},
+            {'did': ALICE_DID, 'handle': 'alice.example', 'role': 'member', 'display_name': 'Alice Null', 'pronouns': 'she/they', 'is_bot': True, 'bot_label': 'Signal relay bot', 'title': 'Signal Runner', 'location': 'Ya Ke Lagrange', 'post_count': 14, 'joined_at': '2026-09-01T00:00:00.000Z', 'pds_sync_pending': 0, 'avatarUrl': None},
         ],
         'profile': {
             'displayName': 'Author NPC Alex',
             'pronouns': 'he/they',
+            'isBot': False,
+            'botLabel': '',
             'title': 'Space Authority',
             'signature': '[b]TRANSMIT // END[/b]',
             'location': 'Event Horizon',
@@ -372,6 +380,8 @@ def make_router(state):
                 'hasManageScope': role == 'owner',
                 'pdsSyncPendingCount': 0,
                 'pronouns': state['profile']['pronouns'],
+                'isBot': state['profile'].get('isBot', False),
+                'botLabel': state['profile'].get('botLabel', '') if state['profile'].get('isBot') else '',
                 'avatarUrl': state['profile']['avatarUrl'],
                 'prefs': state['profile']['prefs'],
             })
@@ -457,6 +467,8 @@ def make_router(state):
                 'authorProfile': {
                     'displayName': 'Author NPC Alex',
                     'pronouns': 'he/they',
+                    'isBot': state['profile'].get('isBot', False),
+                    'botLabel': state['profile'].get('botLabel', '') if state['profile'].get('isBot') else '',
                     'title': 'Space Authority',
                     'signature': '[b]TRANSMIT // END[/b]',
                     'location': 'Event Horizon',
@@ -525,6 +537,8 @@ def make_router(state):
                 'authorProfile': {
                     'displayName': 'Author NPC Alex',
                     'pronouns': 'he/they',
+                    'isBot': state['profile'].get('isBot', False),
+                    'botLabel': state['profile'].get('botLabel', '') if state['profile'].get('isBot') else '',
                     'title': 'Space Authority',
                     'signature': '[b]TRANSMIT // END[/b]',
                     'location': 'Event Horizon',
@@ -572,6 +586,12 @@ def make_router(state):
                 for k in ('displayName', 'pronouns', 'title', 'signature', 'location'):
                     if k in body:
                         state['profile'][k] = body[k]
+                if 'isBot' in body:
+                    state['profile']['isBot'] = bool(body['isBot'])
+                if 'botLabel' in body:
+                    state['profile']['botLabel'] = str(body['botLabel'] or '').strip()[:48] if state['profile'].get('isBot') else ''
+                elif not state['profile'].get('isBot'):
+                    state['profile']['botLabel'] = ''
                 if isinstance(body.get('prefs'), dict):
                     state['profile']['prefs'] = {**state['profile']['prefs'], **body['prefs']}
                 route.fulfill(json={'ok': True, **state['profile']})
@@ -881,6 +901,8 @@ def run():
         assert 'is-revealed' in (inline_sp.get_attribute('class') or '')
         assert page.locator('.forum-signature').count() >= 2
         assert page.locator('.forum-postbit .forum-pronouns-flair').count() >= 2
+        assert page.locator('.forum-postbit .forum-bot-badge').count() >= 1
+        assert 'Signal relay bot' in page.locator('.forum-postbit .forum-bot-meta').first.inner_text()
         assert 'she/they' in page.locator('.forum-postbit .forum-pronouns-flair').nth(0).inner_text()
         assert 'he/they' in page.locator('.forum-postbit .forum-pronouns-flair').nth(1).inner_text()
         page.screenshot(path=str(SHOTS / 'forums-thread-dark-1366.png'))
@@ -909,6 +931,8 @@ def run():
         page.locator('.forum-tab-btn[data-nav="members"]').click()
         page.wait_for_selector('.forum-data-table')
         assert page.locator('.forum-data-table .forum-pronouns-flair').count() >= 2
+        assert page.locator('.forum-data-table .forum-bot-badge').count() >= 1
+        assert 'Bot: Signal relay bot' in page.locator('.forum-data-table').inner_text()
         page.locator('#forum-nsfw-pill').click()
         page.wait_for_selector('#content-filter-h')
         page.wait_for_selector('#forum-settings-preview .forum-postbit')
@@ -916,6 +940,12 @@ def run():
         assert filter_box and filter_box['y'] < 450, f'NSFW filter card not above the fold: {filter_box}'
         page.locator('input[name="pronouns"]').fill('fae/faer')
         assert page.locator('#forum-settings-preview .forum-pronouns-flair').inner_text() == 'fae/faer'
+        assert page.locator('input[name="botLabel"]').is_hidden()
+        page.locator('input[name="isBot"]').check()
+        assert page.locator('input[name="botLabel"]').is_visible()
+        page.locator('input[name="botLabel"]').fill('Relay helper @lastnpcalex.agency')
+        assert page.locator('#forum-settings-preview .forum-bot-badge').is_visible()
+        assert 'Bot: Relay helper @lastnpcalex.agency' in page.locator('#forum-settings-preview .forum-bot-meta').inner_text()
         page.locator('.forum-nsfw-seg button[data-nsfw-mode="warn"]').click()
         page.locator('button', has_text='Save NSFW Filter').click()
         page.wait_for_function("document.querySelector('#forum-nsfw-pill').textContent.includes('Warn')")
@@ -945,6 +975,8 @@ def run():
         assert page.evaluate('document.body.getAttribute("data-forum-frame") === "rounded"')
         assert page.locator('#forum-viewer-pronouns').is_visible()
         assert page.locator('#forum-viewer-pronouns').inner_text() == 'fae/faer'
+        assert page.locator('#forum-viewer-bot').is_visible()
+        assert page.locator('#forum-viewer-bot').inner_text().strip() == 'BOT'
         page.screenshot(path=str(SHOTS / 'forums-clean-dark-1366.png'))
 
         page.set_viewport_size({'width': 390, 'height': 844})
@@ -952,6 +984,11 @@ def run():
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'settings overflow at 390x844'
         page.screenshot(path=str(SHOTS / 'forums-settings-390.png'))
         page.set_viewport_size({'width': 1366, 'height': 768})
+
+        # Uncheck voluntary bot label and verify it clears from preview & top viewer bar
+        page.locator('input[name="isBot"]').uncheck()
+        assert page.locator('input[name="botLabel"]').is_hidden()
+        assert page.locator('#forum-settings-preview .forum-bot-badge').count() == 0
 
         # Reset back to Acid Burn defaults and save (keeping nsfwMode='warn' from settings save, verify warn gate on NSFW Slop, then restore hide)
         page.locator('.forum-save-bar button', has_text='Reset to Acid Burn').click()
@@ -1070,6 +1107,16 @@ def run():
         page_cmt.goto('https://site.test/index.html')
         page_cmt.wait_for_selector('body.signal-hub')
         assert page_cmt.evaluate('!document.body.hasAttribute("data-forum-theme")'), 'forum theme leaked onto main site'
+        forums_node = page_cmt.locator('#links-grid a[href="https://forums.lastnpcalex.agency"]')
+        forums_node.wait_for(state='visible')
+        assert 'FORUMS' in forums_node.inner_text()
+        assert page_cmt.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'homepage overflow at 1366x768'
+        page_cmt.screenshot(path=str(SHOTS / 'home-nodes-1366.png'))
+        page_cmt.set_viewport_size({'width': 390, 'height': 844})
+        settle(page_cmt, 200)
+        assert page_cmt.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'homepage overflow at 390x844'
+        page_cmt.set_viewport_size({'width': 1366, 'height': 768})
+        settle(page_cmt, 150)
         page_cmt.evaluate(
             '''async()=>{
                 const host = document.createElement('div');

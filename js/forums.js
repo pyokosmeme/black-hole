@@ -3,7 +3,7 @@
  */
 
 import * as Auth from './bsky-auth.js';
-import { escapeHtml, renderForumMarkup } from './bbcode.js?v=20261202b';
+import { escapeHtml, renderForumMarkup } from './bbcode.js?v=20261202c';
 import { attachHandleTypeahead } from './bsky-typeahead.js';
 
 const BASE = window.location.hostname.toLowerCase() === 'forums.lastnpcalex.agency'
@@ -25,6 +25,7 @@ const viewEl = document.getElementById('forum-view');
 const viewerAvatarEl = document.getElementById('forum-viewer-avatar');
 const viewerHandleEl = document.getElementById('forum-viewer-handle');
 const viewerBadgeEl = document.getElementById('forum-viewer-badge');
+const viewerBotEl = document.getElementById('forum-viewer-bot');
 const viewerPronounsEl = document.getElementById('forum-viewer-pronouns');
 const viewerNsfwBtn = document.getElementById('forum-nsfw-pill');
 const modTabEl = document.getElementById('forum-tab-mod');
@@ -215,6 +216,13 @@ function pronounsFlair(pronouns) {
   const clean = String(pronouns || '').trim();
   if (!clean) return null;
   return el('span', { class: 'forum-pronouns-flair', title: 'Pronouns' }, clean);
+}
+
+function botBadge(isBot, botLabel = '') {
+  if (!isBot) return null;
+  const note = String(botLabel || '').trim();
+  const title = note ? `Voluntary bot label: ${note}` : 'Voluntary bot / automated account label';
+  return el('span', { class: 'forum-bot-badge', title }, 'BOT');
 }
 
 const DEFAULT_PREFS = {
@@ -425,6 +433,12 @@ function renderAvatarEl(avatarUrl, label, extraClass = '') {
 }
 
 function syncViewerStrip() {
+  if (viewerBotEl) {
+    const isBot = Boolean(me?.isBot);
+    const note = isBot ? String(me?.botLabel || '').trim() : '';
+    viewerBotEl.hidden = !isBot;
+    viewerBotEl.title = note ? `Voluntary bot label: ${note}` : 'Voluntary bot / automated account label';
+  }
   if (viewerPronounsEl) {
     const cleanPronouns = String(me?.pronouns || '').trim();
     viewerPronounsEl.textContent = cleanPronouns;
@@ -951,7 +965,12 @@ async function renderBoard(slug, page, compose = false) {
             href: routePath(href),
             onclick: e => { e.preventDefault(); navigate(href); },
           }, t.title),
-          el('div', { class: 'forum-topic-sub' }, `by @${t.authorHandle} · ${fmtDate(t.createdAt)}`),
+          el('div', { class: 'forum-topic-sub' },
+            `by @${t.authorHandle}`,
+            t.authorProfile?.isBot ? ' ' : null,
+            botBadge(t.authorProfile?.isBot, t.authorProfile?.botLabel),
+            ` · ${fmtDate(t.createdAt)}`,
+          ),
         ),
         el('div', { class: 'forum-col-stat' }, el('span', { class: 'forum-col-stat-label' }, 'Replies:'), String(t.replyCount)),
         el('div', { class: 'forum-last-cell' },
@@ -993,6 +1012,7 @@ function buildPostbit(item, { isOp, postNumber, board, topic, onQuote, onRefresh
     prof.displayName ? el('div', { class: 'forum-author-display' }, prof.displayName) : null,
     el('div', { class: 'forum-flair-row' },
       roleBadge(prof.role),
+      botBadge(prof.isBot, prof.botLabel),
       pronounsFlair(prof.pronouns),
     ),
     prof.title ? el('div', { class: 'forum-author-rank' }, prof.title) : null,
@@ -1000,6 +1020,7 @@ function buildPostbit(item, { isOp, postNumber, board, topic, onQuote, onRefresh
       el('div', {}, `Posts: ${prof.postCount || 0}`),
       el('div', {}, `Joined: ${fmtShortDate(prof.joinedAt)}`),
       prof.location ? el('div', {}, `Loc: ${prof.location}`) : null,
+      prof.isBot && prof.botLabel ? el('div', { class: 'forum-bot-meta' }, `Bot: ${prof.botLabel}`) : null,
     ),
   );
 
@@ -1327,9 +1348,11 @@ async function renderMembers() {
           el('div', {},
             el('div', { class: 'forum-member-name-row' },
               el('span', {}, '@' + m.handle),
+              botBadge(m.is_bot, m.bot_label),
               pronounsFlair(m.pronouns),
             ),
             m.display_name ? el('div', { class: 'forum-topic-sub' }, m.display_name) : null,
+            m.is_bot && m.bot_label ? el('div', { class: 'forum-topic-sub forum-bot-meta' }, `Bot: ${m.bot_label}`) : null,
           ),
         ),
       ),
@@ -1437,6 +1460,8 @@ async function renderProfile() {
   const savedSnapshot = {
     displayName: prof.displayName || '',
     pronouns: prof.pronouns || '',
+    isBot: Boolean(prof.isBot),
+    botLabel: prof.isBot ? (prof.botLabel || '') : '',
     title: prof.title || '',
     location: prof.location || '',
     signature: prof.signature || '',
@@ -1453,6 +1478,20 @@ async function renderProfile() {
 
   const dn = el('input', { type: 'text', class: 'forum-input', value: savedSnapshot.displayName, maxlength: '80', placeholder: 'Optional display name' });
   const pronounsIn = el('input', { type: 'text', name: 'pronouns', class: 'forum-input', value: savedSnapshot.pronouns, maxlength: '48', placeholder: 'Choose anything (e.g. she/her, they/them, he/they, any)' });
+  const isBotChk = el('input', { type: 'checkbox', name: 'isBot' });
+  isBotChk.checked = savedSnapshot.isBot;
+  const botLabelIn = el('input', {
+    type: 'text',
+    name: 'botLabel',
+    class: 'forum-input',
+    value: savedSnapshot.botLabel,
+    maxlength: '48',
+    placeholder: 'Optional note (e.g. AI assistant, run by @handle)',
+  });
+  const botLabelWrap = el('label', { class: 'forum-field-label', hidden: !savedSnapshot.isBot },
+    'Bot Note / Operator (Optional)',
+    botLabelIn,
+  );
   const title = el('input', { type: 'text', class: 'forum-input', value: savedSnapshot.title, maxlength: '80', placeholder: 'Custom rank / title' });
   const loc = el('input', { type: 'text', class: 'forum-input', value: savedSnapshot.location, maxlength: '80', placeholder: 'System / node location' });
   const sig = el('textarea', { class: 'forum-textarea', rows: '4', maxlength: '1000', placeholder: 'Classic forum signature (BBCode supported)...' }, savedSnapshot.signature);
@@ -1569,6 +1608,7 @@ async function renderProfile() {
     showSigsChk.checked = draftPrefs.showSignatures;
     showAvatarsChk.checked = draftPrefs.showAvatars;
     nsfwSelect.value = draftPrefs.nsfwMode;
+    botLabelWrap.hidden = !isBotChk.checked;
     customBgInput.value = draftPrefs.customBg || '#18202c';
     customBgWrap.hidden = !['solid', 'subtle-grid', 'dots'].includes(draftPrefs.background);
     customAccentInput.value = draftPrefs.accent || '#58a6ff';
@@ -1641,6 +1681,7 @@ async function renderProfile() {
           dn.value.trim() ? el('div', { class: 'forum-author-display' }, dn.value.trim()) : null,
           el('div', { class: 'forum-flair-row' },
             roleBadge(prof.role || me.role),
+            botBadge(isBotChk.checked, botLabelIn.value),
             pronounsFlair(pronounsIn.value),
           ),
           title.value.trim() ? el('div', { class: 'forum-author-rank' }, title.value.trim()) : null,
@@ -1648,6 +1689,7 @@ async function renderProfile() {
             el('div', {}, `Posts: ${prof.postCount || 0}`),
             el('div', {}, `Joined: ${fmtShortDate(prof.joinedAt)}`),
             loc.value.trim() ? el('div', {}, `Loc: ${loc.value.trim()}`) : null,
+            isBotChk.checked && botLabelIn.value.trim() ? el('div', { class: 'forum-bot-meta' }, `Bot: ${botLabelIn.value.trim()}`) : null,
           ),
         ),
         el('div', { class: 'forum-postbit-main' },
@@ -1724,7 +1766,8 @@ async function renderProfile() {
     updateDraft(true);
   });
 
-  [dn, pronounsIn, title, loc, sig].forEach(inp => inp.addEventListener('input', () => updateDraft(true)));
+  [dn, pronounsIn, botLabelIn, title, loc, sig].forEach(inp => inp.addEventListener('input', () => updateDraft(true)));
+  isBotChk.addEventListener('change', () => updateDraft(true));
   bgSelect.addEventListener('change', () => { draftPrefs.background = bgSelect.value; updateDraft(true); });
   customBgInput.addEventListener('input', () => { draftPrefs.customBg = customBgInput.value.toLowerCase(); updateDraft(true); });
   customBgReset.addEventListener('click', () => { draftPrefs.customBg = ''; updateDraft(true); });
@@ -1740,6 +1783,8 @@ async function renderProfile() {
   revertBtn.addEventListener('click', () => {
     dn.value = savedSnapshot.displayName;
     pronounsIn.value = savedSnapshot.pronouns;
+    isBotChk.checked = savedSnapshot.isBot;
+    botLabelIn.value = savedSnapshot.botLabel;
     title.value = savedSnapshot.title;
     loc.value = savedSnapshot.location;
     sig.value = savedSnapshot.signature;
@@ -1766,6 +1811,8 @@ async function renderProfile() {
       const payload = {
         displayName: dn.value.trim(),
         pronouns: pronounsIn.value.trim(),
+        isBot: isBotChk.checked,
+        botLabel: isBotChk.checked ? botLabelIn.value.trim() : '',
         title: title.value.trim(),
         location: loc.value.trim(),
         signature: sig.value.trim(),
@@ -1779,6 +1826,8 @@ async function renderProfile() {
       const res = await api('/api/forum/profile', { method: 'PUT', body: JSON.stringify(payload) });
       savedSnapshot.displayName = res.displayName ?? payload.displayName;
       savedSnapshot.pronouns = res.pronouns ?? payload.pronouns;
+      savedSnapshot.isBot = Boolean(res.isBot ?? payload.isBot);
+      savedSnapshot.botLabel = savedSnapshot.isBot ? (res.botLabel ?? payload.botLabel) : '';
       savedSnapshot.title = res.title ?? payload.title;
       savedSnapshot.location = res.location ?? payload.location;
       savedSnapshot.signature = res.signature ?? payload.signature;
@@ -1788,6 +1837,8 @@ async function renderProfile() {
       activeSavedPrefs = { ...savedSnapshot.prefs };
       me.prefs = { ...activeSavedPrefs };
       me.pronouns = savedSnapshot.pronouns;
+      me.isBot = savedSnapshot.isBot;
+      me.botLabel = savedSnapshot.botLabel;
       me.avatarUrl = savedSnapshot.avatarUrl;
       pendingAvatarData = undefined;
       pendingAvatarMime = undefined;
@@ -1877,6 +1928,11 @@ async function renderProfile() {
         el('label', { class: 'forum-field-label' }, 'Pronouns (Flair)', pronounsIn),
         el('label', { class: 'forum-field-label' }, 'Rank / Title', title),
         el('label', { class: 'forum-field-label' }, 'Location', loc),
+      ),
+      el('div', { class: 'forum-bot-settings-box' },
+        el('label', { class: 'forum-check-label' }, isBotChk, 'Label this account as a bot (voluntary)'),
+        el('span', { class: 'forum-topic-sub' }, 'Self-applied BOT badge shown on your posts, member listing, and top bar. Optional and toggleable anytime.'),
+        botLabelWrap,
       ),
       el('div', { class: 'forum-field-label' }, 'Signature', buildBbcodeBar(sig), sig),
     ),
@@ -2140,7 +2196,13 @@ async function renderModPanel(tab = 'boards') {
     for (const m of data.members || []) {
       const canRemove = m.role === 'member' || (me.isOwner && m.role !== 'owner');
       tbody.appendChild(el('tr', {},
-        el('td', {}, '@' + m.handle, el('div', { class: 'forum-topic-sub' }, m.did)),
+        el('td', {},
+          el('div', { class: 'forum-member-name-row' },
+            el('span', {}, '@' + m.handle),
+            botBadge(m.is_bot, m.bot_label),
+          ),
+          el('div', { class: 'forum-topic-sub' }, m.did),
+        ),
         el('td', {}, roleBadge(m.role), m.pds_sync_pending ? el('span', { class: 'forum-tag', style: 'margin-left:6px' }, 'PDS SYNC PENDING') : null),
         el('td', {}, canRemove ? el('button', {
           type: 'button',

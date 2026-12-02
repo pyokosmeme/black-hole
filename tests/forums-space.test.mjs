@@ -776,3 +776,122 @@ test('NSFW board flags and profile nsfwMode (hide / warn / show) enforce filteri
     globalThis.fetch = origFetch;
   }
 });
+
+test('Voluntary bot labels persist across profile, member roster, boards, and threads, and toggle off cleanly', async () => {
+  const env = await makeSessionEnv({
+    sessions: {
+      owner: { did: OWNER_DID, handle: 'lastnpcalex.agency', pds: 'https://pds.owner', scope: ownerManageScopes },
+      alice: { did: ALICE_DID, handle: 'alice.example', pds: 'https://pds.alice.example', scope: `atproto ${fScope}` },
+    },
+  });
+
+  const log = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = mockForumPds(log);
+
+  const req = (path, method = 'GET', sessionId = null, body = null) => worker.fetch(new Request(`${FORUM_ORIGIN}${path}`, {
+    method,
+    headers: {
+      ...(sessionId ? { Cookie: `session=${sessionId}` } : {}),
+      ...(method !== 'GET' ? { Origin: FORUM_ORIGIN, 'Content-Type': 'application/json' } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  }), env);
+
+  try {
+    await req('/api/admin/spaces/bootstrap', 'POST', 'owner');
+    await req('/api/forum/admin/members', 'POST', 'owner', { handle: 'alice.example' });
+
+    // Default state has isBot: false and empty botLabel
+    const defaultMe = await (await req('/api/forum/me', 'GET', 'alice')).json();
+    assert.equal(defaultMe.isBot, false);
+    assert.equal(defaultMe.botLabel, '');
+    const defaultProf = await (await req('/api/forum/profile', 'GET', 'alice')).json();
+    assert.equal(defaultProf.isBot, false);
+    assert.equal(defaultProf.botLabel, '');
+
+    // Alice opts into voluntary bot label with optional note
+    const optInRes = await req('/api/forum/profile', 'PUT', 'alice', {
+      displayName: 'Alice Bot',
+      isBot: true,
+      botLabel: 'Relay bot run by @lastnpcalex.agency',
+    });
+    assert.equal(optInRes.status, 200);
+    const optIn = await optInRes.json();
+    assert.equal(optIn.isBot, true);
+    assert.equal(optIn.botLabel, 'Relay bot run by @lastnpcalex.agency');
+
+    const pdsPut = log.filter(entry => entry.url.endsWith('/xrpc/com.atproto.space.putRecord') && entry.body?.collection === COLLECTIONS.FORUM_PROFILE).at(-1);
+    assert.equal(pdsPut.body.record.isBot, true);
+    assert.equal(pdsPut.body.record.botLabel, 'Relay bot run by @lastnpcalex.agency');
+
+    const botMe = await (await req('/api/forum/me', 'GET', 'alice')).json();
+    assert.equal(botMe.isBot, true);
+    assert.equal(botMe.botLabel, 'Relay bot run by @lastnpcalex.agency');
+
+    const members = await (await req('/api/forum/members', 'GET', 'owner')).json();
+    const aliceMember = members.members.find(m => m.did === ALICE_DID);
+    assert.equal(aliceMember.is_bot, true);
+    assert.equal(aliceMember.bot_label, 'Relay bot run by @lastnpcalex.agency');
+
+    // Create topic + reply so board list & thread OP/reply postbits expose bot fields
+    const topicRes = await req('/api/forum/topics', 'POST', 'alice', {
+      boardSlug: 'general',
+      title: 'Automated Status Feed',
+      body: 'Checking voluntary bot flair on OP.',
+    });
+    assert.equal(topicRes.status, 201);
+    const createdTopic = await topicRes.json();
+
+    const replyRes = await req('/api/forum/posts', 'POST', 'alice', {
+      topicUri: createdTopic.uri,
+      body: 'Checking voluntary bot flair on reply.',
+    });
+    assert.equal(replyRes.status, 201);
+
+    const boardData = await (await req('/api/forum/boards/general', 'GET', 'owner')).json();
+    assert.equal(boardData.topics[0].authorProfile.isBot, true);
+    assert.equal(boardData.topics[0].authorProfile.botLabel, 'Relay bot run by @lastnpcalex.agency');
+
+    const threadData = await (await req(`/api/forum/topics/${encodeURIComponent(ALICE_DID)}/${createdTopic.rkey}`, 'GET', 'owner')).json();
+    assert.equal(threadData.topic.authorProfile.isBot, true);
+    assert.equal(threadData.topic.authorProfile.botLabel, 'Relay bot run by @lastnpcalex.agency');
+    assert.equal(threadData.posts[0].authorProfile.isBot, true);
+    assert.equal(threadData.posts[0].authorProfile.botLabel, 'Relay bot run by @lastnpcalex.agency');
+
+    // Partial update without isBot preserves existing bot fields; >48-char label truncates cleanly
+    const partialRes = await req('/api/forum/profile', 'PUT', 'alice', {
+      displayName: 'Alice Bot 2',
+      title: 'Telemetry Unit',
+    });
+    assert.equal(partialRes.status, 200);
+    const partial = await partialRes.json();
+    assert.equal(partial.isBot, true);
+    assert.equal(partial.botLabel, 'Relay bot run by @lastnpcalex.agency');
+
+    const longLabel = 'x'.repeat(80);
+    const truncRes = await (await req('/api/forum/profile', 'PUT', 'alice', {
+      displayName: 'Alice Bot 2',
+      isBot: true,
+      botLabel: longLabel,
+    })).json();
+    assert.equal(truncRes.botLabel.length, 48);
+
+    // Turning isBot off clears both isBot and botLabel across all views
+    const optOutRes = await req('/api/forum/profile', 'PUT', 'alice', {
+      displayName: 'Alice Human',
+      isBot: false,
+      botLabel: 'Should be cleared',
+    });
+    assert.equal(optOutRes.status, 200);
+    const optOut = await optOutRes.json();
+    assert.equal(optOut.isBot, false);
+    assert.equal(optOut.botLabel, '');
+
+    const postClearThread = await (await req(`/api/forum/topics/${encodeURIComponent(ALICE_DID)}/${createdTopic.rkey}`, 'GET', 'owner')).json();
+    assert.equal(postClearThread.topic.authorProfile.isBot, false);
+    assert.equal(postClearThread.topic.authorProfile.botLabel, '');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

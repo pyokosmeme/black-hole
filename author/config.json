@@ -54,6 +54,13 @@
       "url": "/maps.html",
       "icon": "✧",
       "desc": "speculative mappings"
+    },
+    {
+      "id": "forums",
+      "label": "FORUMS",
+      "url": "https://forums.lastnpcalex.agency",
+      "icon": "⌘",
+      "desc": "private ATProto Space bulletin board"
     }
   ],
 

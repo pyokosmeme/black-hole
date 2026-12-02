@@ -363,6 +363,8 @@ function formatTopicRow(t) {
     authorProfile: {
       displayName: t.display_name || '',
       pronouns: t.pronouns || '',
+      isBot: Boolean(t.is_bot),
+      botLabel: t.is_bot ? (t.bot_label || '') : '',
       title: t.profile_title || '',
       signature: t.signature || '',
       location: t.location || '',
@@ -390,6 +392,8 @@ function formatPostRow(p) {
     authorProfile: {
       displayName: p.display_name || '',
       pronouns: p.pronouns || '',
+      isBot: Boolean(p.is_bot),
+      botLabel: p.is_bot ? (p.bot_label || '') : '',
       title: p.profile_title || '',
       signature: p.signature || '',
       location: p.location || '',
@@ -688,7 +692,7 @@ export async function handleForumRequest(request, env, ctx) {
       pdsSyncPendingCount = Number(pending?.cnt || 0);
     }
     const viewerProf = await env.DB.prepare(
-      'SELECT pronouns, avatar_mime, updated_at, prefs_json FROM forum_profiles WHERE did = ?',
+      'SELECT pronouns, is_bot, bot_label, avatar_mime, updated_at, prefs_json FROM forum_profiles WHERE did = ?',
     ).bind(session.did).first();
     return jsonResponse({
       authenticated: true,
@@ -705,6 +709,8 @@ export async function handleForumRequest(request, env, ctx) {
       hasManageScope: hasManage,
       pdsSyncPendingCount,
       pronouns: viewerProf?.pronouns || '',
+      isBot: Boolean(viewerProf?.is_bot),
+      botLabel: viewerProf?.is_bot ? (viewerProf?.bot_label || '') : '',
       avatarUrl: buildAvatarUrl(session.did, viewerProf?.avatar_mime, viewerProf?.updated_at),
       prefs: parseProfilePrefs(viewerProf?.prefs_json),
     }, 200, request);
@@ -780,7 +786,7 @@ export async function handleForumRequest(request, env, ctx) {
       'SELECT COUNT(*) AS cnt FROM space_members WHERE space_uri = ? AND can_read = 1',
     ).bind(fSpace).first();
     const recentMembers = (await env.DB.prepare(
-      `SELECT sm.did, COALESCE(NULLIF(sm.handle, ''), fp.handle, sm.did) AS handle, sm.role, fp.display_name, fp.pronouns, fp.avatar_mime, fp.updated_at AS profile_updated_at
+      `SELECT sm.did, COALESCE(NULLIF(sm.handle, ''), fp.handle, sm.did) AS handle, sm.role, fp.display_name, fp.pronouns, fp.is_bot, fp.bot_label, fp.avatar_mime, fp.updated_at AS profile_updated_at
        FROM space_members sm
        LEFT JOIN forum_profiles fp ON fp.did = sm.did
        WHERE sm.space_uri = ? AND sm.can_read = 1
@@ -800,6 +806,8 @@ export async function handleForumRequest(request, env, ctx) {
         role: m.role,
         display_name: m.display_name,
         pronouns: m.pronouns || '',
+        is_bot: Boolean(m.is_bot),
+        bot_label: m.is_bot ? (m.bot_label || '') : '',
         avatarUrl: buildAvatarUrl(m.did, m.avatar_mime, m.profile_updated_at),
       })),
       viewer: { did: session.did, handle: session.handle, role, isOwner, isAdmin },
@@ -845,7 +853,7 @@ export async function handleForumRequest(request, env, ctx) {
     const totalPages = Math.max(1, Math.ceil(totalTopics / PAGE_SIZE));
 
     const topicsRaw = (await env.DB.prepare(
-      `SELECT t.*, fp.display_name, fp.pronouns, fp.title AS profile_title, fp.signature, fp.location, fp.avatar_mime, fp.updated_at AS profile_updated_at, fp.post_count, fp.joined_at, sm.role AS member_role
+      `SELECT t.*, fp.display_name, fp.pronouns, fp.is_bot, fp.bot_label, fp.title AS profile_title, fp.signature, fp.location, fp.avatar_mime, fp.updated_at AS profile_updated_at, fp.post_count, fp.joined_at, sm.role AS member_role
        FROM forum_topics t
        LEFT JOIN forum_profiles fp ON fp.did = t.author_did
        LEFT JOIN space_members sm ON sm.space_uri = t.space_uri AND sm.did = t.author_did
@@ -877,7 +885,7 @@ export async function handleForumRequest(request, env, ctx) {
 
     if (request.method === 'GET') {
       const topicRow = await env.DB.prepare(
-        `SELECT t.*, fp.display_name, fp.pronouns, fp.title AS profile_title, fp.signature, fp.location, fp.avatar_mime, fp.updated_at AS profile_updated_at, fp.post_count, fp.joined_at, sm.role AS member_role
+        `SELECT t.*, fp.display_name, fp.pronouns, fp.is_bot, fp.bot_label, fp.title AS profile_title, fp.signature, fp.location, fp.avatar_mime, fp.updated_at AS profile_updated_at, fp.post_count, fp.joined_at, sm.role AS member_role
          FROM forum_topics t
          LEFT JOIN forum_profiles fp ON fp.did = t.author_did
          LEFT JOIN space_members sm ON sm.space_uri = t.space_uri AND sm.did = t.author_did
@@ -911,7 +919,7 @@ export async function handleForumRequest(request, env, ctx) {
       const totalPages = Math.max(1, Math.ceil(Math.max(1, totalPosts) / PAGE_SIZE));
 
       const postsRaw = (await env.DB.prepare(
-        `SELECT p.*, fp.display_name, fp.pronouns, fp.title AS profile_title, fp.signature, fp.location, fp.avatar_mime, fp.updated_at AS profile_updated_at, fp.post_count, fp.joined_at, sm.role AS member_role
+        `SELECT p.*, fp.display_name, fp.pronouns, fp.is_bot, fp.bot_label, fp.title AS profile_title, fp.signature, fp.location, fp.avatar_mime, fp.updated_at AS profile_updated_at, fp.post_count, fp.joined_at, sm.role AS member_role
          FROM forum_posts p
          LEFT JOIN forum_profiles fp ON fp.did = p.author_did
          LEFT JOIN space_members sm ON sm.space_uri = p.space_uri AND sm.did = p.author_did
@@ -1164,6 +1172,8 @@ export async function handleForumRequest(request, env, ctx) {
          sm.updated_at,
          fp.display_name,
          fp.pronouns,
+         fp.is_bot,
+         fp.bot_label,
          fp.title,
          fp.location,
          fp.avatar_mime,
@@ -1189,6 +1199,8 @@ export async function handleForumRequest(request, env, ctx) {
         updated_at: m.updated_at,
         display_name: m.display_name,
         pronouns: m.pronouns || '',
+        is_bot: Boolean(m.is_bot),
+        bot_label: m.is_bot ? (m.bot_label || '') : '',
         title: m.title,
         location: m.location,
         avatarUrl: buildAvatarUrl(m.did, m.avatar_mime, m.profile_updated_at),
@@ -1240,6 +1252,8 @@ export async function handleForumRequest(request, env, ctx) {
         role,
         displayName: profile?.display_name || '',
         pronouns: profile?.pronouns || '',
+        isBot: Boolean(profile?.is_bot),
+        botLabel: profile?.is_bot ? (profile?.bot_label || '') : '',
         title: profile?.title || '',
         signature: profile?.signature || '',
         location: profile?.location || '',
@@ -1256,13 +1270,18 @@ export async function handleForumRequest(request, env, ctx) {
       }
       const body = await request.json().catch(() => null);
       const existing = await env.DB.prepare(
-        'SELECT pronouns, avatar_data, avatar_mime, prefs_json FROM forum_profiles WHERE did = ? AND space_uri = ?',
+        'SELECT pronouns, is_bot, bot_label, avatar_data, avatar_mime, prefs_json FROM forum_profiles WHERE did = ? AND space_uri = ?',
       ).bind(session.did, fSpace).first();
 
       const displayName = String(body?.displayName || '').trim().slice(0, 80);
       const pronouns = body?.pronouns !== undefined
         ? String(body.pronouns || '').trim().slice(0, 48)
         : (existing?.pronouns || '');
+      const isBot = body?.isBot !== undefined ? Boolean(body.isBot) : Boolean(existing?.is_bot);
+      const rawBotLabel = body?.botLabel !== undefined
+        ? String(body.botLabel || '').trim().slice(0, 48)
+        : (existing?.bot_label || '');
+      const botLabel = isBot ? rawBotLabel : '';
       const title = String(body?.title || '').trim().slice(0, 80);
       const signature = String(body?.signature || '').trim().slice(0, 1000);
       const location = String(body?.location || '').trim().slice(0, 80);
@@ -1291,6 +1310,8 @@ export async function handleForumRequest(request, env, ctx) {
         $type: COLLECTIONS.FORUM_PROFILE,
         displayName,
         pronouns,
+        isBot,
+        botLabel,
         title,
         signature,
         location,
@@ -1311,6 +1332,8 @@ export async function handleForumRequest(request, env, ctx) {
           ok: true,
           displayName,
           pronouns,
+          isBot,
+          botLabel,
           title,
           signature,
           location,

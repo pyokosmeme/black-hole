@@ -946,13 +946,17 @@ export async function projectRecordToDb(env, spaceUri, authorDid, authorHandle, 
       }
     }
     const prefsJson = value.prefs ? JSON.stringify(sanitizeForumPrefs(value.prefs)) : null;
+    const isBot = value.isBot === true ? 1 : 0;
+    const botLabel = isBot ? String(value.botLabel || '').trim().slice(0, 48) : '';
     await env.DB.prepare(
-      `INSERT INTO forum_profiles (did, space_uri, handle, display_name, pronouns, title, signature, location, avatar_data, avatar_mime, prefs_json, post_count, joined_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+      `INSERT INTO forum_profiles (did, space_uri, handle, display_name, pronouns, is_bot, bot_label, title, signature, location, avatar_data, avatar_mime, prefs_json, post_count, joined_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
        ON CONFLICT(did) DO UPDATE SET
          handle = COALESCE(excluded.handle, forum_profiles.handle),
          display_name = excluded.display_name,
          pronouns = excluded.pronouns,
+         is_bot = excluded.is_bot,
+         bot_label = excluded.bot_label,
          title = excluded.title,
          signature = excluded.signature,
          location = excluded.location,
@@ -966,6 +970,8 @@ export async function projectRecordToDb(env, spaceUri, authorDid, authorHandle, 
       handle,
       String(value.displayName || '').slice(0, 80),
       String(value.pronouns || '').trim().slice(0, 48),
+      isBot,
+      botLabel,
       String(value.title || '').slice(0, 80),
       String(value.signature || '').slice(0, 1000),
       String(value.location || '').slice(0, 80),

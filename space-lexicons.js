@@ -192,6 +192,15 @@ export const SPACE_LEXICONS = [
           properties: {
             displayName: { type: 'string', maxLength: 80 },
             pronouns: { type: 'string', maxLength: 48 },
+            isBot: {
+              type: 'boolean',
+              description: 'Voluntary self-applied bot / automated account label.',
+            },
+            botLabel: {
+              type: 'string',
+              maxLength: 48,
+              description: 'Optional short bot role or operator note.',
+            },
             title: { type: 'string', maxLength: 80 },
             signature: { type: 'string', maxLength: 1000 },
             location: { type: 'string', maxLength: 80 },
