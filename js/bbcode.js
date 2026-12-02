@@ -34,19 +34,41 @@ export function sanitizeForumMediaPath(raw) {
   return m ? escapeHtml(m[1]) : null;
 }
 
-function buildMediaFigureHtml(tag, label, rawPath) {
+function parseMediaAttrs(sep, rawAttr) {
+  if (!rawAttr) return { label: '', alt: '' };
+  const normalized = String(rawAttr).replace(/\s+/g, ' ').trim();
+  if (!normalized) return { label: '', alt: '' };
+  const altPattern = sep === '='
+    ? /^(?:([\s\S]*?)\s+)?alt=(?:&quot;([\s\S]*?)&quot;|&#39;([\s\S]*?)&#39;|([\s\S]+))$/i
+    : /^alt=(?:&quot;([\s\S]*?)&quot;|&#39;([\s\S]*?)&#39;|([\s\S]+))$/i;
+  const m = normalized.match(altPattern);
+  if (m) {
+    const label = sep === '=' ? (m[1] || '').trim().slice(0, 80) : '';
+    const rawAlt = sep === '=' ? (m[2] ?? m[3] ?? m[4] ?? '') : (m[1] ?? m[2] ?? m[3] ?? '');
+    return { label, alt: String(rawAlt).trim().slice(0, 1200) };
+  }
+  return { label: normalized.slice(0, 80), alt: '' };
+}
+
+function buildMediaFigureHtml(tag, sep, rawAttr, rawPath) {
   const safePath = sanitizeForumMediaPath(rawPath);
   if (!safePath) return null;
-  const cleanLabel = String(label || '').trim();
-  const caption = cleanLabel ? `<figcaption class="forum-media-caption">${cleanLabel}</figcaption>` : '';
+  const { label: cleanLabel, alt: cleanAlt } = parseMediaAttrs(sep, rawAttr);
+  const altPanel = cleanAlt
+    ? `<details class="forum-media-alt"><summary class="forum-media-alt-badge" aria-label="Show alt text description">ALT</summary><div class="forum-media-alt-text">${cleanAlt}</div></details>`
+    : '';
+  const captionText = cleanLabel ? `<span class="forum-media-filename">${cleanLabel}</span>` : '';
+  const footer = (captionText || altPanel) ? `<figcaption class="forum-media-caption">${captionText}${altPanel}</figcaption>` : '';
   if (tag === 'img') {
-    const alt = cleanLabel || 'Forum attachment';
-    return `<figure class="forum-media-card forum-media-card--image"><a class="forum-media-link" href="${safePath}" target="_blank" rel="noopener noreferrer"><img class="forum-media-img" src="${safePath}" alt="${alt}" loading="lazy"></a>${caption}</figure>`;
+    const imgAlt = cleanAlt || cleanLabel || 'Forum attachment';
+    return `<figure class="forum-media-card forum-media-card--image"><a class="forum-media-link" href="${safePath}" target="_blank" rel="noopener noreferrer"><img class="forum-media-img" src="${safePath}" alt="${imgAlt}" loading="lazy"></a>${footer}</figure>`;
   }
   if (tag === 'audio') {
-    return `<figure class="forum-media-card forum-media-card--audio"><audio class="forum-media-audio" controls preload="metadata" src="${safePath}"></audio>${caption}</figure>`;
+    const audioAria = cleanAlt ? ` aria-label="${cleanAlt}"` : '';
+    return `<figure class="forum-media-card forum-media-card--audio"><audio class="forum-media-audio" controls preload="metadata" src="${safePath}"${audioAria}></audio>${footer}</figure>`;
   }
-  return `<figure class="forum-media-card forum-media-card--video"><video class="forum-media-video" controls playsinline preload="metadata" src="${safePath}"></video>${caption}</figure>`;
+  const videoAria = cleanAlt ? ` aria-label="${cleanAlt}"` : '';
+  return `<figure class="forum-media-card forum-media-card--video"><video class="forum-media-video" controls playsinline preload="metadata" src="${safePath}"${videoAria}></video>${footer}</figure>`;
 }
 
 /**
@@ -140,9 +162,14 @@ export function renderForumMarkup(rawInput, options = {}) {
   });
 
   // 8b. Private forum media tags ([video], [img], [audio] strictly scoped to /api/forum/media/:id)
-  html = html.replace(/\[(video|img|audio)(?:=([^\]]{1,80}))?\]([\s\S]*?)\[\/\1\]/gi, (full, tag, label, innerUrl) =>
-    buildMediaFigureHtml(tag.toLowerCase(), label, innerUrl) || full,
-  );
+  const mediaBlocks = [];
+  html = html.replace(/\[(video|img|audio)(?:(=|\s+)([^\]]{1,1200}))?\]([\s\S]*?)\[\/\1\]/gi, (full, tag, sep, attr, innerUrl) => {
+    const figureHtml = buildMediaFigureHtml(tag.toLowerCase(), sep || '', attr || '', innerUrl);
+    if (!figureHtml) return full;
+    const idx = mediaBlocks.length;
+    mediaBlocks.push(figureHtml);
+    return `\u0000MEDIABLOCK_${idx}\u0000`;
+  });
 
   // 9. Basic BBCode & Markdown inline styles
   html = html
@@ -153,6 +180,9 @@ export function renderForumMarkup(rawInput, options = {}) {
     .replace(/\|\|([^\n|]+?)\|\|/g, '<span class="forum-inline-spoiler" tabindex="0" role="button" aria-expanded="false" title="Click to reveal spoiler">$1</span>')
     .replace(/\*\*([^\n*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/(^|[\s(>])\*([^*\n]+)\*(?=[\s.,!?)<]|$)/g, '$1<em>$2</em>');
+
+  // Restore media figures before paragraph wrapping so <figure> tags stay outside <p>
+  html = html.replace(/\u0000MEDIABLOCK_(\d+)\u0000/g, (_, idx) => mediaBlocks[Number(idx)] || '');
 
   // 10. Line breaks -> paragraphs outside block tags
   html = html

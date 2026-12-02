@@ -756,11 +756,14 @@ def make_router(state):
                     route.fulfill(status=507, json={'error': 'Forum media uploads are frozen (9.0 GB cap).', 'quota': quota})
                     return
                 fname = unquote(route.request.headers.get('x-forum-filename', 'attachment'))
+                raw_alt = unquote(route.request.headers.get('x-forum-alt', '')).strip()[:1000]
+                alt_text = ' '.join(raw_alt.replace('[', '(').replace(']', ')').replace('"', "'").split())
                 ctype = route.request.headers.get('content-type', 'application/octet-stream')
                 kind = 'video' if ctype.startswith('video/') else ('audio' if ctype.startswith('audio/') else 'image')
                 tag = 'img' if kind == 'image' else kind
                 mid = f"m000000{state['media_seq']:09x}"
                 state['media_seq'] += 1
+                alt_attr = f' alt="{alt_text}"' if alt_text else ''
                 item = {
                     'id': mid,
                     'url': f'/api/forum/media/{mid}',
@@ -768,10 +771,11 @@ def make_router(state):
                     'mime': ctype,
                     'kind': kind,
                     'sizeBytes': len(raw_bytes),
+                    'altText': alt_text,
                     'uploaderDid': state['did'],
                     'uploaderHandle': state['handle'],
                     'createdAt': '2026-12-02T01:05:00.000Z',
-                    'bbcode': f"[{tag}={fname}]/api/forum/media/{mid}[/{tag}]",
+                    'bbcode': f"[{tag}={fname}{alt_attr}]/api/forum/media/{mid}[/{tag}]",
                     'canDelete': True,
                     '_bytes': raw_bytes,
                 }
@@ -784,6 +788,19 @@ def make_router(state):
         if path.startswith('/api/forum/media/'):
             mid = path.rsplit('/', 1)[-1]
             hit = next((m for m in state['media'] if m['id'] == mid), None)
+            if method == 'PATCH':
+                if not hit:
+                    route.fulfill(status=404, json={'error': 'Not found'})
+                    return
+                body = route.request.post_data_json or {}
+                raw_alt = str(body.get('altText', body.get('alt', '')) or '').strip()[:1000]
+                alt_text = ' '.join(raw_alt.replace('[', '(').replace(']', ')').replace('"', "'").split())
+                hit['altText'] = alt_text
+                tag = 'img' if hit['kind'] == 'image' else hit['kind']
+                alt_attr = f' alt="{alt_text}"' if alt_text else ''
+                hit['bbcode'] = f"[{tag}={hit['filename']}{alt_attr}]/api/forum/media/{mid}[/{tag}]"
+                route.fulfill(json={'ok': True, 'media': {k: v for k, v in hit.items() if k != '_bytes'}})
+                return
             if method == 'DELETE':
                 if not hit:
                     route.fulfill(status=404, json={'error': 'Not found'})
@@ -1224,10 +1241,16 @@ def run():
             0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70,
             0x69, 0x73, 0x6F, 0x6D, 0x00, 0x00, 0x02, 0x00,
         ])
+        composer.locator('.forum-media-alt-input').fill('Walkthrough of Acid Burn settings')
         composer.locator('.forum-media-file-input').set_input_files({'name': 'tour.mp4', 'mimeType': 'video/mp4', 'buffer': mp4_sample})
-        page.wait_for_function("document.querySelector('.forum-composer-vessel textarea').value.includes('[video=tour.mp4]')")
+        page.wait_for_function("document.querySelector('.forum-composer-vessel textarea').value.includes('[video=tour.mp4 alt=\"Walkthrough of Acid Burn settings\"]')")
         composer.locator('.forum-media-file-input').set_input_files({'name': 'shot.png', 'mimeType': 'image/png', 'buffer': TINY_PNG})
         page.wait_for_function("document.querySelector('.forum-composer-vessel textarea').value.includes('[img=shot.png]')")
+        shot_row = composer.locator('.forum-media-item', has_text='shot.png')
+        shot_row.locator('button', has_text='Add Alt').click()
+        shot_row.locator('.forum-media-alt-edit-input').fill('Neon grid test image')
+        shot_row.locator('button', has_text='Save Alt').click()
+        page.wait_for_function("document.querySelector('.forum-composer-vessel textarea').value.includes('[img=shot.png alt=\"Neon grid test image\"]')")
         page.screenshot(path=str(SHOTS / 'forums-media-composer-1366.png'))
         ta_val = composer.locator('textarea').input_value()
         assert '[quote=alice.example]' in ta_val
@@ -1236,6 +1259,16 @@ def run():
         page.wait_for_function('document.querySelectorAll(".forum-postbit").length === 3')
         assert page.locator('.forum-postbit .forum-media-video').count() == 1
         assert page.locator('.forum-postbit .forum-media-img').count() == 1
+        assert page.locator('.forum-postbit .forum-media-video').get_attribute('aria-label') == 'Walkthrough of Acid Burn settings'
+        assert page.locator('.forum-postbit .forum-media-img').get_attribute('alt') == 'Neon grid test image'
+        vid_alt_det = page.locator('.forum-postbit .forum-media-card--video details.forum-media-alt')
+        vid_alt_det.locator('summary').click()
+        assert vid_alt_det.get_attribute('open') is not None
+        assert 'Walkthrough of Acid Burn settings' in vid_alt_det.inner_text()
+        img_alt_det = page.locator('.forum-postbit .forum-media-card--image details.forum-media-alt')
+        img_alt_det.locator('summary').click()
+        assert img_alt_det.get_attribute('open') is not None
+        assert 'Neon grid test image' in img_alt_det.inner_text()
         page.set_viewport_size({'width': 390, 'height': 844})
         settle(page, 180)
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'media post overflow at 390x844'
@@ -1358,7 +1391,9 @@ def run():
         assert page.locator('.forum-admin-tabs button', has_text='Admins (Owner Only)').is_visible()
         page.locator('.forum-admin-tabs button', has_text='Storage').click()
         page.wait_for_selector('.forum-admin-body .forum-data-table')
-        assert 'tour.mp4' in page.locator('.forum-admin-body .forum-data-table').inner_text()
+        storage_text = page.locator('.forum-admin-body .forum-data-table').inner_text()
+        assert 'tour.mp4' in storage_text
+        assert 'Walkthrough of Acid Burn settings' in storage_text
         page.locator('.forum-admin-tabs button', has_text='Admins (Owner Only)').click()
         page.wait_for_selector('button:has-text("Grant Admin Role")')
         page.screenshot(path=str(SHOTS / 'forums-owner-admins-1366.png'))

@@ -1074,13 +1074,14 @@ test('Private R2 forum media upload, Range streaming, magic-byte validation, and
     ...(body ? { body: JSON.stringify(body) } : {}),
   }), env);
 
-  const reqUpload = (sessionId, bytes, mime, filename) => worker.fetch(new Request(`${FORUM_ORIGIN}/api/forum/media`, {
+  const reqUpload = (sessionId, bytes, mime, filename, altText = '') => worker.fetch(new Request(`${FORUM_ORIGIN}/api/forum/media`, {
     method: 'POST',
     headers: {
       ...(sessionId ? { Cookie: `session=${sessionId}` } : {}),
       Origin: FORUM_ORIGIN,
       'Content-Type': mime,
       'X-Forum-Filename': encodeURIComponent(filename),
+      ...(altText ? { 'X-Forum-Alt': encodeURIComponent(altText) } : {}),
     },
     body: bytes,
   }), env);
@@ -1112,18 +1113,29 @@ test('Private R2 forum media upload, Range streaming, magic-byte validation, and
     const hugeRes = await reqUpload('alice', hugePng, 'image/png', 'huge.png');
     assert.equal(hugeRes.status, 413);
 
-    // Valid PNG + MP4 uploads succeed & return safe BBCode
-    const upImgRes = await reqUpload('alice', pngBytes, 'image/png', 'shot [1].png');
+    // Valid PNG + MP4 uploads succeed & return safe BBCode (with optional alt text)
+    const upImgRes = await reqUpload('alice', pngBytes, 'image/png', 'shot [1].png', 'Terminal diagram with [brackets] and "quotes"');
     assert.equal(upImgRes.status, 201);
     const upImg = await upImgRes.json();
     assert.equal(upImg.media.kind, 'image');
-    assert.match(upImg.media.bbcode, /^\[img=shot 1\.png\]\/api\/forum\/media\/[a-f0-9]+\[\/img\]$/);
+    assert.equal(upImg.media.altText, "Terminal diagram with (brackets) and 'quotes'");
+    assert.match(upImg.media.bbcode, /^\[img=shot 1\.png alt="Terminal diagram with \(brackets\) and 'quotes'"\]\/api\/forum\/media\/[a-f0-9]+\[\/img\]$/);
 
     const upVidRes = await reqUpload('owner', mp4Bytes, 'video/mp4', 'walkthrough.mp4');
     assert.equal(upVidRes.status, 201);
     const upVid = await upVidRes.json();
     assert.equal(upVid.media.kind, 'video');
+    assert.equal(upVid.media.altText, '');
     assert.match(upVid.media.bbcode, /^\[video=walkthrough\.mp4\]\/api\/forum\/media\/[a-f0-9]+\[\/video\]$/);
+
+    // Owner/uploader can PATCH alt text; other regular members cannot (403)
+    const forbidAlt = await reqJson(upVid.media.url, 'PATCH', 'alice', { altText: 'Unauthorized edit' });
+    assert.equal(forbidAlt.status, 403);
+    const patchVidRes = await reqJson(upVid.media.url, 'PATCH', 'owner', { altText: 'Setting up custom skins & *dark* mode' });
+    assert.equal(patchVidRes.status, 200);
+    const patchVid = await patchVidRes.json();
+    assert.equal(patchVid.media.altText, 'Setting up custom skins & *dark* mode');
+    assert.match(patchVid.media.bbcode, /^\[video=walkthrough\.mp4 alt="Setting up custom skins & \*dark\* mode"\]\/api\/forum\/media\/[a-f0-9]+\[\/video\]$/);
 
     // Private streaming + HEAD + Range (206) + invalid Range (416) + non-member block (403)
     assert.equal((await reqJson(upVid.media.url, 'GET', null)).status, 401);
@@ -1176,14 +1188,19 @@ test('Private R2 forum media upload, Range streaming, magic-byte validation, and
     const retryRes = await reqUpload('alice', mp4Bytes, 'video/mp4', 'unfrozen.mp4');
     assert.equal(retryRes.status, 201);
 
-    // BBCode renderer allows internal /api/forum/media/:id tags, hides inside [nsfw], rejects external video URLs
+    // BBCode renderer allows internal /api/forum/media/:id tags, preserves alt text safely, hides inside [nsfw], rejects external video URLs
     const rendered = renderForumMarkup(
-      `${upVid.media.bbcode}\n${upImg.media.bbcode}\n[audio=Clip.wav]/api/forum/media/abcdef0123456789[/audio]\n[video]https://evil.example/a.mp4[/video]\n[nsfw]${upVid.media.bbcode}[/nsfw]`,
+      `${upVid.media.bbcode}\n${patchVid.media.bbcode}\n${upImg.media.bbcode}\n[img alt="Alt with *stars* and <img onerror=alert(1)>"]/api/forum/media/1234567890abcdef[/img]\n[audio=Clip.wav alt="Spoken field note"]/api/forum/media/abcdef0123456789[/audio]\n[video]https://evil.example/a.mp4[/video]\n[nsfw]${upVid.media.bbcode}[/nsfw]`,
       { nsfwMode: 'hide' },
     );
     assert.match(rendered, /<video class="forum-media-video" controls playsinline preload="metadata" src="\/api\/forum\/media\/[a-f0-9]+"><\/video>/);
-    assert.match(rendered, /<img class="forum-media-img" src="\/api\/forum\/media\/[a-f0-9]+"/);
-    assert.match(rendered, /<audio class="forum-media-audio" controls preload="metadata" src="\/api\/forum\/media\/abcdef0123456789"><\/audio>/);
+    assert.match(rendered, /<video class="forum-media-video" controls playsinline preload="metadata" src="\/api\/forum\/media\/[a-f0-9]+" aria-label="Setting up custom skins &amp; \*dark\* mode"><\/video>/);
+    assert.match(rendered, /<img class="forum-media-img" src="\/api\/forum\/media\/[a-f0-9]+" alt="Terminal diagram with \(brackets\) and &#39;quotes&#39;" loading="lazy">/);
+    assert.match(rendered, /<img class="forum-media-img" src="\/api\/forum\/media\/1234567890abcdef" alt="Alt with \*stars\* and &lt;img onerror=alert\(1\)&gt;" loading="lazy">/);
+    assert.doesNotMatch(rendered, /<em>stars<\/em>/);
+    assert.doesNotMatch(rendered, /onerror=alert\(1\)>/);
+    assert.match(rendered, /<audio class="forum-media-audio" controls preload="metadata" src="\/api\/forum\/media\/abcdef0123456789" aria-label="Spoken field note"><\/audio>/);
+    assert.match(rendered, /<details class="forum-media-alt"><summary class="forum-media-alt-badge" aria-label="Show alt text description">ALT<\/summary><div class="forum-media-alt-text">Spoken field note<\/div><\/details>/);
     assert.equal(rendered.includes('evil.example/a.mp4</video>'), false);
     assert.equal(rendered.includes('data-nsfw-hidden="true"'), true);
   } finally {

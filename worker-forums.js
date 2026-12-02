@@ -262,11 +262,24 @@ function sanitizeMediaFilename(raw) {
   return (cleaned || 'attachment').slice(0, 80);
 }
 
-function makeMediaBbcode(kind, id, filename) {
+function sanitizeMediaAlt(raw) {
+  return String(raw || '')
+    .replace(/[\r\n\t\x00-\x1F\x7F]/g, ' ')
+    .replace(/\[/g, '(')
+    .replace(/\]/g, ')')
+    .replace(/"/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 1000);
+}
+
+function makeMediaBbcode(kind, id, filename, altText = '') {
   const tag = kind === 'image' ? 'img' : (kind === 'audio' ? 'audio' : 'video');
   const safeLabel = sanitizeMediaFilename(filename).replace(/[\[\]=]+/g, '').replace(/\s+/g, ' ').trim();
-  const attr = safeLabel ? `=${safeLabel}` : '';
-  return `[${tag}${attr}]/api/forum/media/${id}[/${tag}]`;
+  const safeAlt = sanitizeMediaAlt(altText);
+  const labelPart = safeLabel ? `=${safeLabel}` : '';
+  const altPart = safeAlt ? ` alt="${safeAlt}"` : '';
+  return `[${tag}${labelPart}${altPart}]/api/forum/media/${id}[/${tag}]`;
 }
 
 function formatAsciiTag(bytes, start, len = 4) {
@@ -388,6 +401,7 @@ async function getForumMediaQuota(env, spaceUri) {
 
 function formatMediaItem(row, viewerDid, isAdmin) {
   const safeName = sanitizeMediaFilename(row.filename);
+  const altText = sanitizeMediaAlt(row.alt_text || '');
   return {
     id: row.id,
     url: `/api/forum/media/${row.id}`,
@@ -395,10 +409,11 @@ function formatMediaItem(row, viewerDid, isAdmin) {
     mime: row.mime,
     kind: row.kind,
     sizeBytes: Number(row.size_bytes || 0),
+    altText,
     uploaderDid: row.uploader_did,
     uploaderHandle: row.uploader_handle || row.uploader_did,
     createdAt: row.created_at,
-    bbcode: makeMediaBbcode(row.kind, row.id, safeName),
+    bbcode: makeMediaBbcode(row.kind, row.id, safeName, altText),
     canDelete: Boolean(isAdmin || row.uploader_did === viewerDid),
   };
 }
@@ -1008,6 +1023,7 @@ export async function handleForumRequest(request, env, ctx) {
     let bytes;
     let rawName = '';
     let declaredMime = '';
+    let rawAlt = '';
     if (reqType.startsWith('multipart/form-data')) {
       const form = await request.formData().catch(() => null);
       const file = form?.get('file');
@@ -1016,6 +1032,7 @@ export async function handleForumRequest(request, env, ctx) {
       }
       rawName = file.name || '';
       declaredMime = file.type || '';
+      rawAlt = String(form.get('altText') ?? form.get('alt') ?? '');
       bytes = new Uint8Array(await file.arrayBuffer());
     } else {
       const headerName = request.headers.get('X-Forum-Filename') || '';
@@ -1023,6 +1040,12 @@ export async function handleForumRequest(request, env, ctx) {
         rawName = decodeURIComponent(headerName);
       } catch {
         rawName = headerName;
+      }
+      const headerAlt = request.headers.get('X-Forum-Alt') || '';
+      try {
+        rawAlt = decodeURIComponent(headerAlt);
+      } catch {
+        rawAlt = headerAlt;
       }
       declaredMime = reqType.split(';')[0].trim();
       bytes = new Uint8Array(await request.arrayBuffer());
@@ -1036,6 +1059,7 @@ export async function handleForumRequest(request, env, ctx) {
     }
 
     const filename = sanitizeMediaFilename(rawName);
+    const altText = sanitizeMediaAlt(rawAlt);
     const detected = detectForumMedia(bytes, declaredMime, filename);
     if (!detected) {
       return jsonResponse({
@@ -1072,8 +1096,8 @@ export async function handleForumRequest(request, env, ctx) {
     try {
       await env.DB.prepare(
         `INSERT INTO forum_media
-         (id, space_uri, uploader_did, uploader_handle, r2_key, filename, mime, kind, size_bytes, created_at, deleted)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+         (id, space_uri, uploader_did, uploader_handle, r2_key, filename, mime, kind, size_bytes, alt_text, created_at, deleted)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
       ).bind(
         id,
         fSpace,
@@ -1084,6 +1108,7 @@ export async function handleForumRequest(request, env, ctx) {
         detected.mime,
         detected.kind,
         bytes.byteLength,
+        altText,
         nowIso,
       ).run();
     } catch (err) {
@@ -1110,6 +1135,7 @@ export async function handleForumRequest(request, env, ctx) {
         mime: detected.mime,
         kind: detected.kind,
         size_bytes: bytes.byteLength,
+        alt_text: altText,
         uploader_did: session.did,
         uploader_handle: session.handle || session.did,
         created_at: nowIso,
@@ -1118,13 +1144,32 @@ export async function handleForumRequest(request, env, ctx) {
     }, 201, request);
   }
 
-  // ── GET / HEAD / DELETE /api/forum/media/:id ──
+  // ── GET / HEAD / PATCH / DELETE /api/forum/media/:id ──
   const mediaMatch = pathname.match(/^\/api\/forum\/media\/([a-z0-9]{8,40})$/i);
   if (mediaMatch) {
     const mediaId = mediaMatch[1];
     const row = await env.DB.prepare(
       'SELECT * FROM forum_media WHERE id = ? AND space_uri = ? AND deleted = 0',
     ).bind(mediaId, fSpace).first();
+
+    if (request.method === 'PATCH') {
+      if (!row) return jsonResponse({ error: 'Attachment not found' }, 404, request);
+      if (!isAdmin && row.uploader_did !== session.did) {
+        return jsonResponse({ error: 'You do not have permission to edit alt text for this attachment.' }, 403, request);
+      }
+      const body = await request.json().catch(() => null);
+      if (!body || typeof body !== 'object') {
+        return jsonResponse({ error: 'Invalid JSON request body.' }, 400, request);
+      }
+      const altText = sanitizeMediaAlt(body.altText ?? body.alt ?? '');
+      await env.DB.prepare(
+        'UPDATE forum_media SET alt_text = ? WHERE id = ? AND space_uri = ?',
+      ).bind(altText, mediaId, fSpace).run();
+      return jsonResponse({
+        ok: true,
+        media: formatMediaItem({ ...row, alt_text: altText }, session.did, isAdmin),
+      }, 200, request);
+    }
 
     if (request.method === 'DELETE') {
       if (!row) return jsonResponse({ error: 'Attachment not found' }, 404, request);
