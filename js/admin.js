@@ -1,11 +1,13 @@
 import * as Auth from './bsky-auth.js';
 import { markProseBrackets } from './prose-brackets.js';
+import { attachHandleTypeahead } from './bsky-typeahead.js';
 
 const state = { transmissions: [], active: null, isNew: true, dirty: false, busy: false, revision: 0, sections: new Set(), pending: new Map() };
 const authPanel = document.getElementById('auth-panel');
 const workspace = document.getElementById('workspace');
 const loginButton = document.getElementById('login-button');
 const ownerHandle = document.getElementById('owner-handle');
+if (ownerHandle) attachHandleTypeahead(ownerHandle);
 const logoutButton = document.getElementById('logout-button');
 const authStatus = document.getElementById('auth-status');
 const form = document.getElementById('transmission-form');
@@ -606,6 +608,7 @@ const spacesBootstrapBtn = document.getElementById('spaces-bootstrap');
 const spacesSyncBtn = document.getElementById('spaces-sync');
 const spacesRevokeForm = document.getElementById('spaces-revoke-form');
 const spacesRevokeTarget = document.getElementById('spaces-revoke-target');
+if (spacesRevokeTarget) attachHandleTypeahead(spacesRevokeTarget);
 const spacesActionStatus = document.getElementById('spaces-action-status');
 const spacesRevokedList = document.getElementById('spaces-revoked-list');
 

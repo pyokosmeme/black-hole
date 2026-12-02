@@ -4,6 +4,7 @@
 
 import * as Auth from './bsky-auth.js';
 import * as Comment from './bsky-comment.js';
+import { attachHandleTypeahead } from './bsky-typeahead.js';
 
 const MAX_CHARS = 500;
 
@@ -423,6 +424,7 @@ export async function mount(container, { slug, authorDid }) {
       const input = el('input', {
         type: 'text', placeholder: 'your.handle', class: 'tx-auth-input',
       });
+      attachHandleTypeahead(input);
       const btn = el('button', {
         class: 'tx-auth-btn',
         onclick: async () => {

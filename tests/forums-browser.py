@@ -8,7 +8,7 @@ import json
 import mimetypes
 import subprocess
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 from playwright.sync_api import sync_playwright
 
 TINY_PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6z8AAAAASUVORK5CYII=')
@@ -192,6 +192,18 @@ def make_router(state):
                 body=FONT_CACHE[route.request.url],
                 content_type='text/css' if url.hostname == 'fonts.googleapis.com' else 'font/ttf',
             )
+            return
+
+        if url.hostname == 'public.api.bsky.app' and url.path == '/xrpc/app.bsky.actor.searchActorsTypeahead':
+            q = (parse_qs(url.query).get('q', [''])[0] or '').strip().lower()
+            tiny_avatar = f"data:image/png;base64,{base64.b64encode(TINY_PNG).decode('ascii')}"
+            catalog = [
+                {'did': ALICE_DID, 'handle': 'alice.example', 'displayName': 'Alice Null', 'avatar': tiny_avatar},
+                {'did': OWNER_DID, 'handle': 'lastnpcalex.agency', 'displayName': 'Author NPC Alex', 'avatar': tiny_avatar},
+                {'did': 'did:plc:neutral1234567890abcdef', 'handle': 'neutral.zone', 'displayName': 'Neutral Zone', 'avatar': None},
+            ]
+            matches = [a for a in catalog if q in a['handle'].lower() or q in (a['displayName'] or '').lower()]
+            route.fulfill(json={'actors': matches})
             return
 
         if url.hostname != 'site.test':
@@ -499,6 +511,40 @@ def run():
         assert page_anon.locator('#forum-shell').is_hidden()
         assert page_anon.locator('#forum-login-btn').is_visible()
         page_anon.screenshot(path=str(SHOTS / 'forums-gate-1366.png'))
+
+        # Handle typeahead check on login gate input
+        handle_inp = page_anon.locator('#forum-handle-input')
+        handle_inp.click()
+        handle_inp.type('ali', delay=25)
+        page_anon.wait_for_selector('.bsky-typeahead-list:not([hidden]) .bsky-typeahead-option')
+        dropdown_metrics = page_anon.evaluate(
+            '''()=>{
+                const list = document.querySelector('.bsky-typeahead-list');
+                const rect = list.getBoundingClientRect();
+                return { right: rect.right, width: rect.width, height: rect.height, iw: window.innerWidth, sw: document.documentElement.scrollWidth };
+            }'''
+        )
+        assert dropdown_metrics['height'] > 20 and dropdown_metrics['right'] <= dropdown_metrics['iw'] + 1, f'typeahead clipped or off-screen: {dropdown_metrics}'
+        assert dropdown_metrics['sw'] <= dropdown_metrics['iw'] + 1, f'typeahead overflowed horizontally: {dropdown_metrics}'
+        page_anon.screenshot(path=str(SHOTS / 'forums-gate-typeahead-1366.png'))
+
+        page_anon.set_viewport_size({'width': 390, 'height': 844})
+        settle(page_anon, 200)
+        assert page_anon.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'typeahead overflow at 390x844'
+        assert page_anon.evaluate('document.querySelector(".bsky-typeahead-list").getBoundingClientRect().right <= window.innerWidth + 1'), 'typeahead dropdown out of bounds at 390x844'
+        page_anon.set_viewport_size({'width': 1366, 'height': 768})
+        settle(page_anon, 150)
+
+        page_anon.keyboard.press('ArrowDown')
+        page_anon.keyboard.press('Enter')
+        assert handle_inp.input_value() == 'alice.example'
+        assert page_anon.locator('.bsky-typeahead-list').is_hidden()
+
+        handle_inp.fill('did:plc:alicemember1234567890ab')
+        page_anon.wait_for_timeout(260)
+        assert page_anon.locator('.bsky-typeahead-list').is_hidden(), 'DID entry should not open handle typeahead'
+        handle_inp.fill('')
+
         assert not errors_anon, f'errors on gate pass: {errors_anon}'
         ctx_anon.close()
 

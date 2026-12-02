@@ -4,6 +4,7 @@
 
 import * as Auth from './bsky-auth.js';
 import { escapeHtml, renderForumMarkup } from './bbcode.js';
+import { attachHandleTypeahead } from './bsky-typeahead.js';
 
 const BASE = window.location.hostname.toLowerCase() === 'forums.lastnpcalex.agency'
   ? ''
@@ -1769,6 +1770,7 @@ async function renderModPanel(tab = 'boards') {
     const data = await api('/api/forum/members');
     body.innerHTML = '';
     const handleIn = el('input', { type: 'text', class: 'forum-input', placeholder: 'handle.bsky.social or did:plc:...', required: true });
+    attachHandleTypeahead(handleIn);
     body.appendChild(el('form', {
       class: 'forum-inline-form',
       onsubmit: async e => {
@@ -1900,6 +1902,7 @@ async function renderModPanel(tab = 'boards') {
     body.appendChild(ownerControls);
 
     const promoIn = el('input', { type: 'text', class: 'forum-input', placeholder: 'Promote member handle or DID to Admin...', required: true });
+    attachHandleTypeahead(promoIn);
     body.appendChild(el('form', {
       class: 'forum-inline-form',
       onsubmit: async e => {
@@ -1983,6 +1986,8 @@ async function renderRoute() {
     setBanner(err.message, 'error');
   }
 }
+
+if (handleInput) attachHandleTypeahead(handleInput);
 
 loginForm.addEventListener('submit', async e => {
   e.preventDefault();
