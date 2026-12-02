@@ -1421,7 +1421,8 @@ def run():
         page.keyboard.press('Escape')
         assert page.evaluate('document.activeElement.classList.contains("nav-toggle")')
 
-        # Typing & mobile Safari optimization checks in BH mode
+        # Typing & mobile Safari optimization checks in BH mode:
+        # Desktop stays unpaused while typing; mobile/touch pauses GPU rendering & disables backdrop-filter.
         page.locator('.forum-tab-btn[data-nav="index"]').click()
         page.wait_for_selector('.forum-board-row')
         page.locator('.forum-board-row', has_text='Void Terminal').locator('.forum-board-title').click()
@@ -1440,44 +1441,39 @@ def run():
 
         composer_ta = page.locator('.forum-composer-vessel textarea[name="body"]')
         composer_ta.focus()
+        page.keyboard.type('Desktop typing check')
+        settle(page, 180)
+        assert not page.evaluate('document.body.classList.contains("typing-active")'), 'desktop should not pause typing'
+        if webgl2_ok:
+            assert not page.evaluate('window.__SIGNAL_SPACE_STATE__.paused'), 'desktop BH must stay running while typing'
+        composer_ta.fill('')
+        page.evaluate('document.activeElement && document.activeElement.blur()')
+
+        page.set_viewport_size({'width': 390, 'height': 844})
+        settle(page, 250)
+        composer_ta.focus()
         page.wait_for_function('document.body.classList.contains("typing-active")')
         if webgl2_ok:
-            assert page.evaluate('window.__SIGNAL_SPACE_STATE__.paused') is True, 'focusing textarea must pause BH'
-        blur_state = page.evaluate(
-            '''()=>({
-                composer: getComputedStyle(document.querySelector('.forum-composer-vessel')).backdropFilter,
-                subnav: getComputedStyle(document.querySelector('.forum-subnav-vessel')).backdropFilter,
-                header: getComputedStyle(document.querySelector('.header-bar')).backdropFilter,
-            })'''
-        )
-        assert blur_state['composer'] == 'none', f'expected no backdrop-filter while typing: {blur_state}'
-        assert blur_state['subnav'] == 'none', f'expected no subnav backdrop-filter while typing: {blur_state}'
-        assert blur_state['header'] == 'none', f'expected no header backdrop-filter while typing: {blur_state}'
-
+            assert page.evaluate('window.__SIGNAL_SPACE_STATE__.paused') is True, 'mobile focus must pause BH'
         frames_before = page.evaluate('window.__SIGNAL_SPACE_STATE__ ? window.__SIGNAL_SPACE_STATE__.frames : 0')
         page.keyboard.type('iOS Safari typing check')
         settle(page, 250)
         assert 'iOS Safari typing check' in composer_ta.input_value()
         if webgl2_ok:
             frames_after = page.evaluate('window.__SIGNAL_SPACE_STATE__.frames')
-            assert frames_after == frames_before, f'WebGL rendered {frames_after - frames_before} frames while typing'
+            assert frames_after == frames_before, f'WebGL rendered {frames_after - frames_before} frames while typing on mobile'
 
-        page.evaluate('document.activeElement.blur()')
-        page.wait_for_function('!document.body.classList.contains("typing-active")')
-        if webgl2_ok:
-            assert not page.evaluate('window.__SIGNAL_SPACE_STATE__.paused'), 'blurring textarea must resume BH'
-
-        page.set_viewport_size({'width': 390, 'height': 844})
-        settle(page, 250)
         mobile_typing = page.evaluate(
             '''()=>{
                 const ta = document.querySelector('.forum-composer-vessel textarea[name="body"]');
                 const inp = document.querySelector('.forum-composer-vessel input[name="title"]');
+                const composer = document.querySelector('.forum-composer-vessel');
                 const subnav = document.querySelector('.forum-subnav-vessel');
                 const header = document.querySelector('.header-bar');
                 return {
                     taSize: parseFloat(getComputedStyle(ta).fontSize),
                     inpSize: parseFloat(getComputedStyle(inp).fontSize),
+                    composerBlur: getComputedStyle(composer).backdropFilter,
                     subnavBlur: getComputedStyle(subnav).backdropFilter,
                     headerBlur: getComputedStyle(header).backdropFilter,
                     overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
@@ -1486,9 +1482,15 @@ def run():
         )
         assert mobile_typing['taSize'] >= 16, f'textarea fontSize < 16px triggers iOS zoom: {mobile_typing}'
         assert mobile_typing['inpSize'] >= 16, f'input fontSize < 16px triggers iOS zoom: {mobile_typing}'
+        assert mobile_typing['composerBlur'] == 'none', f'composer kept backdrop-filter on 390px: {mobile_typing}'
         assert mobile_typing['subnavBlur'] == 'none', f'subnav kept backdrop-filter on 390px: {mobile_typing}'
         assert mobile_typing['headerBlur'] == 'none', f'header kept backdrop-filter on 390px: {mobile_typing}'
         assert not mobile_typing['overflow'], f'mobile composer overflow: {mobile_typing}'
+
+        page.evaluate('document.activeElement.blur()')
+        page.wait_for_function('!document.body.classList.contains("typing-active")')
+        if webgl2_ok:
+            assert not page.evaluate('window.__SIGNAL_SPACE_STATE__.paused'), 'blurring textarea must resume BH'
         page.set_viewport_size({'width': 1366, 'height': 768})
         settle(page, 200)
 

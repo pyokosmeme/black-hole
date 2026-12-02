@@ -41,6 +41,7 @@
   var blurTimer = 0;
   var resizeTimer = 0;
   var pendingResize = false;
+  var coarseQuery = window.matchMedia ? window.matchMedia('(hover: none) and (pointer: coarse)') : null;
 
   function isLightTheme(theme) {
     return theme === 'light' || theme === 'space-light';
@@ -48,6 +49,15 @@
 
   function isEffectiveLowMotion() {
     return Boolean(state.lowMotion || state.motion === 'low' || reducedQuery.matches);
+  }
+
+  function shouldPauseForTyping() {
+    if (coarseQuery && coarseQuery.matches) return true;
+    var ua = navigator.userAgent || '';
+    if (/iPad|iPhone|iPod/i.test(ua)) return true;
+    /* iPadOS Safari defaults to a macOS desktop UA while reporting multi-touch support */
+    if ((navigator.maxTouchPoints || 0) > 1 && /Mac/i.test(ua)) return true;
+    return (window.innerWidth || 1280) <= 768;
   }
 
   function isEditableTarget(node) {
@@ -107,7 +117,7 @@
     /* Short grace avoids restarting GPU rendering between toolbar button taps and field focus */
     blurTimer = setTimeout(function () {
       blurTimer = 0;
-      if (!isEditableTarget(document.activeElement)) {
+      if (!isEditableTarget(document.activeElement) || !shouldPauseForTyping()) {
         setTypingPaused(false);
       }
     }, 280);
@@ -353,7 +363,7 @@
     canvasSuspended = Boolean(document.body && document.body.getAttribute('data-forum-canvas') === 'off');
 
     document.addEventListener('focusin', function (e) {
-      if (isEditableTarget(e.target)) {
+      if (isEditableTarget(e.target) && shouldPauseForTyping()) {
         if (blurTimer) {
           clearTimeout(blurTimer);
           blurTimer = 0;
@@ -387,6 +397,11 @@
       resizeTimer = setTimeout(function () {
         resizeTimer = 0;
         syncHeaderOffset();
+        if (typingPaused && !shouldPauseForTyping()) {
+          setTypingPaused(false);
+        } else if (!typingPaused && isEditableTarget(document.activeElement) && shouldPauseForTyping()) {
+          setTypingPaused(true);
+        }
         if (isCanvasPaused()) {
           pendingResize = true;
           return;
