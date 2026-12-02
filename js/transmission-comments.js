@@ -1,5 +1,5 @@
 /**
- * transmission-comments.js — collapsed comments widget for transmissions.
+ * transmission-comments.js — collapsed ATProto Space comments widget for transmissions.
  */
 
 import * as Auth from './bsky-auth.js';
@@ -12,7 +12,7 @@ function tip(text) {
   const s = document.createElement('span');
   s.className = 'tx-tip';
   s.textContent = '?';
-  s.addEventListener('mouseenter', (e) => {
+  s.addEventListener('mouseenter', () => {
     tooltip = document.createElement('div');
     tooltip.className = 'tx-tip-popup';
     tooltip.textContent = text;
@@ -37,7 +37,13 @@ function el(tag, attrs = {}, ...children) {
   }
   for (const c of children.flat()) {
     if (c == null) continue;
-    node.appendChild(typeof c === 'string' ? document.createTextNode(c) : typeof c === 'number' ? document.createTextNode(String(c)) : c);
+    node.appendChild(
+      typeof c === 'string'
+        ? document.createTextNode(c)
+        : typeof c === 'number'
+          ? document.createTextNode(String(c))
+          : c,
+    );
   }
   return node;
 }
@@ -63,81 +69,60 @@ export async function mount(container, { slug, authorDid }) {
 
   const summary = el('summary', { class: 'tx-comments-summary' },
     el('span', { class: 'tx-comments-label' }, '[ COMMENTS ]'),
-    el('span', { class: 'tx-comments-count' }, '')
+    el('span', { class: 'tx-comments-count' }, ''),
   );
   const authBar = el('div', { class: 'tx-comments-auth' });
   const list = el('div', { class: 'tx-comments-list' }, 'loading...');
   const form = el('div', { class: 'tx-comments-form' });
   const body = el('div', { class: 'tx-comments-body' },
-    el('div', { class: 'tx-comments-inner' }, authBar, form, list)
+    el('div', { class: 'tx-comments-inner' }, authBar, form, list),
   );
   const block = el('details', { class: 'tx-comments-block' }, summary, body);
   container.appendChild(block);
 
-  let session = null;
-  let hides = new Map();
-  let deletedUris = new Set();
-  let likeCounts = new Map();
-  let userLikes = new Map();
-  let collapsedThreads = new Set();
-  let sortMode = 'recent'; // 'recent' | 'top' | 'oldest'
-  let replyToUri = null;
+  let viewer = { authenticated: false, did: null, handle: null, isOwner: false, isAdmin: false, canComment: false, revoked: false, hasSpaceScope: false };
+  const deletedUris = new Set();
+  const collapsedThreads = new Set();
+  let sortMode = 'recent';
   let allComments = [];
+  let activeInlineReply = null;
 
   async function refresh() {
     list.innerHTML = '';
     list.textContent = 'loading...';
     try {
-      const [comments, hideMap] = await Promise.all([
-        Comment.loadComments(subjectUri),
-        Comment.loadHides(authorDid),
-      ]);
-      hides = hideMap;
-      // Deduplicate
+      const payload = await Comment.loadComments(subjectUri);
+      viewer = payload.viewer || viewer;
       const seen = new Set();
-      allComments = comments.filter(c => {
+      allComments = (payload.comments || []).filter(c => {
         if (seen.has(c.uri)) return false;
         seen.add(c.uri);
         return true;
       });
-
+      renderAuth();
+      renderForm();
       renderComments();
     } catch (e) {
       list.textContent = 'error: ' + e.message;
-      return;
-    }
-
-    // Load likes (non-critical — doesn't block comment display)
-    try {
-      const uris = allComments.map(c => c.uri);
-      likeCounts = (await Comment.loadLikes(uris, authorDid)).counts;
-      // Load current user's likes for any logged-in session — not just admin
-      if (session) {
-        userLikes = await Comment.loadAllLikes(session.did);
-      }
-      // Re-render now that we have real like data
-      renderComments();
-    } catch {
-      // Silently ignore — likes just won't show
     }
   }
 
-  function confirmDelete(message) {
+  function confirmModal(title, message, dangerLabel) {
     return new Promise((resolve) => {
       function dismiss(val) { overlay.remove(); document.removeEventListener('keydown', onKey); resolve(val); }
       function onKey(e) { if (e.key === 'Escape') dismiss(false); }
       const overlay = el('div', { class: 'tx-confirm-overlay', onclick: (e) => { if (e.target === overlay) dismiss(false); } });
       const dialog = el('div', { class: 'tx-confirm-dialog' },
         el('div', { class: 'tx-confirm-header' },
-          el('span', { class: 'tx-confirm-header-text' }, '[ DELETE TRANSMISSION ]')
+          el('span', { class: 'tx-confirm-header-text' }, title),
         ),
         el('div', { class: 'tx-confirm-body' },
           el('p', { class: 'tx-confirm-msg' }, message),
           el('div', { class: 'tx-confirm-row' },
-            el('button', { class: 'tx-confirm-btn tx-confirm-btn--danger', onclick: () => dismiss(true) }, 'delete'),
-            el('button', { class: 'tx-confirm-btn', onclick: () => dismiss(false) }, 'cancel')
-          )
-        )
+            el('button', { class: 'tx-confirm-btn tx-confirm-btn--danger', onclick: () => dismiss(true) }, dangerLabel),
+            el('button', { class: 'tx-confirm-btn', onclick: () => dismiss(false) }, 'cancel'),
+          ),
+        ),
       );
       overlay.appendChild(dialog);
       document.body.appendChild(overlay);
@@ -147,37 +132,24 @@ export async function mount(container, { slug, authorDid }) {
   }
 
   function getDirectReplies(commentUri) {
-    return allComments.filter(r => r.replyTo === commentUri && !hides.has(r.uri) && !deletedUris.has(r.uri));
-  }
-
-  function getThreadSize(c) {
-    const replies = getDirectReplies(c.uri);
-    let size = replies.length;
-    for (const r of replies) {
-      size += getThreadSize(r);
-    }
-    return size;
+    return allComments.filter(r => r.replyTo === commentUri && !deletedUris.has(r.uri) && (viewer.isAdmin || (!r.hidden && !r.authorRevoked)));
   }
 
   function toggleThread(commentUri) {
-    collapsedThreads.has(commentUri)
-      ? collapsedThreads.delete(commentUri)
-      : collapsedThreads.add(commentUri);
+    if (collapsedThreads.has(commentUri)) collapsedThreads.delete(commentUri);
+    else collapsedThreads.add(commentUri);
     renderComments();
   }
 
   function renderComments() {
-    const isAdmin = session?.did === authorDid;
-    let visible = allComments.filter(c => isAdmin || !hides.has(c.uri));
+    const visible = allComments.filter(c => !deletedUris.has(c.uri) && (viewer.isAdmin || (!c.hidden && !c.authorRevoked)));
     summary.querySelector('.tx-comments-count').textContent = ' ' + visible.length;
 
-    // Sort
     if (sortMode === 'oldest') {
       visible.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
     } else if (sortMode === 'top') {
-      visible.sort((a, b) => (likeCounts.get(b.uri) || 0) - (likeCounts.get(a.uri) || 0));
+      visible.sort((a, b) => (b.likes || 0) - (a.likes || 0));
     } else {
-      // recent — default
       visible.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
     }
 
@@ -191,132 +163,94 @@ export async function mount(container, { slug, authorDid }) {
     const roots = visible.filter(c => !c.replyTo || !byUri.has(c.replyTo));
 
     for (const c of roots) {
-      list.appendChild(renderThread(c, isAdmin, 0));
+      list.appendChild(renderThread(c, 0));
     }
   }
 
-  function renderThread(c, isAdmin, depth) {
+  function renderThread(c, depth) {
     const fragment = document.createDocumentFragment();
-    const threadSize = getThreadSize(c);
     const isCollapsed = collapsedThreads.has(c.uri);
-
-    const card = renderComment(c, isAdmin, depth, threadSize, isCollapsed);
+    const card = renderComment(c, depth, isCollapsed);
     if (card) fragment.appendChild(card);
 
-    // Always create thread wrap — every comment is collapsible
     const threadWrap = el('div', {
       class: 'tx-thread-wrap',
       style: isCollapsed ? 'display:none' : '',
     });
-    const replies = getDirectReplies(c.uri);
-    for (const reply of replies) {
-      threadWrap.appendChild(renderThread(reply, isAdmin, depth + 1));
+    for (const reply of getDirectReplies(c.uri)) {
+      threadWrap.appendChild(renderThread(reply, depth + 1));
     }
     fragment.appendChild(threadWrap);
-
     return fragment;
   }
 
-  function renderComment(c, isAdmin, depth, threadSize, isCollapsed) {
-    const hidden = hides.has(c.uri);
-    const deleted = deletedUris.has(c.uri);
-    const isOwner = session?.did === c.author;
-
-    if (deleted && !isOwner) return null;
-
-    const cls = ['tx-comment-box'];
-    if (hidden) cls.push('tx-comment-hidden');
-    if (deleted) cls.push('tx-comment-deleted');
-    // Depth-based class for alternating background colors
-    cls.push('tx-comment-depth-' + depth);
+  function renderComment(c, depth, isCollapsed) {
+    const isOwner = viewer.did === c.author;
+    const cls = ['tx-comment-box', `tx-comment-depth-${Math.min(depth, 4)}`];
+    if (c.hidden || c.authorRevoked) cls.push('tx-comment-hidden');
 
     const card = el('div', { class: cls.join(' ') });
     const author = c.authorHandle || c.author.slice(0, 24);
 
-    if (deleted) {
-      card.appendChild(el('div', { class: 'tx-comment-deleted-msg' }, '[ deleted ]'));
-      return card;
-    }
-
     if (c.replyTo && depth > 0) {
       const parent = allComments.find(p => p.uri === c.replyTo);
-      const parentAuthor = parent
-        ? (parent.authorHandle || parent.author.slice(0, 24))
-        : author;
-      card.appendChild(el('span', { class: 'tx-comment-reply-to' },
-        're: @' + parentAuthor
-      ));
+      const parentAuthor = parent ? (parent.authorHandle || parent.author.slice(0, 24)) : author;
+      card.appendChild(el('span', { class: 'tx-comment-reply-to' }, 're: @' + parentAuthor));
     }
 
-    // ── Head row: [collapse] @handle date [HIDDEN]
     const head = el('div', { class: 'tx-comment-head' });
-
-    // Every comment is collapsible — collapse hides body+actions only
-    const collapseBtn = el('button', {
+    head.appendChild(el('button', {
       class: 'tx-thread-toggle',
       onclick: (e) => { e.stopPropagation(); toggleThread(c.uri); },
-    }, isCollapsed ? '[+]' : '[-]');
-    head.appendChild(collapseBtn);
+    }, isCollapsed ? '[+]' : '[-]'));
 
-    head.appendChild(
-      el('a', {
-        class: 'tx-comment-author',
-        href: `https://bsky.app/profile/${c.authorHandle || c.author}`,
-        target: '_blank', rel: 'noopener',
-      }, '@' + author)
-    );
+    head.appendChild(el('a', {
+      class: 'tx-comment-author',
+      href: `https://bsky.app/profile/${c.authorHandle || c.author}`,
+      target: '_blank',
+      rel: 'noopener',
+    }, '@' + author));
 
     head.appendChild(el('time', { class: 'tx-comment-time' }, fmtTime(c.createdAt)));
-    if (hidden) head.appendChild(el('span', { class: 'tx-comment-hidden-tag' }, '[HIDDEN]'));
+    if (c.hidden) head.appendChild(el('span', { class: 'tx-comment-hidden-tag' }, '[HIDDEN]'));
+    if (c.authorRevoked) head.appendChild(el('span', { class: 'tx-comment-hidden-tag' }, '[REVOKED]'));
     card.appendChild(head);
 
-    // Collapsible content: body + actions
     const content = el('div', {
       class: 'tx-comment-content',
       style: isCollapsed ? 'display:none' : '',
     });
     content.appendChild(el('div', { class: 'tx-comment-body' }, c.message));
 
-    // ── Actions: ♥ heart  reply  [hide]  delete
     const actions = el('footer', { class: 'tx-comment-actions' });
 
-    // Like — SVG heart
-    let isLiked = userLikes.has(c.uri);
-    const likeCount = likeCounts.get(c.uri) || 0;
-    const likeBtn = el('button', { class: 'tx-like-btn' + (isLiked ? ' tx-like-btn--active' : '') },
+    const likeBtn = el('button', { class: 'tx-like-btn' + (c.likedByMe ? ' tx-like-btn--active' : '') },
       svgHeart(),
-      el('span', { class: 'tx-like-count' }, likeCount)
+      el('span', { class: 'tx-like-count' }, c.likes || 0),
     );
     likeBtn.onclick = async (e) => {
       e.stopPropagation();
-      if (!session) return;
+      if (!viewer.authenticated || !viewer.canComment) return;
       likeBtn.disabled = true;
       try {
-        if (isLiked) {
-          const likeUri = userLikes.get(c.uri);
-          if (likeUri) await Comment.unlike(likeUri);
-          userLikes.delete(c.uri);
+        if (c.likedByMe) {
+          if (c.likeUri) await Comment.unlike(c.likeUri);
+          c.likedByMe = false;
+          c.likeUri = null;
+          c.likes = Math.max(0, (c.likes || 0) - 1);
         } else {
-          const r = await Comment.like(c.uri, authorDid);
-          if (r?.uri) {
-            userLikes.set(c.uri, r.uri);
-          } else {
-            likeBtn.disabled = false;
-            return;
-          }
+          const r = await Comment.like(c.uri);
+          c.likedByMe = true;
+          c.likeUri = r.uri || null;
+          c.likes = (c.likes || 0) + 1;
         }
-        isLiked = !isLiked;
-        const newCount = (likeCounts.get(c.uri) || 0) + (isLiked ? 1 : -1);
-        likeCounts.set(c.uri, Math.max(0, newCount));
-        const countSpan = likeBtn.querySelector('.tx-like-count');
-        likeBtn.className = 'tx-like-btn' + (isLiked ? ' tx-like-btn--active' : '');
-        if (countSpan) countSpan.textContent = Math.max(0, newCount);
-        likeBtn.disabled = false;
+        renderComments();
       } catch (err) {
         likeBtn.disabled = false;
         const countSpan = likeBtn.querySelector('.tx-like-count');
         if (err.message?.includes('invalid_token')) {
-          await Auth.logout(); location.reload();
+          await Auth.logout();
+          location.reload();
           return;
         }
         if (countSpan) countSpan.textContent = '!';
@@ -324,50 +258,73 @@ export async function mount(container, { slug, authorDid }) {
     };
     actions.appendChild(likeBtn);
 
-    // Reply — borderless, inline with actions
-    const replyBtn = el('button', { class: 'tx-reply-btn tx-reply-btn--plain' }, 'reply');
-    replyBtn.onclick = (e) => {
-      e.stopPropagation();
-      toggleInlineReply(card, c.uri, '@' + author);
-    };
-    actions.appendChild(replyBtn);
+    if (viewer.canComment) {
+      const replyBtn = el('button', { class: 'tx-reply-btn tx-reply-btn--plain' }, 'reply');
+      replyBtn.onclick = (e) => {
+        e.stopPropagation();
+        toggleInlineReply(card, c.uri, '@' + author);
+      };
+      actions.appendChild(replyBtn);
+    }
 
-    // Hide — admin only, between reply and delete
-    if (isAdmin) {
-      const modBtn = el('button', { class: 'tx-mod-btn tx-mod-btn--plain' });
-      modBtn.textContent = hidden ? 'unhide' : 'hide';
+    if (viewer.isAdmin) {
+      const modBtn = el('button', { class: 'tx-mod-btn tx-mod-btn--plain' }, c.hidden ? 'unhide' : 'hide');
       modBtn.onclick = async () => {
         modBtn.disabled = true;
         try {
-          if (hidden) {
-            const hideUri = hides.get(c.uri);
-            if (hideUri) await Comment.unhide(hideUri);
-            hides.delete(c.uri);
+          if (c.hidden) {
+            await Comment.untakedown(c.takedownUri, c.uri);
+            c.hidden = false;
+            c.takedownUri = null;
           } else {
-            const r = await Comment.hide(c.uri);
-            if (r?.uri) hides.set(c.uri, r.uri);
+            const r = await Comment.takedown(c.uri);
+            c.hidden = true;
+            c.takedownUri = r.uri || null;
           }
           renderComments();
-        } catch (e) {
+        } catch (err) {
           modBtn.disabled = false;
-          modBtn.textContent = 'err: ' + e.message;
+          modBtn.textContent = 'err: ' + err.message;
         }
       };
       actions.appendChild(modBtn);
+
+      const canRevokeThisUser = c.author !== viewer.did && c.authorRole !== 'owner' && (viewer.isOwner || c.authorRole !== 'admin');
+      if (canRevokeThisUser) {
+        const revBtn = el('button', { class: 'tx-mod-btn tx-mod-btn--plain' }, c.authorRevoked ? 'restore user' : 'revoke user');
+        revBtn.onclick = async () => {
+          if (!c.authorRevoked) {
+            const ok = await confirmModal('[ REVOKE COMMENTER ]', `Revoke commenting access for @${author} across the Space?`, 'revoke');
+            if (!ok) return;
+          }
+          revBtn.disabled = true;
+          try {
+            if (c.authorRevoked) await Comment.restoreUser(c.author);
+            else await Comment.revokeUser(c.author);
+            for (const item of allComments) {
+              if (item.author === c.author) item.authorRevoked = !c.authorRevoked;
+            }
+            renderComments();
+          } catch (err) {
+            revBtn.disabled = false;
+            revBtn.textContent = 'err: ' + err.message;
+          }
+        };
+        actions.appendChild(revBtn);
+      }
     }
 
-    // Delete — only for your own comments
     if (isOwner) {
       const delBtn = el('button', { class: 'tx-del-btn tx-del-btn--plain' }, 'delete');
       delBtn.onclick = async () => {
-        if (!await confirmDelete('Permanently delete this signal?')) return;
+        if (!await confirmModal('[ DELETE TRANSMISSION ]', 'Permanently delete this signal?', 'delete')) return;
         delBtn.disabled = true;
         delBtn.textContent = 'deleting...';
         try {
           await Comment.remove(c.uri);
           deletedUris.add(c.uri);
           renderComments();
-        } catch (e) {
+        } catch {
           delBtn.disabled = false;
           delBtn.textContent = 'delete';
         }
@@ -380,16 +337,11 @@ export async function mount(container, { slug, authorDid }) {
     return card;
   }
 
-  // Inline reply — creates a transmit box below the parent comment
-  let activeInlineReply = null; // { uri, card, form }
-
   function toggleInlineReply(card, targetUri, targetAuthor) {
-    // Close any existing inline reply
     if (activeInlineReply) {
       activeInlineReply.form.remove();
       activeInlineReply = null;
     }
-    replyToUri = targetUri;
     const inlineForm = buildInlineReplyForm(targetUri, targetAuthor);
     card.appendChild(inlineForm);
     activeInlineReply = { card, form: inlineForm };
@@ -397,30 +349,25 @@ export async function mount(container, { slug, authorDid }) {
   }
 
   function buildInlineReplyForm(targetUri, targetAuthor) {
-    const form = el('div', { class: 'tx-inline-reply' },
+    const inline = el('div', { class: 'tx-inline-reply' },
       el('div', { class: 'tx-inline-reply-header' },
         el('span', { class: 'tx-inline-reply-to' }, 're: ' + targetAuthor),
-        el('button', { class: 'tx-inline-cancel', onclick: () => { form.remove(); activeInlineReply = null; } }, 'close')
+        el('button', { class: 'tx-inline-cancel', onclick: () => { inline.remove(); activeInlineReply = null; } }, 'close'),
       ),
       el('textarea', { class: 'tx-inline-text', placeholder: 'Type here...', rows: '2' }),
       el('div', { class: 'tx-inline-row' },
         el('button', { class: 'tx-form-submit' }, 'transmit'),
-        el('span', { class: 'tx-form-counter' }, '0/' + MAX_CHARS)
-      )
+        el('span', { class: 'tx-form-counter' }, '0/' + MAX_CHARS),
+      ),
     );
-    const textarea = form.querySelector('.tx-inline-text');
-    const counter = form.querySelector('.tx-form-counter');
-    const submit = form.querySelector('.tx-form-submit');
+    const textarea = inline.querySelector('.tx-inline-text');
+    const counter = inline.querySelector('.tx-form-counter');
+    const submit = inline.querySelector('.tx-form-submit');
     textarea.addEventListener('input', () => {
+      if (textarea.value.length > MAX_CHARS) textarea.value = textarea.value.slice(0, MAX_CHARS);
       const len = textarea.value.length;
-      const remaining = MAX_CHARS - len;
       counter.textContent = len + '/' + MAX_CHARS;
-      if (remaining <= 50) counter.classList.add('tx-form-counter-warn');
-      else counter.classList.remove('tx-form-counter-warn');
-      if (len > MAX_CHARS) {
-        textarea.value = textarea.value.slice(0, MAX_CHARS);
-        counter.textContent = MAX_CHARS + '/' + MAX_CHARS;
-      }
+      counter.classList.toggle('tx-form-counter-warn', MAX_CHARS - len <= 50);
     });
     submit.onclick = async () => {
       const msg = textarea.value.trim();
@@ -429,38 +376,45 @@ export async function mount(container, { slug, authorDid }) {
       submit.textContent = 'transmitting...';
       try {
         const result = await Comment.post(msg, subjectUri, targetUri);
-        addOptimisticComment(msg, targetUri, result);
-        form.remove();
+        allComments.unshift(result.comment || {
+          uri: result.uri,
+          author: viewer.did,
+          authorHandle: viewer.handle,
+          message: msg,
+          createdAt: new Date().toISOString(),
+          replyTo: targetUri,
+          likes: 0,
+        });
+        inline.remove();
         activeInlineReply = null;
+        renderComments();
       } catch (e) {
         submit.disabled = false;
         submit.textContent = 'transmit';
-        form.appendChild(el('div', { class: 'tx-form-err' }, e.message));
+        inline.appendChild(el('div', { class: 'tx-form-err' }, e.message));
       }
     };
-    return form;
-  }
-
-  function addOptimisticComment(message, replyTo, result) {
-    const newComment = {
-      uri: result.uri,
-      author: session.did,
-      authorHandle: session.handle,
-      message,
-      createdAt: new Date().toISOString(),
-      replyTo: replyTo || null,
-    };
-    allComments.unshift(newComment);
-    renderComments();
+    return inline;
   }
 
   function renderAuth() {
     authBar.innerHTML = '';
-    if (session) {
+    if (viewer.authenticated) {
+      const roleBadge = viewer.isOwner ? ' [owner]' : (viewer.isAdmin ? ' [admin]' : '');
       authBar.appendChild(el('span', { class: 'tx-auth-status' },
-        '@' + session.handle,
-        session.did === authorDid ? el('span', { class: 'tx-admin-badge' }, ' [admin]') : null,
+        '@' + viewer.handle,
+        roleBadge ? el('span', { class: 'tx-admin-badge' }, roleBadge) : null,
       ));
+      if (!viewer.hasSpaceScope) {
+        const reauthBtn = el('button', {
+          class: 'tx-auth-btn',
+          onclick: async () => {
+            reauthBtn.disabled = true;
+            await Auth.login(viewer.handle, location.href, { scopeProfile: 'comments' });
+          },
+        }, 'grant space access');
+        authBar.appendChild(reauthBtn);
+      }
       authBar.appendChild(el('button', {
         class: 'tx-auth-btn',
         onclick: async () => { await Auth.logout(); location.reload(); },
@@ -477,7 +431,7 @@ export async function mount(container, { slug, authorDid }) {
           btn.disabled = true;
           btn.textContent = 'connecting...';
           try {
-            await Auth.login(handle, location.href);
+            await Auth.login(handle, location.href, { scopeProfile: 'comments' });
           } catch (e) {
             btn.disabled = false;
             btn.textContent = 'sign in';
@@ -487,7 +441,7 @@ export async function mount(container, { slug, authorDid }) {
       }, 'sign in');
       authBar.appendChild(input);
       authBar.appendChild(btn);
-      authBar.appendChild(tip('Sign in to your ATProto account (Bluesky, Blacksky, etc) to add a comment.'));
+      authBar.appendChild(tip('Sign in with your ATProto account to comment in the lastnpcalex.agency Space.'));
     }
   }
 
@@ -504,11 +458,19 @@ export async function mount(container, { slug, authorDid }) {
 
   function renderForm() {
     form.innerHTML = '';
-    if (!session) {
+    if (!viewer.authenticated) {
       form.style.display = 'none';
       return;
     }
     form.style.display = '';
+    if (viewer.revoked) {
+      form.appendChild(el('div', { class: 'tx-form-err' }, 'Commenting access has been revoked by an administrator.'));
+      return;
+    }
+    if (!viewer.hasSpaceScope) {
+      form.appendChild(el('div', { class: 'tx-form-err' }, 'Session predates ATProto Spaces. Click "grant space access" above to comment.'));
+      return;
+    }
 
     const textarea = el('textarea', {
       class: 'tx-form-text',
@@ -525,12 +487,21 @@ export async function mount(container, { slug, authorDid }) {
         submit.textContent = 'transmitting...';
         try {
           const result = await Comment.post(msg, subjectUri);
-          addOptimisticComment(msg, null, result);
+          allComments.unshift(result.comment || {
+            uri: result.uri,
+            author: viewer.did,
+            authorHandle: viewer.handle,
+            message: msg,
+            createdAt: new Date().toISOString(),
+            replyTo: null,
+            likes: 0,
+          });
           textarea.value = '';
           counter.textContent = '0/' + MAX_CHARS;
           counter.classList.remove('tx-form-counter-warn');
           submit.disabled = false;
           submit.textContent = 'transmit';
+          renderComments();
         } catch (e) {
           submit.disabled = false;
           submit.textContent = 'transmit';
@@ -540,26 +511,16 @@ export async function mount(container, { slug, authorDid }) {
     }, 'transmit');
 
     textarea.addEventListener('input', () => {
+      if (textarea.value.length > MAX_CHARS) textarea.value = textarea.value.slice(0, MAX_CHARS);
       const len = textarea.value.length;
-      const remaining = MAX_CHARS - len;
       counter.textContent = len + '/' + MAX_CHARS;
-      if (remaining <= 50) counter.classList.add('tx-form-counter-warn');
-      else counter.classList.remove('tx-form-counter-warn');
-      if (len > MAX_CHARS) {
-        textarea.value = textarea.value.slice(0, MAX_CHARS);
-        counter.textContent = MAX_CHARS + '/' + MAX_CHARS;
-      }
+      counter.classList.toggle('tx-form-counter-warn', MAX_CHARS - len <= 50);
     });
 
-    const formRow = el('div', { class: 'tx-form-row' }, submit, counter);
     form.appendChild(textarea);
-    form.appendChild(formRow);
+    form.appendChild(el('div', { class: 'tx-form-row' }, submit, counter));
   }
 
-  session = await Auth.getSession();
-  renderAuth();
-  renderForm();
-  // Sort control between form and list — right-aligned
   const sortControl = renderSortControl();
   body.querySelector('.tx-comments-inner').insertBefore(sortControl, list);
   await refresh();

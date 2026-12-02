@@ -1,0 +1,594 @@
+"""Browser verification for Acid Burn classic private forum (/forums) and Space comments.
+
+Requires Python Playwright + Chromium.
+Run: C:\\Python314\\python.exe tests/forums-browser.py
+"""
+import json
+import mimetypes
+import subprocess
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+SHOTS = ROOT / 'attached_files' / 'forums'
+SHOTS.mkdir(parents=True, exist_ok=True)
+FONT_CACHE = {}
+SIZES = [(320, 568), (390, 844), (568, 320), (768, 1024), (1366, 768)]
+
+OWNER_DID = 'did:plc:ccxl3ictrlvtrrgh5swvvg47'
+ADMIN_DID = 'did:plc:delegatedadmin1234567890'
+ALICE_DID = 'did:plc:alicemember1234567890ab'
+FORUM_SPACE = f'at:space/{OWNER_DID}/agency.lastnpcalex.forum/main'
+COMMENTS_SPACE = f'at:space/{OWNER_DID}/agency.lastnpcalex.comments/main'
+
+
+def make_forum_state(role='owner'):
+    did = OWNER_DID if role == 'owner' else (ADMIN_DID if role == 'admin' else ALICE_DID)
+    handle = 'lastnpcalex.agency' if role == 'owner' else ('mod.example' if role == 'admin' else 'alice.example')
+    return {
+        'role': role,
+        'did': did,
+        'handle': handle,
+        'access': role in ('owner', 'admin', 'member'),
+        'boards': [
+            {
+                'slug': 'announcements',
+                'category': 'SIGNAL OPERATIONS',
+                'title': 'Transmissions & Advisories',
+                'description': 'Official announcements, protocol releases, and security advisories.',
+                'sortOrder': 10,
+                'locked': False,
+                'topicCount': 1,
+                'postCount': 2,
+                'lastTopic': {
+                    'uri': f'{FORUM_SPACE}/{OWNER_DID}/agency.lastnpcalex.forum.topic/3mtop1',
+                    'title': 'Welcome to the Private Acid Burn Space',
+                    'lastPostAt': '2026-12-02T00:30:00.000Z',
+                    'authorDid': OWNER_DID,
+                    'authorHandle': 'lastnpcalex.agency',
+                },
+            },
+            {
+                'slug': 'general',
+                'category': 'COMMON CHANNELS',
+                'title': 'Void Terminal',
+                'description': 'Open discussion for cleared members of the private space.',
+                'sortOrder': 20,
+                'locked': False,
+                'topicCount': 1,
+                'postCount': 3,
+                'lastTopic': {
+                    'uri': f'{FORUM_SPACE}/{ALICE_DID}/agency.lastnpcalex.forum.topic/3mtop2',
+                    'title': 'Classic Postbit BBCode & Space Sync Check',
+                    'lastPostAt': '2026-12-02T00:45:00.000Z',
+                    'authorDid': ALICE_DID,
+                    'authorHandle': 'alice.example',
+                },
+            },
+        ],
+        'topic': {
+            'uri': f'{FORUM_SPACE}/{ALICE_DID}/agency.lastnpcalex.forum.topic/3mtop2',
+            'boardSlug': 'general',
+            'authorDid': ALICE_DID,
+            'authorHandle': 'alice.example',
+            'rkey': '3mtop2',
+            'title': 'Classic Postbit BBCode & Space Sync Check',
+            'body': '[b]Signal locked.[/b] Testing classic BBCode rendering inside the private ATProto Space.\n\n[quote=lastnpcalex.agency]Space records live in each member PDS repo and sync cleanly.[/quote]\n\n[code=js]const space = "at:space/did:plc:ccxl3ictrlvtrrgh5swvvg47/agency.lastnpcalex.forum/main";[/code]\n\n[spoiler=Telemetry Key]0xDEADBEEF :: orbital calibration verified[/spoiler]',
+            'pinned': True,
+            'announcement': False,
+            'locked': False,
+            'hidden': False,
+            'replyCount': 1,
+            'createdAt': '2026-12-02T00:40:00.000Z',
+            'updatedAt': None,
+            'lastPostAt': '2026-12-02T00:45:00.000Z',
+            'lastPostAuthorDid': OWNER_DID,
+            'lastPostAuthorHandle': 'lastnpcalex.agency',
+            'authorProfile': {
+                'displayName': 'Alice Null',
+                'title': 'Signal Runner',
+                'signature': '[i]Orbital relay // node 04[/i] — [url=https://lastnpcalex.agency]lastnpcalex.agency[/url]',
+                'location': 'Ya Ke Lagrange',
+                'postCount': 14,
+                'joinedAt': '2026-09-01T00:00:00.000Z',
+                'role': 'member',
+            },
+        },
+        'posts': [
+            {
+                'uri': f'{FORUM_SPACE}/{OWNER_DID}/agency.lastnpcalex.forum.post/3mpst1',
+                'topicUri': f'{FORUM_SPACE}/{ALICE_DID}/agency.lastnpcalex.forum.topic/3mtop2',
+                'boardSlug': 'general',
+                'authorDid': OWNER_DID,
+                'authorHandle': 'lastnpcalex.agency',
+                'rkey': '3mpst1',
+                'body': '[quote=alice.example]Testing classic BBCode rendering inside the private ATProto Space.[/quote]\nConfirmed — RFC 9421 credential signatures verified against your PDS.',
+                'quoteUri': None,
+                'hidden': False,
+                'createdAt': '2026-12-02T00:45:00.000Z',
+                'updatedAt': None,
+                'authorProfile': {
+                    'displayName': 'Author NPC Alex',
+                    'title': 'Space Authority',
+                    'signature': '[b]TRANSMIT // END[/b]',
+                    'location': 'Event Horizon',
+                    'postCount': 42,
+                    'joinedAt': '2026-06-01T00:00:00.000Z',
+                    'role': 'owner',
+                },
+            }
+        ],
+        'members': [
+            {'did': OWNER_DID, 'handle': 'lastnpcalex.agency', 'role': 'owner', 'display_name': 'Author NPC Alex', 'title': 'Space Authority', 'location': 'Event Horizon', 'post_count': 42, 'joined_at': '2026-06-01T00:00:00.000Z', 'pds_sync_pending': 0},
+            {'did': ADMIN_DID, 'handle': 'mod.example', 'role': 'admin', 'display_name': 'Mod Proxy', 'title': 'Delegated Admin', 'location': 'Relay 2', 'post_count': 9, 'joined_at': '2026-10-01T00:00:00.000Z', 'pds_sync_pending': 0},
+            {'did': ALICE_DID, 'handle': 'alice.example', 'role': 'member', 'display_name': 'Alice Null', 'title': 'Signal Runner', 'location': 'Ya Ke Lagrange', 'post_count': 14, 'joined_at': '2026-09-01T00:00:00.000Z', 'pds_sync_pending': 0},
+        ],
+        'comments': [
+            {
+                'uri': f'{COMMENTS_SPACE}/{ALICE_DID}/agency.lastnpcalex.comment/3mcmt1',
+                'subject': f'at://{OWNER_DID}/agency.lastnpcalex.transmission/neam',
+                'author': ALICE_DID,
+                'authorHandle': 'alice.example',
+                'authorRole': 'member',
+                'message': 'Open default ATProto Space comment from alice.example.',
+                'replyTo': None,
+                'createdAt': '2026-12-02T00:50:00.000Z',
+                'likes': 2,
+                'likedByMe': False,
+                'likeUri': None,
+                'hidden': False,
+                'takedownUri': None,
+                'authorRevoked': False,
+            }
+        ],
+    }
+
+
+def make_router(state):
+    def serve(route):
+        url = urlparse(route.request.url)
+        if url.hostname in ['fonts.googleapis.com', 'fonts.gstatic.com']:
+            if route.request.url not in FONT_CACHE:
+                FONT_CACHE[route.request.url] = subprocess.check_output(
+                    ['curl.exe', '-k', '-sS', '--fail', route.request.url]
+                )
+            route.fulfill(
+                body=FONT_CACHE[route.request.url],
+                content_type='text/css' if url.hostname == 'fonts.googleapis.com' else 'font/ttf',
+            )
+            return
+
+        if url.hostname != 'site.test':
+            route.abort()
+            return
+
+        path = url.path
+        method = route.request.method
+
+        # Forum API mocks
+        if path == '/api/forum/me':
+            role = state['role']
+            route.fulfill(json={
+                'authenticated': role != 'anon',
+                'did': None if role == 'anon' else state['did'],
+                'handle': None if role == 'anon' else state['handle'],
+                'access': state['access'],
+                'role': role if state['access'] else None,
+                'isOwner': role == 'owner',
+                'isAdmin': role in ('owner', 'admin'),
+                'spaceUri': FORUM_SPACE,
+                'spaceInitialized': True,
+                'hasSpaceScope': True,
+                'hasManageScope': role == 'owner',
+                'pdsSyncPendingCount': 0,
+            })
+            return
+
+        if path == '/api/forum/index':
+            route.fulfill(json={
+                'boards': state['boards'],
+                'stats': {'topics': 2, 'posts': 5, 'members': len(state['members'])},
+                'recentMembers': state['members'],
+            })
+            return
+
+        if path.startswith('/api/forum/boards/'):
+            slug = path.rsplit('/', 1)[-1]
+            board = next((b for b in state['boards'] if b['slug'] == slug), state['boards'][0])
+            route.fulfill(json={
+                'board': board,
+                'topics': [state['topic']],
+                'page': 1,
+                'totalPages': 1,
+                'totalTopics': 1,
+            })
+            return
+
+        if path.startswith('/api/forum/topics/') and method == 'GET':
+            route.fulfill(json={
+                'board': state['boards'][1],
+                'topic': state['topic'],
+                'posts': state['posts'],
+                'boards': state['boards'],
+                'page': 1,
+                'totalPages': 1,
+                'totalPosts': len(state['posts']),
+            })
+            return
+
+        if path == '/api/forum/posts' and method == 'POST':
+            body = route.request.post_data_json
+            new_post = {
+                'uri': f"{FORUM_SPACE}/{state['did']}/agency.lastnpcalex.forum.post/3mpst_new",
+                'topicUri': state['topic']['uri'],
+                'boardSlug': 'general',
+                'authorDid': state['did'],
+                'authorHandle': state['handle'],
+                'rkey': '3mpst_new',
+                'body': body['body'],
+                'quoteUri': body.get('quoteUri'),
+                'hidden': False,
+                'createdAt': '2026-12-02T01:00:00.000Z',
+                'updatedAt': None,
+                'authorProfile': {
+                    'displayName': 'Author NPC Alex',
+                    'title': 'Space Authority',
+                    'signature': '[b]TRANSMIT // END[/b]',
+                    'location': 'Event Horizon',
+                    'postCount': 43,
+                    'joinedAt': '2026-06-01T00:00:00.000Z',
+                    'role': state['role'],
+                },
+            }
+            state['posts'].append(new_post)
+            route.fulfill(status=201, json={'uri': new_post['uri'], 'rkey': '3mpst_new'})
+            return
+
+        if path == '/api/forum/members':
+            route.fulfill(json={'members': state['members']})
+            return
+
+        if path == '/api/forum/profile':
+            if method == 'GET':
+                route.fulfill(json={
+                    'did': state['did'], 'handle': state['handle'], 'role': state['role'],
+                    'displayName': 'Author NPC Alex', 'title': 'Space Authority',
+                    'signature': '[b]TRANSMIT // END[/b]', 'location': 'Event Horizon',
+                })
+            else:
+                route.fulfill(json={'ok': True})
+            return
+
+        if path == '/api/forum/mod/log':
+            route.fulfill(json={'logs': [
+                {'created_at': '2026-12-02T00:42:00.000Z', 'actor_handle': 'lastnpcalex.agency', 'action': 'pin', 'target_uri': state['topic']['uri']},
+            ]})
+            return
+
+        # Comments Space API mocks
+        if path == '/api/comments' and method == 'GET':
+            route.fulfill(json={
+                'spaceUri': COMMENTS_SPACE,
+                'subject': f'at://{OWNER_DID}/agency.lastnpcalex.transmission/neam',
+                'comments': state['comments'],
+                'viewer': {
+                    'authenticated': state['role'] != 'anon',
+                    'did': state['did'],
+                    'handle': state['handle'],
+                    'isOwner': state['role'] == 'owner',
+                    'isAdmin': state['role'] in ('owner', 'admin'),
+                    'canComment': True,
+                    'revoked': False,
+                    'hasSpaceScope': True,
+                },
+            })
+            return
+
+        if path == '/api/comments' and method == 'POST':
+            body = route.request.post_data_json
+            cmt = {
+                'uri': f"{COMMENTS_SPACE}/{state['did']}/agency.lastnpcalex.comment/3mcmt_new",
+                'subject': body['subject'],
+                'author': state['did'],
+                'authorHandle': state['handle'],
+                'authorRole': state['role'],
+                'message': body['message'],
+                'replyTo': body.get('replyTo'),
+                'createdAt': '2026-12-02T01:05:00.000Z',
+                'likes': 0,
+                'likedByMe': False,
+                'likeUri': None,
+                'hidden': False,
+                'takedownUri': None,
+                'authorRevoked': False,
+            }
+            state['comments'].insert(0, cmt)
+            route.fulfill(status=201, json={'uri': cmt['uri'], 'comment': cmt})
+            return
+
+        if path == '/api/comments/takedown' and method == 'POST':
+            body = route.request.post_data_json
+            for c in state['comments']:
+                if c['uri'] == body.get('targetUri'):
+                    c['hidden'] = True
+                    c['takedownUri'] = f"{COMMENTS_SPACE}/{state['did']}/com.atproto.label.record/td1"
+            route.fulfill(status=201, json={'uri': f"{COMMENTS_SPACE}/{state['did']}/com.atproto.label.record/td1"})
+            return
+
+        if path == '/api/transmissions':
+            route.fulfill(json={'posts': [], 'archived': []})
+            return
+
+        # Static assets and clean /forums routing
+        rel = unquote(path).lstrip('/') or 'index.html'
+        if rel == 'forums' or rel.startswith('forums/'):
+            rel = 'forums.html'
+        file_path = (ROOT / rel).resolve()
+        if not file_path.suffix:
+            file_path = file_path.with_suffix('.html')
+        if not file_path.is_relative_to(ROOT) or not file_path.is_file():
+            route.fulfill(status=404, body='Not found')
+            return
+        route.fulfill(
+            body=file_path.read_bytes(),
+            content_type=mimetypes.guess_type(file_path)[0] or 'application/octet-stream',
+        )
+
+    return serve
+
+
+def settle(page, ms=300):
+    page.evaluate('() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))')
+    page.wait_for_timeout(ms)
+
+
+def attach_error_listeners(page, errors):
+    page.on('pageerror', lambda err: errors.append(f'pageerror: {err}'))
+    page.on(
+        'console',
+        lambda msg: errors.append(f'console.{msg.type}: {msg.text}')
+        if msg.type == 'error' and 'WebGL unavailable' not in msg.text
+        else None,
+    )
+    page.on(
+        'response',
+        lambda res: errors.append(f'http {res.status}: {res.url}')
+        if res.status >= 400 and urlparse(res.url).hostname == 'site.test'
+        else None,
+    )
+
+
+def run():
+    menu = json.loads((ROOT / 'pagelayout.json').read_text(encoding='utf-8'))
+    assert any(p.get('url') == '/forums.html' for p in menu['pages']), 'pagelayout.json missing /forums.html'
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(
+            args=['--enable-webgl', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
+        )
+
+        # 1. Anonymous Gate check (leaks zero forum boards)
+        anon_state = make_forum_state('anon')
+        ctx_anon = browser.new_context(viewport={'width': 1366, 'height': 768}, ignore_https_errors=True)
+        ctx_anon.route('**/*', make_router(anon_state))
+        page_anon = ctx_anon.new_page()
+        errors_anon = []
+        attach_error_listeners(page_anon, errors_anon)
+        page_anon.goto('https://site.test/forums')
+        page_anon.wait_for_selector('#forum-gate:not([hidden])')
+        assert page_anon.locator('#forum-shell').is_hidden()
+        assert page_anon.locator('#forum-login-btn').is_visible()
+        page_anon.screenshot(path=str(SHOTS / 'forums-gate-1366.png'))
+        assert not errors_anon, f'errors on gate pass: {errors_anon}'
+        ctx_anon.close()
+
+        # 2. Owner pass: webfonts, shared-style inheritance probe, all 5 viewports, classic postbits, Quote/Reply, Mod/Admin tabs, Dark/Light/BH/Hide UI
+        owner_state = make_forum_state('owner')
+        ctx = browser.new_context(viewport={'width': 1366, 'height': 768}, ignore_https_errors=True)
+        ctx.route('**/*', make_router(owner_state))
+        page = ctx.new_page()
+        errors = []
+        attach_error_listeners(page, errors)
+        page.add_init_script("if(!localStorage.getItem('acidburn-mode'))localStorage.setItem('acidburn-mode','dark')")
+        page.goto('https://site.test/forums')
+        page.wait_for_selector('#forum-shell:not([hidden]) .forum-board-row')
+        page.wait_for_selector('#nav-menu a[href="/forums.html"]', state='attached')
+
+        # Webfont verification
+        page.evaluate(
+            '''async()=>{
+                await document.fonts.ready;
+                await document.fonts.load('14px "Share Tech Mono"');
+                await document.fonts.load('14px Orbitron');
+                await document.fonts.load('14px "Space Mono"');
+                await document.fonts.load('14px "JetBrains Mono"');
+            }'''
+        )
+        loaded_fonts = page.evaluate(
+            '''()=>[...document.fonts].filter(f=>f.status==='loaded').map(f=>f.family.replaceAll('"',''))'''
+        )
+        for family in ['Share Tech Mono', 'Orbitron', 'Space Mono', 'JetBrains Mono']:
+            assert family in loaded_fonts, f'missing webfont {family}: {loaded_fonts}'
+
+        # Shared-style inheritance probe on /css/acidburn.css
+        inherited = page.evaluate(
+            '''async()=>{
+                const sheet=[...document.styleSheets].find(s=>s.href&&new URL(s.href).pathname==='/css/acidburn.css');
+                if(!sheet) return false;
+                const idx=sheet.cssRules.length;
+                sheet.insertRule('.section-header h2 { color: rgb(12, 34, 56); }', idx);
+                let ok=false;
+                for(let i=0;i<20&&!ok;i++){
+                    await new Promise(r=>setTimeout(r,50));
+                    ok=getComputedStyle(document.querySelector('#forum-cat-0')).color==='rgb(12, 34, 56)';
+                }
+                sheet.deleteRule(idx);
+                return ok;
+            }'''
+        )
+        assert inherited, 'forums page did not inherit .section-header h2 from css/acidburn.css'
+
+        # Check all 5 viewports on Board Index
+        for w, h in SIZES:
+            page.set_viewport_size({'width': w, 'height': h})
+            settle(page, 200)
+            metrics = page.evaluate(
+                '''()=>{
+                    const sw=document.documentElement.scrollWidth;
+                    const iw=window.innerWidth;
+                    const toggle=document.querySelector('#nav-menu .nav-toggle').getBoundingClientRect();
+                    const brand=document.querySelector('.header-brand').getBoundingClientRect();
+                    const main=document.querySelector('#main').getBoundingClientRect();
+                    return {sw,iw,toggle,brand,main};
+                }'''
+            )
+            assert metrics['sw'] <= metrics['iw'] + 1, f'board index overflow at {w}x{h}: {metrics}'
+            assert metrics['toggle']['width'] >= 44 and metrics['toggle']['height'] >= 44, f'toggle too small at {w}x{h}'
+            assert metrics['brand']['left'] >= metrics['toggle']['right'] - 1, f'header brand overlap at {w}x{h}'
+            assert metrics['main']['left'] >= 0 and metrics['main']['right'] <= w + 1, f'main out of bounds at {w}x{h}'
+
+        page.set_viewport_size({'width': 1366, 'height': 768})
+        settle(page, 250)
+        page.screenshot(path=str(SHOTS / 'forums-index-dark-1366.png'))
+
+        # Navigate into board -> topic -> verify classic postbit, Quote, Quick Reply
+        page.locator('.forum-board-title', has_text='Void Terminal').click()
+        page.wait_for_selector('.forum-topic-link')
+        page.locator('.forum-topic-link').first.click()
+        page.wait_for_selector('.forum-postbit')
+        assert page.locator('.forum-quote').count() >= 2
+        assert page.locator('.forum-code').count() >= 1
+        assert page.locator('.forum-spoiler').count() >= 1
+        assert page.locator('.forum-signature').count() >= 2
+        page.screenshot(path=str(SHOTS / 'forums-thread-dark-1366.png'))
+
+        # Check Light Cobalt polarity on thread postbits + mobile 390x844
+        page.evaluate("AcidburnMode.setMode('light')")
+        settle(page, 250)
+        page.screenshot(path=str(SHOTS / 'forums-thread-light-1366.png'))
+        page.set_viewport_size({'width': 390, 'height': 844})
+        settle(page, 200)
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'thread overflow at 390x844'
+        page.screenshot(path=str(SHOTS / 'forums-thread-light-390.png'))
+        page.set_viewport_size({'width': 1366, 'height': 768})
+        page.evaluate("AcidburnMode.setMode('dark')")
+        settle(page, 200)
+
+        # Quote & Quick Reply workflow
+        page.locator('.forum-postbit-actions button', has_text='Quote').first.click()
+        ta_val = page.locator('.forum-composer-vessel textarea').input_value()
+        assert '[quote=alice.example]' in ta_val
+        page.locator('.forum-composer-vessel textarea').fill(ta_val + 'Browser verification reply.')
+        page.locator('.forum-composer-vessel button', has_text='Post Reply').click()
+        page.wait_for_function('document.querySelectorAll(".forum-postbit").length === 3')
+
+        # Members, Profile, Mod/Admin (Owner sees Admins tab!)
+        page.locator('.forum-tab-btn[data-nav="members"]').click()
+        page.wait_for_selector('.forum-data-table')
+        page.locator('.forum-tab-btn[data-nav="profile"]').click()
+        page.wait_for_selector('#profile-h')
+        page.locator('.forum-tab-btn[data-nav="mod"]').click()
+        page.wait_for_selector('.forum-admin-tabs')
+        assert page.locator('.forum-admin-tabs button', has_text='Admins (Owner Only)').is_visible()
+        page.locator('.forum-admin-tabs button', has_text='Admins (Owner Only)').click()
+        page.wait_for_selector('button:has-text("Grant Admin Role")')
+        page.screenshot(path=str(SHOTS / 'forums-owner-admins-1366.png'))
+
+        # Switch to BH mode, Hide UI / Escape, reload persistence, and keyboard nav
+        page.evaluate("AcidburnMode.setMode('bh')")
+        page.wait_for_function('document.body.classList.contains("space-mode")')
+        settle(page, 300)
+        assert page.locator('#space-bh-canvas').count() == 1
+        page.locator('#btn-hide-ui').click()
+        settle(page, 150)
+        assert page.evaluate('document.body.classList.contains("ui-hidden")')
+        page.keyboard.press('Escape')
+        settle(page, 150)
+        assert not page.evaluate('document.body.classList.contains("ui-hidden")')
+
+        page.reload()
+        page.wait_for_function('document.body.classList.contains("space-mode")')
+        assert page.locator('#space-bh-canvas').count() == 1
+
+        toggle = page.locator('#nav-menu .nav-toggle')
+        toggle.focus()
+        page.keyboard.press('Enter')
+        page.locator('#nav-menu a[href="/forums.html"]').wait_for(state='visible')
+        page.keyboard.press('Escape')
+        assert page.evaluate('document.activeElement.classList.contains("nav-toggle")')
+
+        assert not errors, f'errors in owner browser pass: {errors}'
+        ctx.close()
+
+        # 3. Delegated Admin check: Admins (Owner Only) tab MUST NOT render
+        admin_state = make_forum_state('admin')
+        ctx_adm = browser.new_context(viewport={'width': 1366, 'height': 768}, ignore_https_errors=True)
+        ctx_adm.route('**/*', make_router(admin_state))
+        page_adm = ctx_adm.new_page()
+        errors_adm = []
+        attach_error_listeners(page_adm, errors_adm)
+        page_adm.goto('https://site.test/forums/mod')
+        page_adm.wait_for_selector('.forum-admin-tabs')
+        assert page_adm.locator('.forum-admin-tabs button', has_text='Boards').is_visible()
+        assert page_adm.locator('.forum-admin-tabs button', has_text='Admins (Owner Only)').count() == 0
+        assert not errors_adm, f'errors in delegated admin pass: {errors_adm}'
+        ctx_adm.close()
+
+        # 4. WebGL fallback + reduced motion pass
+        ctx_nowgl = browser.new_context(
+            viewport={'width': 390, 'height': 844},
+            reduced_motion='reduce',
+            ignore_https_errors=True,
+        )
+        ctx_nowgl.route('**/*', make_router(make_forum_state('member')))
+        page_nowgl = ctx_nowgl.new_page()
+        errors_nowgl = []
+        attach_error_listeners(page_nowgl, errors_nowgl)
+        page_nowgl.add_init_script(
+            '''localStorage.setItem('acidburn-mode','bh');
+               const get=HTMLCanvasElement.prototype.getContext;
+               HTMLCanvasElement.prototype.getContext=function(t,...a){return /webgl/i.test(t)?null:get.call(this,t,...a)};'''
+        )
+        page_nowgl.goto('https://site.test/forums')
+        page_nowgl.wait_for_selector('#forum-shell:not([hidden]) .forum-board-row')
+        assert page_nowgl.evaluate('document.body.getAttribute("data-low-motion") === "true"')
+        assert page_nowgl.locator('#braille-well-canvas').count() == 1
+        assert page_nowgl.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1')
+        assert not errors_nowgl, f'errors in WebGL fallback pass: {errors_nowgl}'
+        ctx_nowgl.close()
+
+        # 5. Transmission Comments Space widget browser check
+        cmt_state = make_forum_state('owner')
+        ctx_cmt = browser.new_context(viewport={'width': 1366, 'height': 768}, ignore_https_errors=True)
+        ctx_cmt.route('**/*', make_router(cmt_state))
+        page_cmt = ctx_cmt.new_page()
+        errors_cmt = []
+        attach_error_listeners(page_cmt, errors_cmt)
+        page_cmt.goto('https://site.test/index.html')
+        page_cmt.wait_for_selector('body.signal-hub')
+        page_cmt.evaluate(
+            '''async()=>{
+                const host = document.createElement('div');
+                host.id = 'test-comments-mount';
+                document.querySelector('main').appendChild(host);
+                const mod = await import('/js/transmission-comments.js');
+                await mod.mount(host, { slug: 'neam', authorDid: 'did:plc:ccxl3ictrlvtrrgh5swvvg47' });
+                host.querySelector('.tx-comments-summary').click();
+            }'''
+        )
+        page_cmt.wait_for_selector('.tx-comment-box')
+        assert page_cmt.locator('.tx-mod-btn', has_text='hide').is_visible()
+        assert page_cmt.locator('.tx-mod-btn', has_text='revoke user').is_visible()
+        page_cmt.locator('.tx-form-text').fill('Posting into ATProto Comments Space from browser!')
+        page_cmt.locator('.tx-form-submit').click()
+        page_cmt.wait_for_function('document.querySelectorAll(".tx-comment-box").length === 2')
+        assert not errors_cmt, f'errors in comments widget pass: {errors_cmt}'
+        ctx_cmt.close()
+
+        browser.close()
+    print('All Acid Burn private forum and Space comments browser checks passed.')
+
+
+if __name__ == '__main__':
+    run()

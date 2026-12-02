@@ -1,14 +1,5 @@
 /**
- * bs ky-auth.js — ATproto authentication via Cloudflare Pages Functions.
- *
- * Uses the /api/oauth/* endpoints for PKCE + DPoP login flow.
- * Session is stored as HttpOnly cookie (managed server-side).
- *
- * Usage:
- *   import * as Auth from './js/bsky-auth.js';
- *   await Auth.login('handle.bsky.social');  // redirects to PDS
- *   const session = await Auth.getSession(); // checks cookie
- *   Auth.logout();                           // clears cookie
+ * bsky-auth.js — ATProto authentication via Worker OAuth endpoints.
  */
 
 const API = '/api/oauth';
@@ -17,12 +8,17 @@ const API = '/api/oauth';
  * Start the login flow. Redirects to PDS authorization.
  * @param {string} handle - e.g. "alice.bsky.social"
  * @param {string} [returnTo] - full URL (with hash) to return to after auth
+ * @param {{ scopeProfile?: 'comments'|'forum'|'owner-manage', identityUpgrade?: boolean }} [options]
  */
-export async function login(handle, returnTo) {
+export async function login(handle, returnTo, options = {}) {
+  const payload = { handle, returnTo };
+  if (options.scopeProfile) payload.scopeProfile = options.scopeProfile;
+  if (options.identityUpgrade) payload.identityUpgrade = true;
+
   const res = await fetch(`${API}/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ handle, returnTo }),
+    body: JSON.stringify(payload),
   });
 
   const data = await res.json();
@@ -32,10 +28,10 @@ export async function login(handle, returnTo) {
 
 /**
  * Check if user is logged in (reads session cookie).
- * @returns {{ did: string, handle: string, pds: string } | null}
+ * @returns {Promise<{ did: string, handle: string, pds: string, scope?: string } | null>}
  */
 export async function getSession() {
-  const res = await fetch(`${API}/session`);
+  const res = await fetch(`${API}/session`, { cache: 'no-store' });
   if (!res.ok) return null;
   return res.json();
 }

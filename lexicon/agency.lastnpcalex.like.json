@@ -1,0 +1,31 @@
+{
+  "lexicon": 1,
+  "id": "agency.lastnpcalex.like",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "A like on a comment inside the agency.lastnpcalex.comments Space.",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": ["targetUri", "createdAt"],
+        "properties": {
+          "targetUri": {
+            "type": "string",
+            "format": "at-uri",
+            "description": "Space or AT-URI of the liked comment."
+          },
+          "subject": {
+            "type": "string",
+            "format": "did",
+            "description": "Optional authority DID for backwards compatibility."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    }
+  }
+}

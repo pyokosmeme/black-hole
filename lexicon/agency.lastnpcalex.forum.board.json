@@ -1,0 +1,48 @@
+{
+  "lexicon": 1,
+  "id": "agency.lastnpcalex.forum.board",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "A forum board definition inside the private forum Space (written by Owner or delegated Admins).",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": ["slug", "category", "title", "description", "sortOrder", "locked", "createdAt", "updatedAt"],
+        "properties": {
+          "slug": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "category": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "sortOrder": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "locked": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    }
+  }
+}

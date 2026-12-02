@@ -1,0 +1,18 @@
+{
+  "lexicon": 1,
+  "id": "agency.lastnpcalex.comments",
+  "defs": {
+    "main": {
+      "type": "space",
+      "description": "Publicly readable ATProto Space for transmission comments, likes, and moderation labels on lastnpcalex.agency.",
+      "key": "literal:main",
+      "title": "lastnpcalex.agency Comments",
+      "collections": [
+        "agency.lastnpcalex.comment",
+        "agency.lastnpcalex.like",
+        "agency.lastnpcalex.sentiment",
+        "com.atproto.label.record"
+      ]
+    }
+  }
+}

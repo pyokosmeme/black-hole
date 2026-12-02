@@ -1,43 +1,34 @@
 # agency.lastnpcalex.* — site lexicons
 
-Custom ATProto lexicon namespace for lastnpcalex.agency. All records live in
-each user's own repo (PDS); the site only proxies DPoP-signed writes and reads
-via Constellation / the public appview.
+Custom ATProto lexicon namespace for `lastnpcalex.agency` and `forums.lastnpcalex.agency`.
+Comments and forum records live inside each author's PDS Space repository under the
+authority of `did:plc:ccxl3ictrlvtrrgh5swvvg47` (`lastnpcalex.agency`), synced via Space
+credentials and `notifySpaceUpdate` webhooks into Cloudflare D1.
 
-| nsid | rkey | purpose |
-|------|------|---------|
-| `agency.lastnpcalex.transmission` | `<slug>` | synthetic subject URI (never published) anchoring comment threads |
-| `agency.lastnpcalex.comment` | tid | latent gloss on a transmission (subject = transmission URI, optional replyTo) |
-| `agency.lastnpcalex.like` | target-derived | like on a comment |
-| `agency.lastnpcalex.hide` | tid | admin hides a comment |
-| `agency.lastnpcalex.sentiment` | `up/down`-derived | ±1 alignment vote on a comment |
-| `agency.lastnpcalex.player` | `self` (literal) | game opt-in — see below |
+## Space Types
 
-## agency.lastnpcalex.player (new)
+| nsid | skey | policy | purpose |
+|------|------|--------|---------|
+| `agency.lastnpcalex.comments` | `main` | `com.atproto.memberspace.policy` (`publicRead: true`, `publicWrite: true`) | Open transmission comments, likes, and `!takedown` labels; admin revokes abusers (`write: false`) |
+| `agency.lastnpcalex.forum` | `main` | `com.atproto.memberspace.policy` (`publicRead: false`, `publicWrite: false`) | Invite-only private classic forum space (`forums.lastnpcalex.agency`) |
 
-Schema: [`agency.lastnpcalex.player.json`](./agency.lastnpcalex.player.json)
+## Record Schemas
 
-One record per account, always at rkey `self`:
+| nsid | rkey | space / scope | purpose |
+|------|------|---------------|---------|
+| `agency.lastnpcalex.transmission` | `<slug>` | synthetic URI | anchors comment threads per transmission |
+| `agency.lastnpcalex.comment` | `tid` | `agency.lastnpcalex.comments` | comment on a transmission (`subject`, optional `replyTo`) |
+| `agency.lastnpcalex.like` | `any` | `agency.lastnpcalex.comments` | like on a comment |
+| `agency.lastnpcalex.forum.board` | `any` | `agency.lastnpcalex.forum` | board metadata (category, title, sortOrder, locked) |
+| `agency.lastnpcalex.forum.topic` | `tid` | `agency.lastnpcalex.forum` | thread root topic in a board |
+| `agency.lastnpcalex.forum.post` | `tid` | `agency.lastnpcalex.forum` | reply post inside a topic |
+| `agency.lastnpcalex.forum.profile` | `self` (literal) | `agency.lastnpcalex.forum` | display name, rank title, signature, location |
+| `agency.lastnpcalex.forum.modAction` | `tid` | `agency.lastnpcalex.forum` | pin, announce, lock, move, hide moderation log entries |
+| `agency.lastnpcalex.forum.role` | `any` | `agency.lastnpcalex.forum` | Owner-only `admin` / `member` role assignments |
+| `agency.lastnpcalex.player` | `self` (literal) | public repo | game opt-in (dormant) |
 
-```json
-{
-  "$type": "agency.lastnpcalex.player",
-  "playerCharacter": 1,
-  "createdAt": "2026-09-09T22:00:00.000Z"
-}
-```
+## Publishing Lexicons
 
-- `playerCharacter: 1` — opted in, account is a player character in the game
-- `playerCharacter: 0` — explicitly opted out
-- no record — never asked
-
-Upsert semantics: records are rewritten with
-`com.atproto.repo.putRecord` via the Worker's `/api/bsky/putRecord`
-(DPoP-signed, restricted server-side to this collection + rkey, and to
-`playerCharacter` ∈ {0, 1}; the record body is built server-side). No delete
-endpoint is exposed for it, so the choice can be flipped but never silently
-erased.
-
-Note: there is currently no public opt-in front end — the
-`join.lastnpcalex.agency` page was removed. The endpoint and admin readout
-remain but are dormant.
+Before creating Spaces on a live PDS, ensure `_lexicon.lastnpcalex.agency` TXT points to
+`did=did:plc:ccxl3ictrlvtrrgh5swvvg47` and either click **Bootstrap Spaces** as the Owner
+in `/admin` or run `node scripts/publish-space-lexicons.mjs`.

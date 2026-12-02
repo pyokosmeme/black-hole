@@ -1,0 +1,37 @@
+{
+  "lexicon": 1,
+  "id": "agency.lastnpcalex.forum.modAction",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "Moderation action record written by Owner or delegated Admins in the forum Space.",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": ["action", "targetUri", "createdAt"],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["pin", "unpin", "announce", "unannounce", "lock", "unlock", "move", "hide", "unhide"]
+          },
+          "targetUri": {
+            "type": "string",
+            "format": "at-uri"
+          },
+          "targetBoardSlug": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    }
+  }
+}

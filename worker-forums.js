@@ -1,0 +1,1413 @@
+/**
+ * Private ATProto Spaces Classic Forum API (/api/forum/* and /api/admin/spaces/*).
+ *
+ * Role hierarchy:
+ *   - Owner (`SPACE_AUTHORITY_DID`, default did:plc:ccxl3ictrlvtrrgh5swvvg47):
+ *     Sole authority to bootstrap Spaces, publish lexicons, promote/demote Admins,
+ *     and remove Admins.
+ *   - Delegated Admin (`role = 'admin'`):
+ *     Can manage boards, pin/announce/lock/move/hide topics & posts, admit regular
+ *     members, and remove regular (non-admin) members. CANNOT promote/demote/remove
+ *     Admins or Owner (strictly enforced with HTTP 403).
+ *   - Member (`role = 'member'`):
+ *     Can read/search boards & topics, create topics/replies, edit/delete own posts,
+ *     and update own forum profile/signature.
+ *   - Non-member / Logged out:
+ *     Zero data leak — HTTP 401/403 on all content, search, and member routes.
+ */
+
+import { SPACE_LEXICONS } from './space-lexicons.js';
+import {
+  COLLECTIONS,
+  COMMENTS_SPACE_TYPE,
+  FORUM_SPACE_TYPE,
+  SpaceXrpcError,
+  applyModActionEffect,
+  authorizeSpaceSync,
+  commentsPolicy,
+  commentsSpaceUri,
+  createSpace,
+  deleteProjectedRecord,
+  ensureSpaceCredential,
+  ensureSpaceStateRow,
+  forumPolicy,
+  forumSpaceUri,
+  generateCredentialKeypair,
+  getAuthorityDid,
+  getDelegationToken,
+  isValidDid,
+  makeSpaceRecordUri,
+  parseSpaceRecordUri,
+  projectRecordToDb,
+  putMembers,
+  recalcAuthorPostCount,
+  removeMembers,
+  removeWriter,
+  resolveDid,
+  resolveHandleOrDid,
+  spaceCreateRecord,
+  spaceDeleteRecord,
+  spacePutRecord,
+  syncSpaceIncremental,
+  updateSpace,
+} from './space-protocol.js';
+import { hasSpaceScope } from './worker-comments.js';
+
+const PAGE_SIZE = 20;
+const STARTER_BOARDS = [
+  {
+    slug: 'announcements',
+    category: 'SIGNAL OPERATIONS',
+    title: 'Transmissions & Advisories',
+    description: 'Official announcements, network status, and forum protocol notes.',
+    sortOrder: 10,
+    locked: false,
+  },
+  {
+    slug: 'general',
+    category: 'COMMON CHANNELS',
+    title: 'Void Terminal',
+    description: 'Open discussion for cleared members of the private space.',
+    sortOrder: 20,
+    locked: false,
+  },
+  {
+    slug: 'exography',
+    category: 'COMMON CHANNELS',
+    title: 'EXU Lore & Telemetry',
+    description: 'Notes on maps, worlds, spacecraft schematics, and horizon dispatches.',
+    sortOrder: 30,
+    locked: false,
+  },
+];
+
+function escapeLike(str) {
+  return String(str).replace(/[\\%_]/g, ch => '\\' + ch);
+}
+
+async function resolveRecordRkey(result, fallbackPrefix) {
+  const parsed = result?.uri ? parseSpaceRecordUri(result.uri) : null;
+  if (parsed?.rkey) return parsed.rkey;
+  if (typeof result?.uri === 'string' && result.uri.includes('/')) {
+    const tail = result.uri.split('/').pop();
+    if (tail && tail !== '.' && tail !== '..') return tail;
+  }
+  return `${fallbackPrefix}-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 6)}`;
+}
+
+async function ensureProfileRow(env, fSpace, did, handle) {
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO forum_profiles (did, space_uri, handle, display_name, title, signature, location, post_count, joined_at, updated_at)
+     VALUES (?, ?, ?, '', '', '', '', 0, ?, ?)`,
+  ).bind(did, fSpace, handle || did, nowIso, nowIso).run();
+  if (handle) {
+    await env.DB.prepare(
+      "UPDATE forum_profiles SET handle = ? WHERE did = ? AND (handle IS NULL OR handle = did OR handle = '')",
+    ).bind(handle, did).run();
+  }
+}
+
+async function probePdsForumMembership(request, env, session, authedDpopFetch, fSpace, authorityDid) {
+  if (!hasSpaceScope(session, FORUM_SPACE_TYPE)) return false;
+  try {
+    const dpopFetch = (method, url, bodyJson) => authedDpopFetch(request, env, session, method, url, bodyJson);
+    const delegationToken = await getDelegationToken(dpopFetch, session.pds, fSpace);
+    const authority = await resolveDid(authorityDid);
+    const keypair = await generateCredentialKeypair();
+    await authorizeSpaceSync(authority.pds, {
+      space: fSpace,
+      credentialKey: keypair.didKey,
+      delegationToken,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function resolveForumGate(request, env, ctx, { probePds = true } = {}) {
+  const { getSession, authedDpopFetch, jsonResponse } = ctx;
+  const session = await getSession(env, request);
+  if (!session) {
+    return { ok: false, response: jsonResponse({ error: 'Authentication required' }, 401, request) };
+  }
+  const authorityDid = getAuthorityDid(env);
+  const fSpace = forumSpaceUri(env);
+  const nowIso = new Date().toISOString();
+
+  if (session.did === authorityDid) {
+    await env.DB.prepare(
+      `INSERT INTO space_members (space_uri, did, handle, can_read, can_write, role, granted_by, pds_sync_pending, updated_at)
+       VALUES (?, ?, ?, 1, 1, 'owner', ?, 0, ?)
+       ON CONFLICT(space_uri, did) DO UPDATE SET
+         handle = COALESCE(excluded.handle, space_members.handle),
+         can_read = 1, can_write = 1, role = 'owner', updated_at = excluded.updated_at`,
+    ).bind(fSpace, session.did, session.handle || session.did, authorityDid, nowIso).run();
+    await ensureProfileRow(env, fSpace, session.did, session.handle);
+    return {
+      ok: true,
+      session,
+      authorityDid,
+      fSpace,
+      role: 'owner',
+      isOwner: true,
+      isAdmin: true,
+      canWrite: true,
+    };
+  }
+
+  let row = await env.DB.prepare(
+    'SELECT * FROM space_members WHERE space_uri = ? AND did = ?',
+  ).bind(fSpace, session.did).first();
+
+  if ((!row || row.can_read !== 1) && probePds && row?.role !== 'removed') {
+    const pdsAllowed = await probePdsForumMembership(request, env, session, authedDpopFetch, fSpace, authorityDid);
+    if (pdsAllowed) {
+      const nextRole = row?.role === 'admin' ? 'admin' : 'member';
+      await env.DB.prepare(
+        `INSERT INTO space_members (space_uri, did, handle, can_read, can_write, role, granted_by, pds_sync_pending, updated_at)
+         VALUES (?, ?, ?, 1, 1, ?, ?, 0, ?)
+         ON CONFLICT(space_uri, did) DO UPDATE SET
+           handle = COALESCE(excluded.handle, space_members.handle),
+           can_read = 1, can_write = 1, role = excluded.role, updated_at = excluded.updated_at`,
+      ).bind(fSpace, session.did, session.handle || session.did, nextRole, authorityDid, nowIso).run();
+      row = await env.DB.prepare(
+        'SELECT * FROM space_members WHERE space_uri = ? AND did = ?',
+      ).bind(fSpace, session.did).first();
+    }
+  }
+
+  if (!row || row.can_read !== 1) {
+    return {
+      ok: false,
+      session,
+      response: jsonResponse({ error: 'This private forum space is invite-only.', access: false }, 403, request),
+    };
+  }
+
+  await ensureProfileRow(env, fSpace, session.did, session.handle);
+  const role = row.role === 'admin' ? 'admin' : 'member';
+  return {
+    ok: true,
+    session,
+    authorityDid,
+    fSpace,
+    role,
+    isOwner: false,
+    isAdmin: role === 'admin',
+    canWrite: row.can_write === 1,
+  };
+}
+
+function formatBoardRow(b) {
+  return {
+    slug: b.slug,
+    category: b.category,
+    title: b.title,
+    description: b.description || '',
+    sortOrder: Number(b.sort_order || 0),
+    locked: Boolean(b.locked),
+    topicCount: Number(b.topic_count || 0),
+    postCount: Number(b.post_count || 0),
+    lastTopic: b.last_topic_uri ? {
+      uri: b.last_topic_uri,
+      title: b.last_topic_title,
+      lastPostAt: b.last_topic_at,
+      authorDid: b.last_topic_author_did,
+      authorHandle: b.last_topic_author_handle || b.last_topic_author_did,
+    } : null,
+  };
+}
+
+function formatTopicRow(t) {
+  return {
+    uri: t.uri,
+    boardSlug: t.board_slug,
+    authorDid: t.author_did,
+    authorHandle: t.author_handle || t.author_did,
+    rkey: t.rkey,
+    title: t.title,
+    body: t.body,
+    pinned: Boolean(t.pinned),
+    announcement: Boolean(t.announcement),
+    locked: Boolean(t.locked),
+    hidden: Boolean(t.hidden),
+    replyCount: Number(t.reply_count || 0),
+    createdAt: t.created_at,
+    updatedAt: t.updated_at || null,
+    lastPostAt: t.last_post_at,
+    lastPostAuthorDid: t.last_post_author_did,
+    lastPostAuthorHandle: t.last_post_author_handle || t.last_post_author_did,
+    authorProfile: {
+      displayName: t.display_name || '',
+      title: t.profile_title || '',
+      signature: t.signature || '',
+      location: t.location || '',
+      postCount: Number(t.post_count || 0),
+      joinedAt: t.joined_at || t.created_at,
+      role: t.member_role || 'member',
+    },
+  };
+}
+
+function formatPostRow(p) {
+  return {
+    uri: p.uri,
+    topicUri: p.topic_uri,
+    boardSlug: p.board_slug,
+    authorDid: p.author_did,
+    authorHandle: p.author_handle || p.author_did,
+    rkey: p.rkey,
+    body: p.body,
+    quoteUri: p.quote_uri || null,
+    hidden: Boolean(p.hidden),
+    createdAt: p.created_at,
+    updatedAt: p.updated_at || null,
+    authorProfile: {
+      displayName: p.display_name || '',
+      title: p.profile_title || '',
+      signature: p.signature || '',
+      location: p.location || '',
+      postCount: Number(p.post_count || 0),
+      joinedAt: p.joined_at || p.created_at,
+      role: p.member_role || 'member',
+    },
+  };
+}
+
+async function flushPendingPdsMemberships(env, ownerDpopFetch, ownerPds) {
+  const cSpace = commentsSpaceUri(env);
+  const fSpace = forumSpaceUri(env);
+  let flushed = 0;
+
+  // Flush pending comment revocations / restorations
+  const cPending = (await env.DB.prepare(
+    'SELECT * FROM space_members WHERE space_uri = ? AND pds_sync_pending = 1',
+  ).bind(cSpace).all()).results || [];
+  for (const m of cPending) {
+    if (m.can_write === 0) {
+      await putMembers(ownerDpopFetch, ownerPds, { space: cSpace, members: [{ did: m.did, read: true, write: false }] });
+      await removeWriter(ownerDpopFetch, ownerPds, { space: cSpace, repo: m.did });
+    } else {
+      await removeMembers(ownerDpopFetch, ownerPds, { space: cSpace, dids: [m.did] });
+    }
+    await env.DB.prepare('UPDATE space_members SET pds_sync_pending = 0 WHERE space_uri = ? AND did = ?')
+      .bind(cSpace, m.did).run();
+    flushed++;
+  }
+
+  // Flush pending forum admits / removals
+  const fPending = (await env.DB.prepare(
+    'SELECT * FROM space_members WHERE space_uri = ? AND pds_sync_pending = 1',
+  ).bind(fSpace).all()).results || [];
+  for (const m of fPending) {
+    if (m.can_read === 1) {
+      await putMembers(ownerDpopFetch, ownerPds, { space: fSpace, members: [{ did: m.did, read: true, write: m.can_write === 1 }] });
+    } else {
+      await removeMembers(ownerDpopFetch, ownerPds, { space: fSpace, dids: [m.did] });
+      await removeWriter(ownerDpopFetch, ownerPds, { space: fSpace, repo: m.did });
+    }
+    await env.DB.prepare('UPDATE space_members SET pds_sync_pending = 0 WHERE space_uri = ? AND did = ?')
+      .bind(fSpace, m.did).run();
+    flushed++;
+  }
+  return flushed;
+}
+
+export async function handleForumRequest(request, env, ctx) {
+  const url = new URL(request.url);
+  const { pathname } = url;
+  if (!pathname.startsWith('/api/forum') && !pathname.startsWith('/api/admin/spaces')) {
+    return null;
+  }
+
+  const { getSession, authedDpopFetch, sameOriginMutation, jsonResponse } = ctx;
+  if (!env.DB) {
+    return jsonResponse({ error: 'Spaces D1 database binding (DB) is not configured.' }, 503, request);
+  }
+
+  const authorityDid = getAuthorityDid(env);
+  const cSpace = commentsSpaceUri(env);
+  const fSpace = forumSpaceUri(env);
+  const makeDpop = session => (method, targetUrl, bodyJson) =>
+    authedDpopFetch(request, env, session, method, targetUrl, bodyJson);
+
+  // ── Admin maintenance APIs (/api/admin/spaces/*) ──
+  if (pathname.startsWith('/api/admin/spaces')) {
+    const session = await getSession(env, request);
+    if (!session) return jsonResponse({ error: 'Not authenticated' }, 401, request);
+    const isOwner = session.did === authorityDid;
+    const fMember = await env.DB.prepare('SELECT role, can_read FROM space_members WHERE space_uri = ? AND did = ?')
+      .bind(fSpace, session.did).first();
+    const isAdmin = isOwner || (fMember?.role === 'admin' && fMember?.can_read === 1);
+    const adminDids = String(env.ADMIN_DIDS || '').split(',').map(v => v.trim()).filter(Boolean);
+    const isSiteAdmin = isAdmin || adminDids.includes(session.did);
+
+    if (pathname === '/api/admin/spaces/status' && request.method === 'GET') {
+      if (!isSiteAdmin) return jsonResponse({ error: 'Admin access required' }, 403, request);
+      const cState = await env.DB.prepare('SELECT * FROM space_state WHERE space_uri = ?').bind(cSpace).first();
+      const fState = await env.DB.prepare('SELECT * FROM space_state WHERE space_uri = ?').bind(fSpace).first();
+      const revoked = (await env.DB.prepare(
+        "SELECT did, handle, granted_by, pds_sync_pending, updated_at FROM space_members WHERE space_uri = ? AND can_write = 0 ORDER BY updated_at DESC",
+      ).bind(cSpace).all()).results || [];
+      const memberCounts = await env.DB.prepare(
+        "SELECT COUNT(*) AS total, SUM(CASE WHEN role = 'admin' THEN 1 ELSE 0 END) AS admins, SUM(CASE WHEN pds_sync_pending = 1 THEN 1 ELSE 0 END) AS pending FROM space_members WHERE space_uri = ? AND can_read = 1",
+      ).bind(fSpace).first();
+      const pendingRevokes = revoked.filter(r => r.pds_sync_pending === 1).length;
+      return jsonResponse({
+        authorityDid,
+        isOwner,
+        isAdmin,
+        hasManageCommentsScope: hasSpaceScope(session, COMMENTS_SPACE_TYPE, { manage: true }),
+        hasManageForumScope: hasSpaceScope(session, FORUM_SPACE_TYPE, { manage: true }),
+        commentsSpace: {
+          uri: cSpace,
+          initialized: Boolean(cState?.initialized),
+          spaceRev: cState?.space_rev || null,
+          lastSyncAt: cState?.last_sync_at || null,
+          lastSyncError: cState?.last_sync_error || null,
+          revoked,
+        },
+        forumSpace: {
+          uri: fSpace,
+          initialized: Boolean(fState?.initialized),
+          spaceRev: fState?.space_rev || null,
+          lastSyncAt: fState?.last_sync_at || null,
+          lastSyncError: fState?.last_sync_error || null,
+          memberCount: Number(memberCounts?.total || 0),
+          adminCount: Number(memberCounts?.admins || 0),
+          pdsSyncPendingCount: Number(memberCounts?.pending || 0) + pendingRevokes,
+        },
+      }, 200, request);
+    }
+
+    if (!sameOriginMutation(request)) return jsonResponse({ error: 'Origin not allowed' }, 403, request);
+
+    if (pathname === '/api/admin/spaces/bootstrap' && request.method === 'POST') {
+      if (!isOwner) return jsonResponse({ error: 'Only the space owner can bootstrap ATProto Spaces.' }, 403, request);
+      if (!hasSpaceScope(session, COMMENTS_SPACE_TYPE, { manage: true }) ||
+          !hasSpaceScope(session, FORUM_SPACE_TYPE, { manage: true })) {
+        return jsonResponse({
+          error: 'Re-authorize as Space Owner with space management permissions first.',
+          needsManageAuth: true,
+        }, 403, request);
+      }
+
+      const dpop = makeDpop(session);
+      const publishedLexicons = [];
+      for (const doc of SPACE_LEXICONS) {
+        const res = await dpop('POST', `${session.pds}/xrpc/com.atproto.repo.putRecord`, {
+          repo: session.did,
+          collection: 'com.atproto.lexicon.schema',
+          rkey: doc.id,
+          record: { $type: 'com.atproto.lexicon.schema', ...doc },
+        });
+        if (!res.ok) {
+          return jsonResponse({ error: `Failed publishing lexicon ${doc.id}: ${res.text}` }, 502, request);
+        }
+        publishedLexicons.push(doc.id);
+      }
+
+      const ensureCreated = async (spaceType, spaceUri, policy) => {
+        try {
+          await createSpace(dpop, session.pds, { spaceType, skey: 'main', policy });
+        } catch (err) {
+          if (err.xrpcError === 'SpaceAlreadyExists' || /already exists/i.test(err.message)) {
+            await updateSpace(dpop, session.pds, { space: spaceUri, policy });
+          } else {
+            throw err;
+          }
+        }
+        await ensureSpaceStateRow(env, spaceUri, JSON.stringify(policy));
+        await env.DB.prepare('UPDATE space_state SET initialized = 1, policy_json = ? WHERE space_uri = ?')
+          .bind(JSON.stringify(policy), spaceUri).run();
+      };
+
+      try {
+        await ensureCreated(COMMENTS_SPACE_TYPE, cSpace, commentsPolicy());
+        await ensureCreated(FORUM_SPACE_TYPE, fSpace, forumPolicy());
+      } catch (err) {
+        return jsonResponse({ error: `Space creation failed: ${err.message}` }, err.status || 502, request);
+      }
+
+      const nowIso = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO space_members (space_uri, did, handle, can_read, can_write, role, granted_by, pds_sync_pending, updated_at)
+         VALUES (?, ?, ?, 1, 1, 'owner', ?, 0, ?)
+         ON CONFLICT(space_uri, did) DO UPDATE SET role = 'owner', can_read = 1, can_write = 1, updated_at = excluded.updated_at`,
+      ).bind(fSpace, session.did, session.handle || session.did, authorityDid, nowIso).run();
+      await ensureProfileRow(env, fSpace, session.did, session.handle);
+
+      const flushed = await flushPendingPdsMemberships(env, dpop, session.pds);
+
+      // Register webhooks / obtain initial Space credentials
+      const notifyOrigin = url.protocol === 'https:' && !url.hostname.endsWith('.test') ? url.origin : null;
+      const syncResults = {};
+      try {
+        syncResults.comments = await syncSpaceIncremental(env, cSpace, { notifyEndpoint: notifyOrigin });
+      } catch (err) {
+        syncResults.comments = { error: err.message };
+      }
+      try {
+        const dt = await getDelegationToken(dpop, session.pds, fSpace);
+        syncResults.forum = await syncSpaceIncremental(env, fSpace, { delegationToken: dt, notifyEndpoint: notifyOrigin });
+      } catch (err) {
+        syncResults.forum = { error: err.message };
+      }
+
+      // Seed starter boards if empty
+      const existingBoardCount = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM forum_boards').first();
+      if (Number(existingBoardCount?.cnt || 0) === 0) {
+        for (const b of STARTER_BOARDS) {
+          const rec = { $type: COLLECTIONS.FORUM_BOARD, ...b, createdAt: nowIso, updatedAt: nowIso };
+          try {
+            await spacePutRecord(dpop, session.pds, {
+              space: fSpace,
+              repo: session.did,
+              collection: COLLECTIONS.FORUM_BOARD,
+              rkey: b.slug,
+              record: rec,
+            });
+          } catch { /* board still seeds locally if PDS schema cache lags */ }
+          await projectRecordToDb(env, fSpace, session.did, session.handle, COLLECTIONS.FORUM_BOARD, b.slug, rec);
+        }
+      }
+
+      return jsonResponse({
+        ok: true,
+        publishedLexicons,
+        flushedMemberships: flushed,
+        sync: syncResults,
+      }, 200, request);
+    }
+
+    if (pathname === '/api/admin/spaces/sync' && request.method === 'POST') {
+      if (!isAdmin) return jsonResponse({ error: 'Admin access required' }, 403, request);
+      const dpop = makeDpop(session);
+      const notifyOrigin = url.protocol === 'https:' && !url.hostname.endsWith('.test') ? url.origin : null;
+      let flushed = 0;
+      if (isOwner && hasSpaceScope(session, FORUM_SPACE_TYPE, { manage: true })) {
+        flushed = await flushPendingPdsMemberships(env, dpop, session.pds);
+      }
+      const out = { flushedMemberships: flushed };
+      try {
+        out.comments = await syncSpaceIncremental(env, cSpace, { notifyEndpoint: notifyOrigin });
+      } catch (err) {
+        out.comments = { error: err.message };
+      }
+      try {
+        const dt = hasSpaceScope(session, FORUM_SPACE_TYPE)
+          ? await getDelegationToken(dpop, session.pds, fSpace)
+          : undefined;
+        out.forum = await syncSpaceIncremental(env, fSpace, { delegationToken: dt, notifyEndpoint: notifyOrigin });
+      } catch (err) {
+        out.forum = { error: err.message };
+      }
+      return jsonResponse({ ok: true, ...out }, 200, request);
+    }
+
+    return jsonResponse({ error: 'Unknown spaces admin endpoint' }, 404, request);
+  }
+
+  // ── GET /api/forum/me (safe gate status — leaks zero private data when unauthorized) ──
+  if (pathname === '/api/forum/me' && request.method === 'GET') {
+    const fState = await env.DB.prepare('SELECT initialized FROM space_state WHERE space_uri = ?').bind(fSpace).first();
+    const session = await getSession(env, request);
+    if (!session) {
+      return jsonResponse({
+        authenticated: false,
+        did: null,
+        handle: null,
+        access: false,
+        role: null,
+        isOwner: false,
+        isAdmin: false,
+        spaceUri: fSpace,
+        spaceInitialized: Boolean(fState?.initialized),
+        hasSpaceScope: false,
+        hasManageScope: false,
+      }, 200, request);
+    }
+    const gate = await resolveForumGate(request, env, ctx);
+    const hasScope = hasSpaceScope(session, FORUM_SPACE_TYPE);
+    const hasManage = hasSpaceScope(session, FORUM_SPACE_TYPE, { manage: true });
+    if (!gate.ok) {
+      return jsonResponse({
+        authenticated: true,
+        did: session.did,
+        handle: session.handle || session.did,
+        access: false,
+        role: null,
+        isOwner: false,
+        isAdmin: false,
+        spaceUri: fSpace,
+        spaceInitialized: Boolean(fState?.initialized),
+        hasSpaceScope: hasScope,
+        hasManageScope: hasManage,
+      }, 200, request);
+    }
+    let pdsSyncPendingCount = 0;
+    if (gate.isOwner || gate.isAdmin) {
+      const pending = await env.DB.prepare(
+        'SELECT COUNT(*) AS cnt FROM space_members WHERE (space_uri = ? OR space_uri = ?) AND pds_sync_pending = 1',
+      ).bind(fSpace, cSpace).first();
+      pdsSyncPendingCount = Number(pending?.cnt || 0);
+    }
+    return jsonResponse({
+      authenticated: true,
+      did: session.did,
+      handle: session.handle || session.did,
+      access: true,
+      role: gate.role,
+      isOwner: gate.isOwner,
+      isAdmin: gate.isAdmin,
+      spaceUri: fSpace,
+      spaceInitialized: Boolean(fState?.initialized),
+      hasSpaceScope: hasScope,
+      hasManageScope: hasManage,
+      pdsSyncPendingCount,
+    }, 200, request);
+  }
+
+  // Every other /api/forum/* endpoint requires active private forum membership!
+  const gate = await resolveForumGate(request, env, ctx);
+  if (!gate.ok) return gate.response;
+  const { session, role, isOwner, isAdmin } = gate;
+  const dpop = makeDpop(session);
+
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method) && !sameOriginMutation(request)) {
+    return jsonResponse({ error: 'Origin not allowed' }, 403, request);
+  }
+
+  // ── GET /api/forum/index ──
+  if (pathname === '/api/forum/index' && request.method === 'GET') {
+    const tVis = isAdmin ? 't.deleted = 0' : 't.deleted = 0 AND t.hidden = 0';
+    const boardsRaw = (await env.DB.prepare(
+      `SELECT
+         b.*,
+         (SELECT COUNT(*) FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis}) AS topic_count,
+         (SELECT COALESCE(SUM(1 + t.reply_count), 0) FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis}) AS post_count,
+         (SELECT t.uri FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis} ORDER BY t.last_post_at DESC LIMIT 1) AS last_topic_uri,
+         (SELECT t.title FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis} ORDER BY t.last_post_at DESC LIMIT 1) AS last_topic_title,
+         (SELECT t.last_post_at FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis} ORDER BY t.last_post_at DESC LIMIT 1) AS last_topic_at,
+         (SELECT t.last_post_author_did FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis} ORDER BY t.last_post_at DESC LIMIT 1) AS last_topic_author_did,
+         (SELECT t.last_post_author_handle FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis} ORDER BY t.last_post_at DESC LIMIT 1) AS last_topic_author_handle
+       FROM forum_boards b
+       WHERE b.space_uri = ?
+       ORDER BY b.sort_order ASC, b.title ASC`,
+    ).bind(fSpace).all()).results || [];
+
+    const boards = boardsRaw.map(formatBoardRow);
+    const topicTotals = await env.DB.prepare(
+      `SELECT COUNT(*) AS topics, COALESCE(SUM(1 + reply_count), 0) AS posts FROM forum_topics t WHERE t.space_uri = ? AND ${tVis}`,
+    ).bind(fSpace).first();
+    const memberTotals = await env.DB.prepare(
+      'SELECT COUNT(*) AS cnt FROM space_members WHERE space_uri = ? AND can_read = 1',
+    ).bind(fSpace).first();
+    const recentMembers = (await env.DB.prepare(
+      `SELECT sm.did, COALESCE(NULLIF(sm.handle, ''), fp.handle, sm.did) AS handle, sm.role, fp.display_name
+       FROM space_members sm
+       LEFT JOIN forum_profiles fp ON fp.did = sm.did
+       WHERE sm.space_uri = ? AND sm.can_read = 1
+       ORDER BY sm.updated_at DESC LIMIT 8`,
+    ).bind(fSpace).all()).results || [];
+
+    return jsonResponse({
+      boards,
+      stats: {
+        topics: Number(topicTotals?.topics || 0),
+        posts: Number(topicTotals?.posts || 0),
+        members: Number(memberTotals?.cnt || 0),
+      },
+      recentMembers,
+      viewer: { did: session.did, handle: session.handle, role, isOwner, isAdmin },
+    }, 200, request);
+  }
+
+  // ── GET /api/forum/boards/:slug ──
+  const boardGetMatch = pathname.match(/^\/api\/forum\/boards\/([a-z0-9-]+)$/);
+  if (boardGetMatch && request.method === 'GET') {
+    const slug = boardGetMatch[1];
+    const board = await env.DB.prepare('SELECT * FROM forum_boards WHERE slug = ? AND space_uri = ?').bind(slug, fSpace).first();
+    if (!board) return jsonResponse({ error: 'Board not found' }, 404, request);
+
+    const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10) || 1);
+    const offset = (page - 1) * PAGE_SIZE;
+    const visibilityClause = isAdmin ? 't.deleted = 0' : 't.deleted = 0 AND t.hidden = 0';
+
+    const countRow = await env.DB.prepare(
+      `SELECT COUNT(*) AS cnt FROM forum_topics t WHERE t.board_slug = ? AND t.space_uri = ? AND ${visibilityClause}`,
+    ).bind(slug, fSpace).first();
+    const totalTopics = Number(countRow?.cnt || 0);
+    const totalPages = Math.max(1, Math.ceil(totalTopics / PAGE_SIZE));
+
+    const topicsRaw = (await env.DB.prepare(
+      `SELECT t.*, fp.display_name, fp.title AS profile_title, fp.signature, fp.location, fp.post_count, fp.joined_at, sm.role AS member_role
+       FROM forum_topics t
+       LEFT JOIN forum_profiles fp ON fp.did = t.author_did
+       LEFT JOIN space_members sm ON sm.space_uri = t.space_uri AND sm.did = t.author_did
+       WHERE t.board_slug = ? AND t.space_uri = ? AND ${visibilityClause}
+       ORDER BY t.announcement DESC, t.pinned DESC, t.last_post_at DESC
+       LIMIT ? OFFSET ?`,
+    ).bind(slug, fSpace, PAGE_SIZE, offset).all()).results || [];
+
+    return jsonResponse({
+      board: formatBoardRow(board),
+      topics: topicsRaw.map(formatTopicRow),
+      page,
+      totalPages,
+      totalTopics,
+    }, 200, request);
+  }
+
+  // ── GET/PUT/DELETE /api/forum/topics/:authorDid/:rkey ──
+  const topicItemMatch = pathname.match(/^\/api\/forum\/topics\/([^/]+)\/([^/]+)$/);
+  if (topicItemMatch) {
+    const authorDid = decodeURIComponent(topicItemMatch[1]);
+    const rkey = decodeURIComponent(topicItemMatch[2]);
+    if (!isValidDid(authorDid) || !rkey || rkey === '.' || rkey === '..') {
+      return jsonResponse({ error: 'Invalid topic identifier' }, 400, request);
+    }
+    const topicUri = makeSpaceRecordUri(fSpace, authorDid, COLLECTIONS.FORUM_TOPIC, rkey);
+
+    if (request.method === 'GET') {
+      const topicRow = await env.DB.prepare(
+        `SELECT t.*, fp.display_name, fp.title AS profile_title, fp.signature, fp.location, fp.post_count, fp.joined_at, sm.role AS member_role
+         FROM forum_topics t
+         LEFT JOIN forum_profiles fp ON fp.did = t.author_did
+         LEFT JOIN space_members sm ON sm.space_uri = t.space_uri AND sm.did = t.author_did
+         WHERE t.uri = ? AND t.space_uri = ?`,
+      ).bind(topicUri, fSpace).first();
+      if (!topicRow || topicRow.deleted === 1 || (!isAdmin && topicRow.hidden === 1)) {
+        return jsonResponse({ error: 'Topic not found' }, 404, request);
+      }
+      const board = await env.DB.prepare('SELECT * FROM forum_boards WHERE slug = ?').bind(topicRow.board_slug).first();
+      const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10) || 1);
+      const offset = (page - 1) * PAGE_SIZE;
+      const postVis = isAdmin ? 'p.deleted = 0' : 'p.deleted = 0 AND p.hidden = 0';
+
+      const totalRow = await env.DB.prepare(
+        `SELECT COUNT(*) AS cnt FROM forum_posts p WHERE p.topic_uri = ? AND ${postVis}`,
+      ).bind(topicUri).first();
+      const totalPosts = Number(totalRow?.cnt || 0);
+      const totalPages = Math.max(1, Math.ceil(Math.max(1, totalPosts) / PAGE_SIZE));
+
+      const postsRaw = (await env.DB.prepare(
+        `SELECT p.*, fp.display_name, fp.title AS profile_title, fp.signature, fp.location, fp.post_count, fp.joined_at, sm.role AS member_role
+         FROM forum_posts p
+         LEFT JOIN forum_profiles fp ON fp.did = p.author_did
+         LEFT JOIN space_members sm ON sm.space_uri = p.space_uri AND sm.did = p.author_did
+         WHERE p.topic_uri = ? AND ${postVis}
+         ORDER BY p.created_at ASC
+         LIMIT ? OFFSET ?`,
+      ).bind(topicUri, PAGE_SIZE, offset).all()).results || [];
+
+      const boards = (await env.DB.prepare(
+        'SELECT slug, title, category FROM forum_boards WHERE space_uri = ? ORDER BY sort_order ASC',
+      ).bind(fSpace).all()).results || [];
+
+      return jsonResponse({
+        board: board ? formatBoardRow(board) : null,
+        topic: formatTopicRow(topicRow),
+        posts: postsRaw.map(formatPostRow),
+        boards,
+        page,
+        totalPages,
+        totalPosts,
+      }, 200, request);
+    }
+
+    if (request.method === 'PUT') {
+      const existing = await env.DB.prepare('SELECT * FROM forum_topics WHERE uri = ? AND deleted = 0').bind(topicUri).first();
+      if (!existing) return jsonResponse({ error: 'Topic not found' }, 404, request);
+      if (existing.author_did !== session.did) return jsonResponse({ error: 'Only the author can edit this topic' }, 403, request);
+      if (!hasSpaceScope(session, FORUM_SPACE_TYPE)) {
+        return jsonResponse({ error: 'Forum Space permissions required', needsReauth: true }, 403, request);
+      }
+      const body = await request.json().catch(() => null);
+      const title = typeof body?.title === 'string' ? body.title.trim() : '';
+      const text = typeof body?.body === 'string' ? body.body.trim() : '';
+      if (!title || title.length > 200 || !text || text.length > 40000) {
+        return jsonResponse({ error: 'Valid title (1–200) and body (1–40000) required' }, 400, request);
+      }
+      const nowIso = new Date().toISOString();
+      const record = {
+        $type: COLLECTIONS.FORUM_TOPIC,
+        boardSlug: existing.board_slug,
+        title,
+        body: text,
+        createdAt: existing.created_at,
+        updatedAt: nowIso,
+      };
+      try {
+        await spacePutRecord(dpop, session.pds, {
+          space: fSpace,
+          repo: session.did,
+          collection: COLLECTIONS.FORUM_TOPIC,
+          rkey,
+          record,
+        });
+        await projectRecordToDb(env, fSpace, session.did, session.handle, COLLECTIONS.FORUM_TOPIC, rkey, record);
+        return jsonResponse({ ok: true, uri: topicUri }, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message }, err.status || 502, request);
+      }
+    }
+
+    if (request.method === 'DELETE') {
+      const existing = await env.DB.prepare('SELECT * FROM forum_topics WHERE uri = ? AND deleted = 0').bind(topicUri).first();
+      if (!existing) return jsonResponse({ error: 'Topic not found' }, 404, request);
+      if (existing.author_did !== session.did) return jsonResponse({ error: 'Only the author can delete this topic' }, 403, request);
+      try {
+        await spaceDeleteRecord(dpop, session.pds, {
+          space: fSpace,
+          repo: session.did,
+          collection: COLLECTIONS.FORUM_TOPIC,
+          rkey,
+        });
+        await deleteProjectedRecord(env, fSpace, session.did, COLLECTIONS.FORUM_TOPIC, rkey);
+        return jsonResponse({ deleted: true }, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message }, err.status || 502, request);
+      }
+    }
+  }
+
+  // ── POST /api/forum/topics ──
+  if (pathname === '/api/forum/topics' && request.method === 'POST') {
+    if (!hasSpaceScope(session, FORUM_SPACE_TYPE)) {
+      return jsonResponse({ error: 'Forum Space permissions required', needsReauth: true }, 403, request);
+    }
+    const body = await request.json().catch(() => null);
+    const boardSlug = String(body?.boardSlug || '').trim().toLowerCase();
+    const title = typeof body?.title === 'string' ? body.title.trim() : '';
+    const text = typeof body?.body === 'string' ? body.body.trim() : '';
+    if (!boardSlug || !title || title.length > 200 || !text || text.length > 40000) {
+      return jsonResponse({ error: 'Valid boardSlug, title (1–200), and body (1–40000) required' }, 400, request);
+    }
+    const board = await env.DB.prepare('SELECT * FROM forum_boards WHERE slug = ? AND space_uri = ?').bind(boardSlug, fSpace).first();
+    if (!board) return jsonResponse({ error: 'Board not found' }, 404, request);
+    if (board.locked === 1 && !isAdmin) return jsonResponse({ error: 'This board is locked.' }, 403, request);
+
+    const nowIso = new Date().toISOString();
+    const record = { $type: COLLECTIONS.FORUM_TOPIC, boardSlug, title, body: text, createdAt: nowIso };
+    try {
+      const res = await spaceCreateRecord(dpop, session.pds, {
+        space: fSpace,
+        repo: session.did,
+        collection: COLLECTIONS.FORUM_TOPIC,
+        record,
+      });
+      const rkey = await resolveRecordRkey(res, 'top');
+      await projectRecordToDb(env, fSpace, session.did, session.handle, COLLECTIONS.FORUM_TOPIC, rkey, record);
+      const uri = makeSpaceRecordUri(fSpace, session.did, COLLECTIONS.FORUM_TOPIC, rkey);
+      return jsonResponse({ uri, rkey, cid: res.cid || null }, 201, request);
+    } catch (err) {
+      return jsonResponse({ error: err.message }, err.status || 502, request);
+    }
+  }
+
+  // ── POST /api/forum/posts ──
+  if (pathname === '/api/forum/posts' && request.method === 'POST') {
+    if (!hasSpaceScope(session, FORUM_SPACE_TYPE)) {
+      return jsonResponse({ error: 'Forum Space permissions required', needsReauth: true }, 403, request);
+    }
+    const body = await request.json().catch(() => null);
+    const topicUri = String(body?.topicUri || '').trim();
+    const text = typeof body?.body === 'string' ? body.body.trim() : '';
+    const quoteUri = body?.quoteUri ? String(body.quoteUri).trim() : undefined;
+    if (!topicUri || !text || text.length > 40000) {
+      return jsonResponse({ error: 'Valid topicUri and body (1–40000) required' }, 400, request);
+    }
+    const topic = await env.DB.prepare('SELECT * FROM forum_topics WHERE uri = ? AND space_uri = ? AND deleted = 0')
+      .bind(topicUri, fSpace).first();
+    if (!topic) return jsonResponse({ error: 'Topic not found' }, 404, request);
+    const board = await env.DB.prepare('SELECT * FROM forum_boards WHERE slug = ?').bind(topic.board_slug).first();
+    if ((topic.locked === 1 || board?.locked === 1) && !isAdmin) {
+      return jsonResponse({ error: 'This topic is locked.' }, 403, request);
+    }
+    if (quoteUri && !parseSpaceRecordUri(quoteUri)) {
+      return jsonResponse({ error: 'Invalid quoteUri' }, 400, request);
+    }
+
+    const nowIso = new Date().toISOString();
+    const record = {
+      $type: COLLECTIONS.FORUM_POST,
+      topicUri,
+      boardSlug: topic.board_slug,
+      body: text,
+      createdAt: nowIso,
+      ...(quoteUri ? { quoteUri } : {}),
+    };
+    try {
+      const res = await spaceCreateRecord(dpop, session.pds, {
+        space: fSpace,
+        repo: session.did,
+        collection: COLLECTIONS.FORUM_POST,
+        record,
+      });
+      const rkey = await resolveRecordRkey(res, 'pst');
+      await projectRecordToDb(env, fSpace, session.did, session.handle, COLLECTIONS.FORUM_POST, rkey, record);
+      const uri = makeSpaceRecordUri(fSpace, session.did, COLLECTIONS.FORUM_POST, rkey);
+      return jsonResponse({ uri, rkey, cid: res.cid || null }, 201, request);
+    } catch (err) {
+      return jsonResponse({ error: err.message }, err.status || 502, request);
+    }
+  }
+
+  // ── PUT/DELETE /api/forum/posts/:authorDid/:rkey ──
+  const postItemMatch = pathname.match(/^\/api\/forum\/posts\/([^/]+)\/([^/]+)$/);
+  if (postItemMatch) {
+    const authorDid = decodeURIComponent(postItemMatch[1]);
+    const rkey = decodeURIComponent(postItemMatch[2]);
+    if (!isValidDid(authorDid) || !rkey || rkey === '.' || rkey === '..') {
+      return jsonResponse({ error: 'Invalid post identifier' }, 400, request);
+    }
+    const postUri = makeSpaceRecordUri(fSpace, authorDid, COLLECTIONS.FORUM_POST, rkey);
+    const existing = await env.DB.prepare('SELECT * FROM forum_posts WHERE uri = ? AND deleted = 0').bind(postUri).first();
+    if (!existing) return jsonResponse({ error: 'Post not found' }, 404, request);
+    if (existing.author_did !== session.did) return jsonResponse({ error: 'Only the author can modify this post' }, 403, request);
+
+    if (request.method === 'PUT') {
+      const body = await request.json().catch(() => null);
+      const text = typeof body?.body === 'string' ? body.body.trim() : '';
+      if (!text || text.length > 40000) return jsonResponse({ error: 'Valid body (1–40000) required' }, 400, request);
+      const nowIso = new Date().toISOString();
+      const record = {
+        $type: COLLECTIONS.FORUM_POST,
+        topicUri: existing.topic_uri,
+        boardSlug: existing.board_slug,
+        body: text,
+        createdAt: existing.created_at,
+        updatedAt: nowIso,
+        ...(existing.quote_uri ? { quoteUri: existing.quote_uri } : {}),
+      };
+      try {
+        await spacePutRecord(dpop, session.pds, {
+          space: fSpace,
+          repo: session.did,
+          collection: COLLECTIONS.FORUM_POST,
+          rkey,
+          record,
+        });
+        await projectRecordToDb(env, fSpace, session.did, session.handle, COLLECTIONS.FORUM_POST, rkey, record);
+        return jsonResponse({ ok: true, uri: postUri }, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message }, err.status || 502, request);
+      }
+    }
+
+    if (request.method === 'DELETE') {
+      try {
+        await spaceDeleteRecord(dpop, session.pds, {
+          space: fSpace,
+          repo: session.did,
+          collection: COLLECTIONS.FORUM_POST,
+          rkey,
+        });
+        await deleteProjectedRecord(env, fSpace, session.did, COLLECTIONS.FORUM_POST, rkey);
+        return jsonResponse({ deleted: true }, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message }, err.status || 502, request);
+      }
+    }
+  }
+
+  // ── GET /api/forum/members ──
+  if (pathname === '/api/forum/members' && request.method === 'GET') {
+    const members = (await env.DB.prepare(
+      `SELECT
+         sm.did,
+         COALESCE(NULLIF(sm.handle, ''), fp.handle, sm.did) AS handle,
+         sm.role,
+         sm.can_write,
+         sm.pds_sync_pending,
+         sm.updated_at,
+         fp.display_name,
+         fp.title,
+         fp.location,
+         COALESCE(fp.post_count, 0) AS post_count,
+         COALESCE(fp.joined_at, sm.updated_at) AS joined_at
+       FROM space_members sm
+       LEFT JOIN forum_profiles fp ON fp.did = sm.did
+       WHERE sm.space_uri = ? AND sm.can_read = 1
+       ORDER BY
+         CASE sm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END ASC,
+         post_count DESC,
+         handle ASC`,
+    ).bind(fSpace).all()).results || [];
+
+    return jsonResponse({ members }, 200, request);
+  }
+
+  // ── GET/PUT /api/forum/profile ──
+  if (pathname === '/api/forum/profile') {
+    if (request.method === 'GET') {
+      const profile = await env.DB.prepare('SELECT * FROM forum_profiles WHERE did = ?').bind(session.did).first();
+      return jsonResponse({
+        did: session.did,
+        handle: session.handle,
+        role,
+        displayName: profile?.display_name || '',
+        title: profile?.title || '',
+        signature: profile?.signature || '',
+        location: profile?.location || '',
+        postCount: Number(profile?.post_count || 0),
+        joinedAt: profile?.joined_at || new Date().toISOString(),
+      }, 200, request);
+    }
+
+    if (request.method === 'PUT') {
+      if (!hasSpaceScope(session, FORUM_SPACE_TYPE)) {
+        return jsonResponse({ error: 'Forum Space permissions required', needsReauth: true }, 403, request);
+      }
+      const body = await request.json().catch(() => null);
+      const displayName = String(body?.displayName || '').trim().slice(0, 80);
+      const title = String(body?.title || '').trim().slice(0, 80);
+      const signature = String(body?.signature || '').trim().slice(0, 1000);
+      const location = String(body?.location || '').trim().slice(0, 80);
+      const nowIso = new Date().toISOString();
+      const record = {
+        $type: COLLECTIONS.FORUM_PROFILE,
+        displayName,
+        title,
+        signature,
+        location,
+        updatedAt: nowIso,
+      };
+      try {
+        await spacePutRecord(dpop, session.pds, {
+          space: fSpace,
+          repo: session.did,
+          collection: COLLECTIONS.FORUM_PROFILE,
+          rkey: 'self',
+          record,
+        });
+        await projectRecordToDb(env, fSpace, session.did, session.handle, COLLECTIONS.FORUM_PROFILE, 'self', record);
+        return jsonResponse({ ok: true, displayName, title, signature, location }, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message }, err.status || 502, request);
+      }
+    }
+  }
+
+  // ── GET /api/forum/search?q=... ──
+  if (pathname === '/api/forum/search' && request.method === 'GET') {
+    const raw = String(url.searchParams.get('q') || '').trim();
+    if (raw.length < 2 || raw.length > 100) {
+      return jsonResponse({ error: 'Search query must be 2–100 characters' }, 400, request);
+    }
+    const pattern = `%${escapeLike(raw)}%`;
+    const tVis = isAdmin ? 'deleted = 0' : 'deleted = 0 AND hidden = 0';
+    const postVis = isAdmin
+      ? 'p.deleted = 0 AND t.deleted = 0'
+      : 'p.deleted = 0 AND p.hidden = 0 AND t.deleted = 0 AND t.hidden = 0';
+
+    const topicHits = (await env.DB.prepare(
+      `SELECT uri, board_slug, author_did, author_handle, rkey, title, body, created_at
+       FROM forum_topics
+       WHERE space_uri = ? AND ${tVis} AND (title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\')
+       ORDER BY last_post_at DESC LIMIT 25`,
+    ).bind(fSpace, pattern, pattern).all()).results || [];
+
+    const postHits = (await env.DB.prepare(
+      `SELECT p.uri, p.topic_uri, p.board_slug, p.author_did, p.author_handle, p.body, p.created_at, t.title AS topic_title
+       FROM forum_posts p
+       INNER JOIN forum_topics t ON t.uri = p.topic_uri
+       WHERE p.space_uri = ? AND ${postVis} AND (p.body LIKE ? ESCAPE '\\')
+       ORDER BY p.created_at DESC LIMIT 25`,
+    ).bind(fSpace, pattern).all()).results || [];
+
+    return jsonResponse({ query: raw, topics: topicHits, posts: postHits }, 200, request);
+  }
+
+  // ── Moderation & Admin Routes (Owner + Delegated Admins) ──
+
+  if (pathname === '/api/forum/admin/boards' && request.method === 'POST') {
+    if (!isAdmin) return jsonResponse({ error: 'Admin access required' }, 403, request);
+    const body = await request.json().catch(() => null);
+    const slug = String(body?.slug || '').trim().toLowerCase();
+    const category = String(body?.category || 'GENERAL').trim().slice(0, 80);
+    const title = String(body?.title || '').trim().slice(0, 120);
+    const description = String(body?.description || '').trim().slice(0, 400);
+    const sortOrder = Number.isFinite(Number(body?.sortOrder)) ? Math.max(0, Math.floor(Number(body.sortOrder))) : 50;
+    const locked = Boolean(body?.locked);
+    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(slug) || !title) {
+      return jsonResponse({ error: 'Valid slug (a-z, 0-9, -) and title required' }, 400, request);
+    }
+    const existing = await env.DB.prepare('SELECT slug FROM forum_boards WHERE slug = ?').bind(slug).first();
+    if (existing) return jsonResponse({ error: 'A board with that slug already exists' }, 409, request);
+
+    const nowIso = new Date().toISOString();
+    const record = {
+      $type: COLLECTIONS.FORUM_BOARD,
+      slug,
+      category,
+      title,
+      description,
+      sortOrder,
+      locked,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    if (hasSpaceScope(session, FORUM_SPACE_TYPE)) {
+      await spacePutRecord(dpop, session.pds, {
+        space: fSpace,
+        repo: session.did,
+        collection: COLLECTIONS.FORUM_BOARD,
+        rkey: slug,
+        record,
+      });
+    }
+    await projectRecordToDb(env, fSpace, session.did, session.handle, COLLECTIONS.FORUM_BOARD, slug, record);
+    return jsonResponse({ ok: true, slug }, 201, request);
+  }
+
+  const boardAdminMatch = pathname.match(/^\/api\/forum\/admin\/boards\/([a-z0-9-]+)$/);
+  if (boardAdminMatch) {
+    if (!isAdmin) return jsonResponse({ error: 'Admin access required' }, 403, request);
+    const slug = boardAdminMatch[1];
+    const existing = await env.DB.prepare('SELECT * FROM forum_boards WHERE slug = ? AND space_uri = ?').bind(slug, fSpace).first();
+    if (!existing) return jsonResponse({ error: 'Board not found' }, 404, request);
+
+    if (request.method === 'PUT') {
+      const body = await request.json().catch(() => null);
+      const category = body?.category !== undefined ? String(body.category).trim().slice(0, 80) : existing.category;
+      const title = body?.title !== undefined ? String(body.title).trim().slice(0, 120) : existing.title;
+      const description = body?.description !== undefined ? String(body.description).trim().slice(0, 400) : existing.description;
+      const sortOrder = body?.sortOrder !== undefined ? Math.max(0, Math.floor(Number(body.sortOrder) || 0)) : existing.sort_order;
+      const locked = body?.locked !== undefined ? Boolean(body.locked) : Boolean(existing.locked);
+      if (!title) return jsonResponse({ error: 'Board title cannot be empty' }, 400, request);
+      const nowIso = new Date().toISOString();
+      const record = {
+        $type: COLLECTIONS.FORUM_BOARD,
+        slug,
+        category,
+        title,
+        description,
+        sortOrder,
+        locked,
+        createdAt: existing.created_at,
+        updatedAt: nowIso,
+      };
+      if (hasSpaceScope(session, FORUM_SPACE_TYPE) && existing.author_did === session.did) {
+        await spacePutRecord(dpop, session.pds, {
+          space: fSpace,
+          repo: session.did,
+          collection: COLLECTIONS.FORUM_BOARD,
+          rkey: slug,
+          record,
+        });
+      }
+      await env.DB.prepare(
+        `UPDATE forum_boards SET category = ?, title = ?, description = ?, sort_order = ?, locked = ?, updated_at = ?
+         WHERE slug = ?`,
+      ).bind(category, title, description, sortOrder, locked ? 1 : 0, nowIso, slug).run();
+      return jsonResponse({ ok: true, slug }, 200, request);
+    }
+
+    if (request.method === 'DELETE') {
+      const activeCount = await env.DB.prepare(
+        'SELECT COUNT(*) AS cnt FROM forum_topics WHERE board_slug = ? AND deleted = 0',
+      ).bind(slug).first();
+      if (Number(activeCount?.cnt || 0) > 0 && url.searchParams.get('force') !== '1') {
+        return jsonResponse({ error: 'Board contains topics. Move/delete topics or pass ?force=1.' }, 409, request);
+      }
+      if (hasSpaceScope(session, FORUM_SPACE_TYPE) && existing.author_did === session.did) {
+        try {
+          await spaceDeleteRecord(dpop, session.pds, {
+            space: fSpace,
+            repo: session.did,
+            collection: COLLECTIONS.FORUM_BOARD,
+            rkey: slug,
+          });
+        } catch { /* ignore if absent on PDS */ }
+      }
+      await env.DB.prepare('DELETE FROM forum_boards WHERE slug = ?').bind(slug).run();
+      return jsonResponse({ deleted: true }, 200, request);
+    }
+  }
+
+  if (pathname === '/api/forum/mod/action' && request.method === 'POST') {
+    if (!isAdmin) return jsonResponse({ error: 'Admin access required' }, 403, request);
+    const body = await request.json().catch(() => null);
+    const action = String(body?.action || '').trim();
+    const targetUri = String(body?.targetUri || '').trim();
+    const targetBoardSlug = body?.targetBoardSlug ? String(body.targetBoardSlug).trim().toLowerCase() : undefined;
+    const reason = body?.reason ? String(body.reason).trim().slice(0, 400) : undefined;
+    const validActions = new Set(['pin', 'unpin', 'announce', 'unannounce', 'lock', 'unlock', 'move', 'hide', 'unhide']);
+    if (!validActions.has(action) || !parseSpaceRecordUri(targetUri)) {
+      return jsonResponse({ error: 'Valid moderation action and targetUri required' }, 400, request);
+    }
+    if (action === 'move') {
+      if (!targetBoardSlug) return jsonResponse({ error: 'targetBoardSlug required for move' }, 400, request);
+      const targetBoard = await env.DB.prepare('SELECT slug FROM forum_boards WHERE slug = ?').bind(targetBoardSlug).first();
+      if (!targetBoard) return jsonResponse({ error: 'Target board not found' }, 404, request);
+    }
+
+    const nowIso = new Date().toISOString();
+    const record = {
+      $type: COLLECTIONS.FORUM_MOD_ACTION,
+      action,
+      targetUri,
+      createdAt: nowIso,
+      ...(targetBoardSlug ? { targetBoardSlug } : {}),
+      ...(reason ? { reason } : {}),
+    };
+
+    let modRkey = `mod-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 6)}`;
+    if (hasSpaceScope(session, FORUM_SPACE_TYPE)) {
+      const res = await spaceCreateRecord(dpop, session.pds, {
+        space: fSpace,
+        repo: session.did,
+        collection: COLLECTIONS.FORUM_MOD_ACTION,
+        record,
+      });
+      modRkey = await resolveRecordRkey(res, 'mod');
+      if (action === 'hide') {
+        const lbl = { $type: COLLECTIONS.LABEL, uri: targetUri, val: '!takedown', cts: nowIso };
+        const tdRes = await spaceCreateRecord(dpop, session.pds, {
+          space: fSpace,
+          repo: session.did,
+          collection: COLLECTIONS.LABEL,
+          record: lbl,
+        });
+        const tdRkey = await resolveRecordRkey(tdRes, 'td');
+        await projectRecordToDb(env, fSpace, session.did, session.handle, COLLECTIONS.LABEL, tdRkey, lbl);
+      } else if (action === 'unhide') {
+        const labels = (await env.DB.prepare(
+          "SELECT uri, author_did FROM space_labels WHERE space_uri = ? AND target_uri = ? AND val = '!takedown'",
+        ).bind(fSpace, targetUri).all()).results || [];
+        for (const l of labels) {
+          const parsed = parseSpaceRecordUri(l.uri);
+          if (parsed && l.author_did === session.did) {
+            try {
+              await spaceDeleteRecord(dpop, session.pds, {
+                space: fSpace,
+                repo: session.did,
+                collection: COLLECTIONS.LABEL,
+                rkey: parsed.rkey,
+              });
+            } catch { /* proceed */ }
+          }
+          await env.DB.prepare('DELETE FROM space_labels WHERE uri = ?').bind(l.uri).run();
+        }
+      }
+    }
+
+    await projectRecordToDb(env, fSpace, session.did, session.handle, COLLECTIONS.FORUM_MOD_ACTION, modRkey, record);
+    await applyModActionEffect(env, record);
+    return jsonResponse({ ok: true, action, targetUri }, 200, request);
+  }
+
+  if (pathname === '/api/forum/mod/log' && request.method === 'GET') {
+    if (!isAdmin) return jsonResponse({ error: 'Admin access required' }, 403, request);
+    const logs = (await env.DB.prepare(
+      'SELECT * FROM forum_mod_actions WHERE space_uri = ? ORDER BY created_at DESC LIMIT 100',
+    ).bind(fSpace).all()).results || [];
+    return jsonResponse({ logs }, 200, request);
+  }
+
+  // ── Member management (/api/forum/admin/members) ──
+  if (pathname === '/api/forum/admin/members') {
+    if (!isAdmin) return jsonResponse({ error: 'Admin access required' }, 403, request);
+
+    if (request.method === 'POST') {
+      const body = await request.json().catch(() => null);
+      let targetDid = typeof body?.did === 'string' ? body.did.trim() : '';
+      let targetHandle = typeof body?.handle === 'string' ? body.handle.trim().toLowerCase() : null;
+      if (!targetDid && targetHandle) {
+        try {
+          const resolved = await resolveHandleOrDid(targetHandle);
+          targetDid = resolved.did;
+          targetHandle = resolved.handle;
+        } catch (err) {
+          return jsonResponse({ error: err.message }, 400, request);
+        }
+      } else if (isValidDid(targetDid) && !targetHandle) {
+        try {
+          targetHandle = (await resolveDid(targetDid)).handle;
+        } catch {
+          targetHandle = targetDid;
+        }
+      }
+      if (!isValidDid(targetDid)) return jsonResponse({ error: 'Valid DID or handle required' }, 400, request);
+
+      // Admin endpoint NEVER promotes roles to owner or admin.
+      const existing = await env.DB.prepare('SELECT role FROM space_members WHERE space_uri = ? AND did = ?')
+        .bind(fSpace, targetDid).first();
+      const nextRole = targetDid === authorityDid
+        ? 'owner'
+        : (existing?.role === 'admin' ? 'admin' : 'member');
+
+      let pdsSynced = false;
+      if (isOwner && hasSpaceScope(session, FORUM_SPACE_TYPE, { manage: true })) {
+        await putMembers(dpop, session.pds, {
+          space: fSpace,
+          members: [{ did: targetDid, read: true, write: true }],
+        });
+        pdsSynced = true;
+      }
+
+      const nowIso = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO space_members (space_uri, did, handle, can_read, can_write, role, granted_by, pds_sync_pending, updated_at)
+         VALUES (?, ?, ?, 1, 1, ?, ?, ?, ?)
+         ON CONFLICT(space_uri, did) DO UPDATE SET
+           handle = COALESCE(excluded.handle, space_members.handle),
+           can_read = 1,
+           can_write = 1,
+           role = excluded.role,
+           pds_sync_pending = excluded.pds_sync_pending,
+           updated_at = excluded.updated_at`,
+      ).bind(fSpace, targetDid, targetHandle || targetDid, nextRole, session.did, pdsSynced ? 0 : 1, nowIso).run();
+      await ensureProfileRow(env, fSpace, targetDid, targetHandle || targetDid);
+
+      return jsonResponse({ ok: true, did: targetDid, handle: targetHandle || targetDid, role: nextRole, pdsSynced }, 201, request);
+    }
+
+    if (request.method === 'DELETE') {
+      const body = await request.json().catch(() => null);
+      const targetDid = String(body?.did || '').trim();
+      if (!isValidDid(targetDid)) return jsonResponse({ error: 'Valid DID required' }, 400, request);
+      if (targetDid === authorityDid) return jsonResponse({ error: 'Cannot remove the space owner.' }, 403, request);
+
+      const existing = await env.DB.prepare('SELECT role FROM space_members WHERE space_uri = ? AND did = ?')
+        .bind(fSpace, targetDid).first();
+      if (!existing) return jsonResponse({ error: 'Member not found' }, 404, request);
+
+      // STRICT HIERARCHY: Delegated Admin CANNOT remove another Admin or Owner!
+      if (!isOwner && (existing.role === 'admin' || existing.role === 'owner')) {
+        return jsonResponse({ error: 'Only the space owner can remove an administrator.' }, 403, request);
+      }
+
+      let pdsSynced = false;
+      if (isOwner && hasSpaceScope(session, FORUM_SPACE_TYPE, { manage: true })) {
+        await removeMembers(dpop, session.pds, { space: fSpace, dids: [targetDid] });
+        await removeWriter(dpop, session.pds, { space: fSpace, repo: targetDid });
+        pdsSynced = true;
+      }
+
+      const nowIso = new Date().toISOString();
+      await env.DB.prepare(
+        `UPDATE space_members
+         SET can_read = 0, can_write = 0, role = 'removed', granted_by = ?, pds_sync_pending = ?, updated_at = ?
+         WHERE space_uri = ? AND did = ?`,
+      ).bind(session.did, pdsSynced ? 0 : 1, nowIso, fSpace, targetDid).run();
+
+      return jsonResponse({ ok: true, did: targetDid, pdsSynced }, 200, request);
+    }
+  }
+
+  // ── Owner-ONLY Admin Promotion / Demotion (/api/forum/owner/admins) ──
+  if (pathname === '/api/forum/owner/admins') {
+    if (!isOwner) {
+      return jsonResponse({ error: 'Owner access required. Delegated administrators cannot manage admin roles.' }, 403, request);
+    }
+
+    if (request.method === 'POST') {
+      const body = await request.json().catch(() => null);
+      let targetDid = typeof body?.did === 'string' ? body.did.trim() : '';
+      let targetHandle = typeof body?.handle === 'string' ? body.handle.trim().toLowerCase() : null;
+      if (!targetDid && targetHandle) {
+        try {
+          const resolved = await resolveHandleOrDid(targetHandle);
+          targetDid = resolved.did;
+          targetHandle = resolved.handle;
+        } catch (err) {
+          return jsonResponse({ error: err.message }, 400, request);
+        }
+      } else if (isValidDid(targetDid) && !targetHandle) {
+        try {
+          targetHandle = (await resolveDid(targetDid)).handle;
+        } catch {
+          targetHandle = targetDid;
+        }
+      }
+      if (!isValidDid(targetDid)) return jsonResponse({ error: 'Valid DID or handle required' }, 400, request);
+      if (targetDid === authorityDid) return jsonResponse({ error: 'Owner already holds full control.' }, 400, request);
+
+      let pdsSynced = false;
+      const nowIso = new Date().toISOString();
+      if (hasSpaceScope(session, FORUM_SPACE_TYPE, { manage: true })) {
+        await putMembers(dpop, session.pds, {
+          space: fSpace,
+          members: [{ did: targetDid, read: true, write: true }],
+        });
+        pdsSynced = true;
+      }
+      if (hasSpaceScope(session, FORUM_SPACE_TYPE)) {
+        const roleRecord = {
+          $type: COLLECTIONS.FORUM_ROLE,
+          did: targetDid,
+          role: 'admin',
+          grantedBy: session.did,
+          createdAt: nowIso,
+        };
+        await spacePutRecord(dpop, session.pds, {
+          space: fSpace,
+          repo: session.did,
+          collection: COLLECTIONS.FORUM_ROLE,
+          rkey: targetDid,
+          record: roleRecord,
+        });
+      }
+
+      await env.DB.prepare(
+        `INSERT INTO space_members (space_uri, did, handle, can_read, can_write, role, granted_by, pds_sync_pending, updated_at)
+         VALUES (?, ?, ?, 1, 1, 'admin', ?, ?, ?)
+         ON CONFLICT(space_uri, did) DO UPDATE SET
+           handle = COALESCE(excluded.handle, space_members.handle),
+           can_read = 1,
+           can_write = 1,
+           role = 'admin',
+           granted_by = excluded.granted_by,
+           pds_sync_pending = excluded.pds_sync_pending,
+           updated_at = excluded.updated_at`,
+      ).bind(fSpace, targetDid, targetHandle || targetDid, session.did, pdsSynced ? 0 : 1, nowIso).run();
+      await ensureProfileRow(env, fSpace, targetDid, targetHandle || targetDid);
+
+      return jsonResponse({ ok: true, did: targetDid, handle: targetHandle || targetDid, role: 'admin', pdsSynced }, 200, request);
+    }
+
+    if (request.method === 'DELETE') {
+      const body = await request.json().catch(() => null);
+      const targetDid = String(body?.did || '').trim();
+      if (!isValidDid(targetDid) || targetDid === authorityDid) {
+        return jsonResponse({ error: 'Valid non-owner admin DID required' }, 400, request);
+      }
+      const existing = await env.DB.prepare('SELECT role FROM space_members WHERE space_uri = ? AND did = ?')
+        .bind(fSpace, targetDid).first();
+      if (!existing || existing.role !== 'admin') {
+        return jsonResponse({ error: 'Member is not currently an admin' }, 404, request);
+      }
+
+      const nowIso = new Date().toISOString();
+      if (hasSpaceScope(session, FORUM_SPACE_TYPE)) {
+        try {
+          await spacePutRecord(dpop, session.pds, {
+            space: fSpace,
+            repo: session.did,
+            collection: COLLECTIONS.FORUM_ROLE,
+            rkey: targetDid,
+            record: {
+              $type: COLLECTIONS.FORUM_ROLE,
+              did: targetDid,
+              role: 'member',
+              grantedBy: session.did,
+              createdAt: nowIso,
+            },
+          });
+        } catch { /* ignore if absent */ }
+      }
+      await env.DB.prepare(
+        "UPDATE space_members SET role = 'member', granted_by = ?, updated_at = ? WHERE space_uri = ? AND did = ?",
+      ).bind(session.did, nowIso, fSpace, targetDid).run();
+
+      return jsonResponse({ ok: true, did: targetDid, role: 'member' }, 200, request);
+    }
+  }
+
+  return jsonResponse({ error: 'Forum endpoint not found' }, 404, request);
+}

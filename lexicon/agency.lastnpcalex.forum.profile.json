@@ -1,0 +1,37 @@
+{
+  "lexicon": 1,
+  "id": "agency.lastnpcalex.forum.profile",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "Member profile, rank title, location, and classic forum signature.",
+      "key": "literal:self",
+      "record": {
+        "type": "object",
+        "required": ["updatedAt"],
+        "properties": {
+          "displayName": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "location": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    }
+  }
+}

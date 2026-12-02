@@ -1,0 +1,33 @@
+{
+  "lexicon": 1,
+  "id": "agency.lastnpcalex.forum.role",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "Role assignment inside the private forum Space. Only role records written by the Space authority DID are honored.",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": ["did", "role", "grantedBy", "createdAt"],
+        "properties": {
+          "did": {
+            "type": "string",
+            "format": "did"
+          },
+          "role": {
+            "type": "string",
+            "enum": ["admin", "member"]
+          },
+          "grantedBy": {
+            "type": "string",
+            "format": "did"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    }
+  }
+}

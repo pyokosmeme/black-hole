@@ -1,0 +1,133 @@
+/**
+ * Safe classic BBCode + inline Markdown formatter for the private forum.
+ * Escapes all HTML before tokenization; only allows http(s) links.
+ */
+
+export function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function sanitizeHttpUrl(raw) {
+  const decoded = String(raw || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&#39;/g, "'")
+    .replace(/&quot;/g, '"')
+    .trim();
+  if (!/^https?:\/\/[^\s<>"']+$/i.test(decoded)) return null;
+  try {
+    const parsed = new URL(decoded);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return escapeHtml(parsed.toString());
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Render classic BBCode ([b], [i], [u], [s], [quote], [code], [url], [spoiler], [list], [hr])
+ * and light Markdown (**bold**, *italic*, `code`) into sanitized HTML.
+ */
+export function renderForumMarkup(rawInput) {
+  if (!rawInput) return '';
+  const codeBlocks = [];
+  let text = String(rawInput).replace(/\r\n/g, '\n');
+
+  // 1. Extract [code]...[/code] and fenced ```...``` blocks BEFORE escaping/formatting inside them
+  text = text.replace(/\[code(?:=([^\]]{1,24}))?\]([\s\S]*?)\[\/code\]/gi, (_, lang, code) => {
+    const idx = codeBlocks.length;
+    const safeLang = lang ? `<div class="forum-code-lang">${escapeHtml(lang.trim())}</div>` : '';
+    codeBlocks.push(`<div class="forum-code-wrap">${safeLang}<pre class="forum-code"><code>${escapeHtml(code.replace(/^\n+|\n+$/g, ''))}</code></pre></div>`);
+    return `\u0000CODEBLOCK_${idx}\u0000`;
+  });
+  text = text.replace(/```([a-z0-9_+-]{0,20})\n([\s\S]*?)```/gi, (_, lang, code) => {
+    const idx = codeBlocks.length;
+    const safeLang = lang ? `<div class="forum-code-lang">${escapeHtml(lang.trim())}</div>` : '';
+    codeBlocks.push(`<div class="forum-code-wrap">${safeLang}<pre class="forum-code"><code>${escapeHtml(code.replace(/\n$/, ''))}</code></pre></div>`);
+    return `\u0000CODEBLOCK_${idx}\u0000`;
+  });
+
+  // 2. Escape all remaining HTML
+  let html = escapeHtml(text);
+
+  // 3. Inline `code` spans (protected from other formatting)
+  const inlineCodes = [];
+  html = html.replace(/`([^`\n]+)`/g, (_, code) => {
+    const idx = inlineCodes.length;
+    inlineCodes.push(`<code class="forum-inline-code">${code}</code>`);
+    return `\u0000INLINECODE_${idx}\u0000`;
+  });
+
+  // 4. Nested [quote] / [quote=author] blocks (bounded 5 passes for nested quotes)
+  for (let pass = 0; pass < 5; pass++) {
+    const next = html
+      .replace(/\[quote=([^\]]{1,80})\]([\s\S]*?)\[\/quote\]/gi, (_, who, inner) =>
+        `<blockquote class="forum-quote"><cite class="forum-quote-author">${who.replace(/^&quot;|&quot;$/g, '').trim()} wrote:</cite><div class="forum-quote-body">${inner.trim()}</div></blockquote>`,
+      )
+      .replace(/\[quote\]([\s\S]*?)\[\/quote\]/gi, (_, inner) =>
+        `<blockquote class="forum-quote"><div class="forum-quote-body">${inner.trim()}</div></blockquote>`,
+      );
+    if (next === html) break;
+    html = next;
+  }
+
+  // 5. [spoiler] blocks
+  html = html.replace(/\[spoiler(?:=([^\]]{1,60}))?\]([\s\S]*?)\[\/spoiler\]/gi, (_, label, inner) => {
+    const title = label ? label.trim() : 'Spoiler — click to reveal';
+    return `<details class="forum-spoiler"><summary>${title}</summary><div class="forum-spoiler-body">${inner.trim()}</div></details>`;
+  });
+
+  // 6. [list] blocks
+  html = html.replace(/\[list\]([\s\S]*?)\[\/list\]/gi, (_, inner) => {
+    const items = inner
+      .split(/\[\*\]/i)
+      .map(s => s.trim())
+      .filter(Boolean)
+      .map(s => `<li>${s}</li>`)
+      .join('');
+    return items ? `<ul class="forum-list">${items}</ul>` : '';
+  });
+
+  // 7. [hr]
+  html = html.replace(/\[hr\]/gi, '<hr class="forum-hr">');
+
+  // 8. [url=...]label[/url] and [url]...[/url]
+  html = html.replace(/\[url=([^\]]+)\]([\s\S]*?)\[\/url\]/gi, (_, rawUrl, label) => {
+    const safe = sanitizeHttpUrl(rawUrl);
+    if (!safe) return label;
+    return `<a class="forum-ext-link" href="${safe}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+  });
+  html = html.replace(/\[url\]([\s\S]*?)\[\/url\]/gi, (_, rawUrl) => {
+    const safe = sanitizeHttpUrl(rawUrl);
+    if (!safe) return rawUrl;
+    return `<a class="forum-ext-link" href="${safe}" target="_blank" rel="noopener noreferrer">${safe}</a>`;
+  });
+
+  // 9. Basic BBCode & Markdown inline styles
+  html = html
+    .replace(/\[b\]([\s\S]*?)\[\/b\]/gi, '<strong>$1</strong>')
+    .replace(/\[i\]([\s\S]*?)\[\/i\]/gi, '<em>$1</em>')
+    .replace(/\[u\]([\s\S]*?)\[\/u\]/gi, '<span class="forum-underline">$1</span>')
+    .replace(/\[s\]([\s\S]*?)\[\/s\]/gi, '<del>$1</del>')
+    .replace(/\*\*([^\n*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[\s(>])\*([^*\n]+)\*(?=[\s.,!?)<]|$)/g, '$1<em>$2</em>');
+
+  // 10. Line breaks -> paragraphs outside block tags
+  html = html
+    .replace(/\n{2,}/g, '</p><p>')
+    .replace(/\n/g, '<br>');
+  html = `<p>${html}</p>`
+    .replace(/<p>\s*<\/p>/g, '')
+    .replace(/<p>(\s*(?:<blockquote|<div class="forum-code-wrap"|<details class="forum-spoiler"|<ul class="forum-list"|<hr))/gi, '$1')
+    .replace(/(<\/blockquote>|<\/div>|<\/details>|<\/ul>|<hr class="forum-hr">)\s*<\/p>/gi, '$1');
+
+  // 11. Restore protected inline code & code blocks
+  html = html.replace(/\u0000INLINECODE_(\d+)\u0000/g, (_, idx) => inlineCodes[Number(idx)] || '');
+  html = html.replace(/\u0000CODEBLOCK_(\d+)\u0000/g, (_, idx) => codeBlocks[Number(idx)] || '');
+
+  return html;
+}

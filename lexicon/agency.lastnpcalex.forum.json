@@ -1,0 +1,21 @@
+{
+  "lexicon": 1,
+  "id": "agency.lastnpcalex.forum",
+  "defs": {
+    "main": {
+      "type": "space",
+      "description": "Invite-only private classic bulletin board Space anchored on lastnpcalex.agency.",
+      "key": "literal:main",
+      "title": "lastnpcalex.agency Private Forum",
+      "collections": [
+        "agency.lastnpcalex.forum.board",
+        "agency.lastnpcalex.forum.topic",
+        "agency.lastnpcalex.forum.post",
+        "agency.lastnpcalex.forum.profile",
+        "agency.lastnpcalex.forum.modAction",
+        "agency.lastnpcalex.forum.role",
+        "com.atproto.label.record"
+      ]
+    }
+  }
+}

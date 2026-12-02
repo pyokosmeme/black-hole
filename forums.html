@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>FORUMS // lastnpcalex.agency</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="theme-color" content="#07060d">
+  <link rel="icon" href="/img/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/img/favicon-16.png">
+  <!-- @signal-shell:styles -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Orbitron:wght@400;500;700;900&family=Share+Tech+Mono&family=Source+Serif+4:ital,opsz,wght@0,8..60,400..700;1,8..60,400..600&family=Space+Mono:ital,wght@0,400;0,700;1,400&family=VT323&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/acidburn.css">
+  <link rel="stylesheet" href="/css/signal-reader.css">
+  <!-- /signal-shell:styles -->
+  <link rel="stylesheet" href="/css/forums.css">
+</head>
+<body class="signal-hub forum-page" data-theme="space-light" data-low-motion="false" data-border="og-frame" data-field="braille" data-core="bh" data-motion="calm" data-ink="slop-loom">
+  <!-- @signal-shell:chrome -->
+  <a href="#main" class="skip-link">Skip to forum content</a>
+  <canvas id="braille-well-canvas" aria-hidden="true"></canvas>
+  <canvas id="space-bh-canvas" aria-hidden="true"></canvas>
+  <header class="header-bar signal-header" role="banner">
+    <div id="nav-menu"></div>
+    <div class="header-content-wrapper">
+      <a href="/" class="header-brand" id="header-brand">lastnpcalex.agency</a>
+      <span class="brand-slash" aria-hidden="true">/</span>
+      <a href="/forums.html" class="brand-sub brand-link" id="header-sub">forums</a>
+    </div>
+    <div class="header-actions">
+      <button type="button" class="pill-btn" id="btn-low-motion" aria-pressed="false" title="Switch to Low Motion (static isolines)">
+        <span class="btn-desktop-label">Low motion</span><span class="btn-mobile-label">Calm</span>
+      </button>
+      <button type="button" class="pill-btn" id="btn-theme" aria-pressed="true" title="Switch to Dark">
+        <span id="theme-label">Dark</span>
+      </button>
+      <button type="button" class="pill-btn landing-only-btn" id="btn-hide-ui" aria-pressed="false" title="Hide page content to view only the background">
+        <span class="btn-desktop-label">Hide UI</span><span class="btn-mobile-label">Hide</span>
+      </button>
+    </div>
+  </header>
+  <!-- /signal-shell:chrome -->
+
+  <main id="main" class="study-main forum-main" role="main">
+    <section id="forum-gate" class="vessel forum-gate-vessel" aria-labelledby="forum-gate-heading" hidden>
+      <div class="section-header forum-cat-header">
+        <h2 id="forum-gate-heading">// PRIVATE SPACE ACCESS</h2>
+        <div class="section-line"></div>
+      </div>
+      <h1 class="forum-gate-title">FORUMS // INVITE-ONLY TERMINAL</h1>
+      <p id="forum-gate-copy" class="forum-gate-copy">
+        This classic bulletin board lives inside a private ATProto Space. Sign in with an invited ATProto account to view boards and post threads.
+      </p>
+      <form id="forum-login-form" class="forum-gate-form">
+        <label class="sr-only" for="forum-handle-input">ATProto handle</label>
+        <input id="forum-handle-input" class="forum-input" type="text" placeholder="your.handle (e.g. alice.bsky.social)" autocomplete="username" required>
+        <button id="forum-login-btn" class="forum-btn forum-btn--primary" type="submit">Sign in with ATProto</button>
+      </form>
+      <p id="forum-gate-status" class="forum-gate-meta" role="status" aria-live="polite"></p>
+      <div id="forum-gate-actions" class="forum-gate-actions" hidden></div>
+    </section>
+
+    <div id="forum-shell" hidden>
+      <section class="vessel forum-subnav-vessel" aria-label="Forum controls">
+        <div class="forum-subnav-row">
+          <nav class="forum-tabs" aria-label="Forum sections">
+            <a class="forum-tab-btn" data-nav="index" href="/forums">Board Index</a>
+            <a class="forum-tab-btn" data-nav="members" href="/forums/members">Members</a>
+            <a class="forum-tab-btn" data-nav="search" href="/forums/search">Search</a>
+            <a class="forum-tab-btn" data-nav="profile" href="/forums/profile">Profile</a>
+            <a class="forum-tab-btn" data-nav="mod" href="/forums/mod" id="forum-tab-mod" hidden>Mod / Admin</a>
+          </nav>
+          <div class="forum-viewer-strip">
+            <span id="forum-viewer-handle"></span>
+            <span id="forum-viewer-badge" class="forum-role-badge"></span>
+            <button id="forum-logout-btn" class="forum-btn forum-btn--sm" type="button">Sign out</button>
+          </div>
+        </div>
+      </section>
+
+      <nav id="forum-breadcrumbs" class="forum-breadcrumbs" aria-label="Forum breadcrumbs"></nav>
+      <div id="forum-status" class="forum-status-banner" role="status" aria-live="polite" hidden></div>
+      <div id="forum-view"></div>
+    </div>
+  </main>
+
+  <!-- @signal-shell:show-ui -->
+  <button type="button" class="pill-btn show-ui-pill" id="btn-show-ui" hidden aria-label="Show page content">Show UI</button>
+  <!-- /signal-shell:show-ui -->
+
+  <!-- @signal-shell:scripts -->
+  <script src="/js/space-braille-bh.js"></script>
+  <script src="/js/signal-braille.js"></script>
+  <script src="/js/signal-page.js"></script>
+  <script src="/nav-menu.js"></script>
+  <!-- /signal-shell:scripts -->
+  <script type="module" src="/js/forums.js"></script>
+</body>
+</html>

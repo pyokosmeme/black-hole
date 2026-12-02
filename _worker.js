@@ -2,10 +2,24 @@ import { handleContentRequest } from './worker-content.js';
 import { getLabelerDidKey, handleLabelerRequest, LABELER_DID } from './labeler.js';
 import { PUBLIC_PREFIXES, refreshPublicIndex, patchPublicIndex } from './public-index.js';
 import { AUTH_SESSION_VERSION, oauthUrl, oauthFetch, oauthText, oauthJson, grantedScope } from './oauth-security.js';
+import {
+  COMMENTS_SPACE_TYPE,
+  FORUM_SPACE_TYPE,
+  commentsSpaceUri,
+  getAuthorityDid,
+  handleConfirmRegistration,
+  handleNotifySpaceUpdate,
+  syncSpaceIncremental,
+} from './space-protocol.js';
+import { handleCommentsRequest } from './worker-comments.js';
+import { handleForumRequest } from './worker-forums.js';
 
 // ── Shared helpers ──
 
 const CLIENT_ID = 'https://lastnpcalex.agency/client-metadata.json';
+const FORUM_HOST = 'forums.lastnpcalex.agency';
+const FORUM_ORIGIN = `https://${FORUM_HOST}`;
+const FORUM_CLIENT_ID = `${FORUM_ORIGIN}/oauth-client-metadata.json`;
 const SCOPE = 'atproto transition:generic';
 const IDENTITY_SCOPE = 'identity:*';
 const BSKY_PUBLIC = 'https://public.api.bsky.app';
@@ -20,15 +34,28 @@ const LABELER_SERVICE_TYPE = 'app.bsky.labeler.service';
 const LABELER_LIKE_URI = `at://${LABELER_DID}/${LABELER_SERVICE_TYPE}/self`;
 const LABELER_LIKE_MARKER_PREFIX = 'labeler:liked-player:';
 
+function isForumHost(request) {
+  try {
+    return new URL(request.url).hostname.toLowerCase() === FORUM_HOST;
+  } catch {
+    return false;
+  }
+}
+
+function clientIdForRequest(request) {
+  return isForumHost(request) ? FORUM_CLIENT_ID : CLIENT_ID;
+}
+
 function corsHeaders(request) {
-  const requestedOrigin = request.headers.get('Origin');
-  const requestOrigin = request.url ? new URL(request.url).origin : DEFAULT_ORIGIN;
-  const origin = !requestedOrigin || requestedOrigin === DEFAULT_ORIGIN || requestedOrigin === requestOrigin
+  const requestedOrigin = request?.headers?.get('Origin');
+  const requestOrigin = request?.url ? new URL(request.url).origin : DEFAULT_ORIGIN;
+  const allowedOrigin = requestOrigin === FORUM_ORIGIN ? FORUM_ORIGIN : DEFAULT_ORIGIN;
+  const origin = !requestedOrigin || requestedOrigin === allowedOrigin || requestedOrigin === requestOrigin
     ? (requestedOrigin || requestOrigin)
-    : DEFAULT_ORIGIN;
+    : allowedOrigin;
   return {
     'Access-Control-Allow-Origin': origin,
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Cookie',
     'Access-Control-Allow-Credentials': 'true',
     'Access-Control-Expose-Headers': 'Location',
@@ -39,7 +66,10 @@ function corsHeaders(request) {
 
 function sameOriginMutation(request) {
   const origin = request.headers.get('Origin');
-  return !origin || origin === DEFAULT_ORIGIN;
+  if (!origin) return true;
+  const requestOrigin = request.url ? new URL(request.url).origin : DEFAULT_ORIGIN;
+  if (requestOrigin === FORUM_ORIGIN) return origin === FORUM_ORIGIN;
+  return origin === DEFAULT_ORIGIN;
 }
 
 function safeReturnTo(value, request) {
@@ -198,6 +228,25 @@ async function handleLogin(request, env) {
     if (identityUpgrade && !adminDids.includes(did)) {
       return jsonResponse({ error: 'Only an administrator can authorize a labeler identity upgrade' }, 403, request);
     }
+    const authorityDid = getAuthorityDid(env);
+    const commentsScope = `space:${COMMENTS_SPACE_TYPE}?authority=${authorityDid}`;
+    const forumScope = `space:${FORUM_SPACE_TYPE}?authority=${authorityDid}`;
+    const requestedProfile = typeof body?.scopeProfile === 'string' ? body.scopeProfile : '';
+    let scope;
+    if (identityUpgrade) {
+      scope = `${SCOPE} ${IDENTITY_SCOPE}`;
+    } else if (requestedProfile === 'owner-manage') {
+      if (did !== authorityDid) {
+        return jsonResponse({ error: 'Only the space owner can authorize space management permissions.' }, 403, request);
+      }
+      scope = `${SCOPE} ${commentsScope}&manage=create&manage=update ${forumScope}&manage=create&manage=update`;
+    } else if (requestedProfile === 'forum' || isForumHost(request)) {
+      scope = `atproto ${forumScope}`;
+    } else {
+      scope = `${SCOPE} ${commentsScope}`;
+    }
+
+    const clientId = clientIdForRequest(request);
     const discovery = await discoverAuthServer(pds);
     const authServer = discovery.issuer;
     const { verifier, challenge } = await generatePkce();
@@ -220,10 +269,11 @@ async function handleLogin(request, env) {
     const stateData = {
       codeVerifier: verifier, privateKeyJwk, publicKeyJwk, authServer,
       tokenEndpoint: discovery.tokenEndpoint,
+      clientId,
       redirectUri: `${new URL(request.url).origin}/api/oauth/callback`,
       handle, did, pds, createdAt: Date.now(),
       returnTo: safeReturnTo(body?.returnTo, request),
-      scope: identityUpgrade ? `${SCOPE} ${IDENTITY_SCOPE}` : SCOPE,
+      scope,
       identityUpgrade,
     };
     await env.SESSIONS.put(`state:${state}`, JSON.stringify(stateData), { expirationTtl: 900 });
@@ -231,7 +281,7 @@ async function handleLogin(request, env) {
     // Pushed Authorization Request (PAR) — bsky.social requires it
     const parUrl = discovery.parEndpoint;
     const parBody = new URLSearchParams({
-      client_id: CLIENT_ID,
+      client_id: clientId,
       redirect_uri: stateData.redirectUri,
       response_type: 'code',
       scope: stateData.scope,
@@ -248,7 +298,7 @@ async function handleLogin(request, env) {
     const parData = JSON.parse(parText);
     if (typeof parData.request_uri !== 'string' || !parData.request_uri.startsWith('urn:ietf:params:oauth:request_uri:')) throw new Error('Invalid pushed authorization response');
     const authorizeUrl = new URL(discovery.authorizationEndpoint);
-    authorizeUrl.searchParams.set('client_id', CLIENT_ID);
+    authorizeUrl.searchParams.set('client_id', clientId);
     authorizeUrl.searchParams.set('request_uri', parData.request_uri);
     return jsonResponse({ redirect_url: authorizeUrl.toString() }, 200, request);
   } catch (e) {
@@ -291,10 +341,11 @@ async function handleCallback(request, env) {
   if (url.searchParams.get('iss') !== stateData.authServer) return jsonResponse({ error: 'OAuth issuer mismatch' }, 400, request);
   try {
     const { privateKey, publicKey } = await importKeyPair(stateData.privateKeyJwk, stateData.publicKeyJwk);
+    const clientId = stateData.clientId || clientIdForRequest(request);
     const tokenUrl = stateData.tokenEndpoint;
     const tokenBody = new URLSearchParams({
       grant_type: 'authorization_code', code, redirect_uri: stateData.redirectUri,
-      client_id: CLIENT_ID, code_verifier: stateData.codeVerifier,
+      client_id: clientId, code_verifier: stateData.codeVerifier,
       dpop_jkt: await jwkThumbprint(publicKey),
     });
     const { response: tokenRes, text: tokenText } = await oauthPost(privateKey, publicKey, tokenUrl, tokenBody);
@@ -309,6 +360,7 @@ async function handleCallback(request, env) {
       did: stateData.did, handle: stateData.handle, pds: stateData.pds,
       authServer: stateData.authServer,
       tokenEndpoint: tokenUrl,
+      clientId,
       authVersion: AUTH_SESSION_VERSION,
       privateKeyJwk: stateData.privateKeyJwk, publicKeyJwk: stateData.publicKeyJwk,
       scope,
@@ -373,7 +425,7 @@ async function refreshAccessToken(env, request, session) {
   const body = new URLSearchParams({
     grant_type: 'refresh_token',
     refresh_token: session.refreshToken,
-    client_id: CLIENT_ID,
+    client_id: session.clientId || clientIdForRequest(request),
   });
   let result;
   try { result = await oauthPost(privateKey, publicKey, tokenUrl, body); } catch { return null; }
@@ -781,12 +833,29 @@ export default {
     if (path === '/api/bsky/deleteRecord') return handleDeleteRecord(request, env);
     if (path === '/api/bsky/putRecord') return handlePutRecord(request, env);
 
-    // Self-hosted labeler service. Its DID document is PLC-hosted; this
-    // Worker serves only its XRPC distribution endpoints.
+    // ATProto Spaces sync webhooks + Labeler service distribution endpoints
+    if (path === '/xrpc/com.atproto.space.confirmRegistration') {
+      return handleConfirmRegistration(request, env);
+    }
+    if (path === '/xrpc/com.atproto.space.notifySpaceUpdate') {
+      return handleNotifySpaceUpdate(request, env);
+    }
     if (path.startsWith('/xrpc/')) {
       const labelerResponse = await handleLabelerRequest(request, env);
       if (labelerResponse) return labelerResponse;
     }
+
+    // ATProto Spaces Comments & Private Forum APIs
+    const spaceCtx = { getSession, authedDpopFetch, sameOriginMutation, jsonResponse };
+    if (path.startsWith('/api/comments')) {
+      const commentsResponse = await handleCommentsRequest(request, env, spaceCtx);
+      if (commentsResponse) return commentsResponse;
+    }
+    if (path.startsWith('/api/forum') || path.startsWith('/api/admin/spaces')) {
+      const forumResponse = await handleForumRequest(request, env, spaceCtx);
+      if (forumResponse) return forumResponse;
+    }
+
     if (path === '/api/admin/labeler/identity') return handleLabelerIdentityStatus(request, env);
     if (path === '/api/admin/labeler/identity/request-code') return handleRequestPlcCode(request, env);
     if (path === '/api/admin/labeler/identity/confirm') return handleConfirmLabelerIdentity(request, env);
@@ -795,6 +864,59 @@ export default {
 
     const contentResponse = await handleContentRequest(request, env);
     if (contentResponse) return contentResponse;
+
+    // Origin-aware OAuth client metadata and forum navigation manifest
+    if (path === '/oauth-client-metadata.json' || path === '/client-metadata.json') {
+      const metaAssetPath = isForumHost(request) ? '/forums-client-metadata.json' : '/client-metadata.json';
+      const metaRes = await env.ASSETS.fetch(new Request(new URL(metaAssetPath, request.url)));
+      if (metaRes.ok) {
+        return new Response(metaRes.body, {
+          status: 200,
+          headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+        });
+      }
+    }
+
+    if (path === '/pagelayout.json' && isForumHost(request)) {
+      const navRes = await env.ASSETS.fetch(new Request(new URL('/pagelayout.json', request.url)));
+      if (navRes.ok) {
+        const raw = await navRes.json();
+        const rewriteItem = item => {
+          const out = { ...item };
+          if (out.url) {
+            out.url = out.url === '/forums.html' ? '/' : `${DEFAULT_ORIGIN}${out.url}`;
+          }
+          if (Array.isArray(out.children)) out.children = out.children.map(rewriteItem);
+          return out;
+        };
+        const rewritten = { ...raw, pages: (raw.pages || []).map(rewriteItem) };
+        return new Response(JSON.stringify(rewritten), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+        });
+      }
+    }
+
+    // Subdomain & clean-route HTML mapping for the private classic forum
+    const isStaticAsset = /\.(css|js|mjs|json|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|map)$/i.test(path) ||
+      path.startsWith('/css/') || path.startsWith('/js/') || path.startsWith('/img/') || path.startsWith('/.well-known/');
+    if (request.method === 'GET' && !isStaticAsset) {
+      const forumRouteOnApex = path === '/forums' || path === '/forums/' || path.startsWith('/forums/');
+      const forumRouteOnSubdomain = isForumHost(request);
+      if (forumRouteOnApex || forumRouteOnSubdomain) {
+        const forumAsset = await env.ASSETS.fetch(new Request(new URL('/forums.html', request.url)));
+        if (forumAsset.ok) {
+          return new Response(forumAsset.body, {
+            status: 200,
+            headers: {
+              ...Object.fromEntries(forumAsset.headers.entries()),
+              'Content-Type': 'text/html; charset=utf-8',
+              'Cache-Control': 'no-cache, no-store, must-revalidate',
+            },
+          });
+        }
+      }
+    }
 
     const response = await env.ASSETS.fetch(request);
     // Prevent Cloudflare edge caching for CSS/JS
@@ -819,6 +941,17 @@ export default {
       if (slot % 3 === 0) {
         try { await reconcileLabelerLikes(env); }
         catch (error) { console.error('[labeler likes]', error.message); }
+      }
+      if (env.DB) {
+        try {
+          const cSpace = commentsSpaceUri(env);
+          const cState = await env.DB.prepare('SELECT initialized FROM space_state WHERE space_uri = ?').bind(cSpace).first();
+          if (cState?.initialized === 1) {
+            await syncSpaceIncremental(env, cSpace, { notifyEndpoint: DEFAULT_ORIGIN, maxRepos: 4 });
+          }
+        } catch (error) {
+          console.error('[comments space sync]', error.message);
+        }
       }
     })();
     if (ctx?.waitUntil) ctx.waitUntil(task);

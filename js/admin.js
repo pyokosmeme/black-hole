@@ -597,6 +597,143 @@ if (labelForm) {
   identityConfirmButton?.addEventListener('click', confirmIdentityRepair);
 }
 
+/* ── ATProto Spaces maintenance ── */
+const spacesStatusCopy = document.getElementById('spaces-status-copy');
+const spacesLoadBtn = document.getElementById('spaces-load');
+const spacesAuthorizeBtn = document.getElementById('spaces-authorize-manage');
+const spacesBootstrapBtn = document.getElementById('spaces-bootstrap');
+const spacesSyncBtn = document.getElementById('spaces-sync');
+const spacesRevokeForm = document.getElementById('spaces-revoke-form');
+const spacesRevokeTarget = document.getElementById('spaces-revoke-target');
+const spacesActionStatus = document.getElementById('spaces-action-status');
+const spacesRevokedList = document.getElementById('spaces-revoked-list');
+
+function renderSpacesStatus(data) {
+  if (!spacesStatusCopy) return;
+  const c = data.commentsSpace || {};
+  const f = data.forumSpace || {};
+  spacesStatusCopy.textContent =
+    `Comments Space: ${c.initialized ? 'active' : 'not bootstrapped'} (rev ${c.spaceRev || '—'}) · ` +
+    `Forum Space: ${f.initialized ? 'active' : 'not bootstrapped'} (${f.memberCount || 0} members, ${f.adminCount || 0} admins` +
+    `${f.pdsSyncPendingCount ? `, ${f.pdsSyncPendingCount} PDS sync pending` : ''})`;
+
+  if (spacesAuthorizeBtn) {
+    spacesAuthorizeBtn.hidden = !(data.isOwner && (!data.hasManageCommentsScope || !data.hasManageForumScope));
+  }
+  if (spacesBootstrapBtn) {
+    spacesBootstrapBtn.hidden = !(data.isOwner && data.hasManageCommentsScope && data.hasManageForumScope);
+  }
+
+  if (spacesRevokedList) {
+    const revoked = c.revoked || [];
+    spacesRevokedList.replaceChildren(...revoked.map(item => {
+      const tr = document.createElement('tr');
+      [item.handle || item.did, item.granted_by || '—', item.pds_sync_pending ? 'Pending Owner sync' : 'Synced',
+        item.updated_at ? new Date(item.updated_at).toLocaleString() : '—'].forEach(txt => {
+        const td = document.createElement('td');
+        td.textContent = txt;
+        tr.appendChild(td);
+      });
+      const actTd = document.createElement('td');
+      const restoreBtn = document.createElement('button');
+      restoreBtn.type = 'button';
+      restoreBtn.textContent = 'Restore';
+      restoreBtn.dataset.did = item.did;
+      actTd.appendChild(restoreBtn);
+      tr.appendChild(actTd);
+      return tr;
+    }));
+    if (!revoked.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 5;
+      td.textContent = 'No revoked commenters.';
+      tr.appendChild(td);
+      spacesRevokedList.appendChild(tr);
+    }
+  }
+}
+
+async function refreshSpacesStatus() {
+  if (!spacesStatusCopy) return;
+  setStatus(spacesActionStatus, 'Loading Spaces status…');
+  try {
+    const payload = await api('/api/admin/spaces/status');
+    renderSpacesStatus(payload);
+    setStatus(spacesActionStatus, '');
+  } catch (err) {
+    setStatus(spacesActionStatus, err.message, 'error');
+  }
+}
+
+spacesLoadBtn?.addEventListener('click', refreshSpacesStatus);
+spacesAuthorizeBtn?.addEventListener('click', async () => {
+  if (!adminSession?.handle) return;
+  spacesAuthorizeBtn.disabled = true;
+  await Auth.login(adminSession.handle, `${location.origin}/admin.html`, { scopeProfile: 'owner-manage' });
+});
+spacesBootstrapBtn?.addEventListener('click', async () => {
+  spacesBootstrapBtn.disabled = true;
+  setStatus(spacesActionStatus, 'Publishing Space Lexicons & creating Spaces…');
+  try {
+    const res = await api('/api/admin/spaces/bootstrap', { method: 'POST' });
+    setStatus(spacesActionStatus, `Bootstrapped ${(res.publishedLexicons || []).length} lexicons.`, 'success');
+    await refreshSpacesStatus();
+  } catch (err) {
+    setStatus(spacesActionStatus, err.message, 'error');
+  } finally {
+    spacesBootstrapBtn.disabled = false;
+  }
+});
+spacesSyncBtn?.addEventListener('click', async () => {
+  spacesSyncBtn.disabled = true;
+  setStatus(spacesActionStatus, 'Syncing Spaces from PDS…');
+  try {
+    await api('/api/admin/spaces/sync', { method: 'POST' });
+    setStatus(spacesActionStatus, 'Spaces synced.', 'success');
+    await refreshSpacesStatus();
+  } catch (err) {
+    setStatus(spacesActionStatus, err.message, 'error');
+  } finally {
+    spacesSyncBtn.disabled = false;
+  }
+});
+spacesRevokeForm?.addEventListener('submit', async e => {
+  e.preventDefault();
+  const val = spacesRevokeTarget.value.trim();
+  if (!val) return;
+  setStatus(spacesActionStatus, 'Revoking commenter…');
+  try {
+    await api('/api/comments/revoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(val.startsWith('did:') ? { did: val } : { handle: val }),
+    });
+    spacesRevokeTarget.value = '';
+    setStatus(spacesActionStatus, 'Commenter revoked.', 'success');
+    await refreshSpacesStatus();
+  } catch (err) {
+    setStatus(spacesActionStatus, err.message, 'error');
+  }
+});
+spacesRevokedList?.addEventListener('click', async e => {
+  const btn = e.target.closest('button[data-did]');
+  if (!btn) return;
+  btn.disabled = true;
+  try {
+    await api('/api/comments/restore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ did: btn.dataset.did }),
+    });
+    setStatus(spacesActionStatus, 'Commenter restored.', 'success');
+    await refreshSpacesStatus();
+  } catch (err) {
+    setStatus(spacesActionStatus, err.message, 'error');
+    btn.disabled = false;
+  }
+});
+
 async function loadWorkspace(force = false) {
   const section = sectionFilter.value;
   if (!force && state.sections.has(section)) {

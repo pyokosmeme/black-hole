@@ -6,7 +6,7 @@
     "https://lastnpcalex.agency/api/oauth/callback",
     "https://lastnpcalex.agency/test-bsky.html"
   ],
-  "scope": "atproto transition:generic identity:*",
+  "scope": "atproto transition:generic identity:* space:agency.lastnpcalex.comments?authority=did:plc:ccxl3ictrlvtrrgh5swvvg47 space:agency.lastnpcalex.forum?authority=did:plc:ccxl3ictrlvtrrgh5swvvg47 space:agency.lastnpcalex.comments?authority=did:plc:ccxl3ictrlvtrrgh5swvvg47&manage=create&manage=update space:agency.lastnpcalex.forum?authority=did:plc:ccxl3ictrlvtrrgh5swvvg47&manage=create&manage=update",
   "grant_types": ["authorization_code", "refresh_token"],
   "response_types": ["code"],
   "token_endpoint_auth_method": "none",

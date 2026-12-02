@@ -48,10 +48,15 @@ package-lock.json
 _worker.bundle
 _worker.js
 oauth-security.js
+space-protocol.js
+space-lexicons.js
+worker-comments.js
+worker-forums.js
 worker-content.js
 public-index.js
 labeler.js
 transmission-document.js
+migrations/
 wrangler.json
 wrangler.toml
 functions/
@@ -85,6 +90,7 @@ nav-menu-Kayleighbot.js
 /*.zone
 /*.json
 !/client-metadata.json
+!/forums-client-metadata.json
 !/pagelayout.json
 /*.txt
 !/llms.txt

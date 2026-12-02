@@ -1,0 +1,229 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker from '../_worker.js';
+import { renderForumMarkup } from '../js/bbcode.js';
+import { FORUM_SPACE_TYPE, COMMENTS_SPACE_TYPE, forumSpaceUri } from '../space-protocol.js';
+import { makeSessionEnv } from './helpers/memory-d1.mjs';
+
+const OWNER_DID = 'did:plc:ccxl3ictrlvtrrgh5swvvg47';
+const ADMIN_DID = 'did:plc:delegatedadmin1234567890';
+const ALICE_DID = 'did:plc:alicemember1234567890ab';
+const STRANGER_DID = 'did:plc:strangeroutsider123456';
+
+const FORUM_ORIGIN = 'https://forums.lastnpcalex.agency';
+const cScope = `space:${COMMENTS_SPACE_TYPE}?authority=${OWNER_DID}`;
+const fScope = `space:${FORUM_SPACE_TYPE}?authority=${OWNER_DID}`;
+const ownerManageScopes = `atproto transition:generic ${cScope}&manage=create&manage=update ${fScope}&manage=create&manage=update`;
+
+function mockForumPds(log, { allowStrangerOnPds = false } = {}) {
+  let seq = 1;
+  return async (url, init = {}) => {
+    const u = String(url);
+    const body = init.body ? JSON.parse(init.body) : null;
+    log.push({ url: u, method: init.method || 'GET', body });
+
+    if (u === `https://plc.directory/${OWNER_DID}`) {
+      return Response.json({
+        id: OWNER_DID,
+        alsoKnownAs: ['at://lastnpcalex.agency'],
+        service: [{ id: '#atproto_pds', type: 'AtprotoPersonalDataServer', serviceEndpoint: 'https://pds.owner' }],
+      });
+    }
+    if (u.startsWith('https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle')) {
+      const h = new URL(u).searchParams.get('handle');
+      if (h === 'alice.example') return Response.json({ did: ALICE_DID });
+      if (h === 'admin.example') return Response.json({ did: ADMIN_DID });
+      return new Response('not found', { status: 404 });
+    }
+    if (u === `https://plc.directory/${ALICE_DID}` || u === `https://plc.directory/${ADMIN_DID}`) {
+      const did = u.split('/').pop();
+      const handle = did === ALICE_DID ? 'alice.example' : 'admin.example';
+      return Response.json({
+        id: did,
+        alsoKnownAs: [`at://${handle}`],
+        service: [{ id: '#atproto_pds', type: 'AtprotoPersonalDataServer', serviceEndpoint: `https://pds.${handle}` }],
+      });
+    }
+    if (u.endsWith('/xrpc/com.atproto.repo.putRecord')) return Response.json({ uri: 'at://lex', cid: 'bafy-lex' });
+    if (u.endsWith('/xrpc/com.atproto.space.createSpace')) return Response.json({ space: forumSpaceUri() });
+    if (u.includes('/xrpc/com.atproto.space.getDelegationToken')) {
+      if (u.includes('stranger') && !allowStrangerOnPds) return Response.json({ error: 'NotAuthorized' }, { status: 403 });
+      return Response.json({ token: 'delegation-jwt' });
+    }
+    if (u.endsWith('/xrpc/com.atproto.space.authorizeSpaceSync')) {
+      if (!allowStrangerOnPds && body?.delegationToken === 'stranger-deny') {
+        return Response.json({ error: 'SpaceNotFound' }, { status: 404 });
+      }
+      return Response.json({ credential: 'eyJhbGciOiJFUzI1NiJ9.e30.sig', spaceRev: '3mrev0' });
+    }
+    if (u.includes('/xrpc/com.atproto.space.listWriters')) return Response.json({ repos: [] });
+    if (u.includes('/xrpc/com.atproto.space.listRecords')) return Response.json({ records: [] });
+    if (u.endsWith('/xrpc/com.atproto.space.createRecord')) {
+      const rkey = body.rkey || `3mfrm${seq++}`;
+      return Response.json({ uri: `${body.space}/${body.repo}/${body.collection}/${rkey}`, cid: `bafy-${rkey}` });
+    }
+    if (u.endsWith('/xrpc/com.atproto.space.putRecord')) {
+      return Response.json({ uri: `${body.space}/${body.repo}/${body.collection}/${body.rkey}`, cid: `bafy-${body.rkey}` });
+    }
+    if (u.endsWith('/xrpc/com.atproto.space.deleteRecord') ||
+        u.endsWith('/xrpc/com.atproto.memberspace.putMembers') ||
+        u.endsWith('/xrpc/com.atproto.memberspace.removeMembers') ||
+        u.endsWith('/xrpc/com.atproto.space.removeWriter')) {
+      return Response.json({});
+    }
+    throw new Error(`Unexpected fetch in forum test: ${u}`);
+  };
+}
+
+test('Private forum enforces zero-leak privacy, Owner->Admin hierarchy, classic board CRUD, moderation, and search', async () => {
+  const env = await makeSessionEnv({
+    sessions: {
+      owner: { did: OWNER_DID, handle: 'lastnpcalex.agency', pds: 'https://pds.owner', scope: ownerManageScopes },
+      admin: { did: ADMIN_DID, handle: 'admin.example', pds: 'https://pds.admin.example', scope: `atproto ${fScope}` },
+      alice: { did: ALICE_DID, handle: 'alice.example', pds: 'https://pds.alice.example', scope: `atproto ${fScope}` },
+      stranger: { did: STRANGER_DID, handle: 'stranger.example', pds: 'https://pds.stranger', scope: `atproto ${fScope}` },
+    },
+    assets: {
+      '/forums.html': '<!doctype html><title>FORUMS</title>',
+      '/forums-client-metadata.json': JSON.stringify({ client_id: `${FORUM_ORIGIN}/oauth-client-metadata.json` }),
+      '/pagelayout.json': JSON.stringify({
+        siteName: 'lastnpcalex.agency',
+        pages: [
+          { label: 'HOME', url: '/' },
+          { label: 'EXOGRAPHY', children: [{ label: 'Ya Ke', url: '/yake.html' }] },
+          { label: 'FORUMS', url: '/forums.html' },
+        ],
+      }),
+    },
+  });
+
+  const log = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = mockForumPds(log);
+
+  const req = (path, method = 'GET', sessionId = null, body = null) => worker.fetch(new Request(`${FORUM_ORIGIN}${path}`, {
+    method,
+    headers: {
+      ...(sessionId ? { Cookie: `session=${sessionId}` } : {}),
+      ...(method !== 'GET' ? { Origin: FORUM_ORIGIN, 'Content-Type': 'application/json' } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  }), env);
+
+  try {
+    // 1. Subdomain HTML, OAuth metadata, and pagelayout rewrite work cleanly
+    const homeRes = await req('/');
+    assert.equal(homeRes.status, 200);
+    assert.match(await homeRes.text(), /FORUMS/);
+
+    const metaRes = await req('/oauth-client-metadata.json');
+    assert.equal((await metaRes.json()).client_id, `${FORUM_ORIGIN}/oauth-client-metadata.json`);
+
+    const navRes = await (await req('/pagelayout.json')).json();
+    assert.equal(navRes.pages[0].url, 'https://lastnpcalex.agency/');
+    assert.equal(navRes.pages[1].children[0].url, 'https://lastnpcalex.agency/yake.html');
+    assert.equal(navRes.pages[2].url, '/');
+
+    // 2. Owner bootstraps Spaces, lexicons, and starter boards
+    assert.equal((await req('/api/admin/spaces/bootstrap', 'POST', 'alice')).status, 403);
+    const bootRes = await req('/api/admin/spaces/bootstrap', 'POST', 'owner');
+    assert.equal(bootRes.status, 200);
+    const bootData = await bootRes.json();
+    assert.equal(bootData.publishedLexicons.length, 10);
+
+    // 3. Zero-leak privacy: logged-out and uninvited stranger see ZERO boards/topics/members/search
+    const anonMe = await (await req('/api/forum/me')).json();
+    assert.equal(anonMe.access, false);
+    assert.equal('boards' in anonMe, false);
+    for (const ep of ['/api/forum/index', '/api/forum/boards/general', '/api/forum/members', '/api/forum/search?q=void', '/api/forum/mod/log']) {
+      assert.equal((await req(ep, 'GET', null)).status, 401);
+      // Stranger also rejected when authorizeSpaceSync denies
+      globalThis.fetch = async (u, init) => {
+        if (String(u).includes('getDelegationToken')) return Response.json({ token: 'stranger-deny' });
+        return mockForumPds(log)(u, init);
+      };
+      assert.equal((await req(ep, 'GET', 'stranger')).status, 403);
+      globalThis.fetch = mockForumPds(log);
+    }
+
+    // 4. Owner admits Alice as regular member & promotes ADMIN_DID to Admin
+    assert.equal((await req('/api/forum/admin/members', 'POST', 'owner', { handle: 'alice.example' })).status, 201);
+    const promoteRes = await req('/api/forum/owner/admins', 'POST', 'owner', { handle: 'admin.example' });
+    assert.equal(promoteRes.status, 200);
+    assert.equal((await promoteRes.json()).role, 'admin');
+
+    // 5. STRICT HIERARCHY: Delegated Admin CANNOT promote/demote Admins or remove Owner/Admins!
+    assert.equal((await req('/api/forum/owner/admins', 'POST', 'admin', { did: ALICE_DID })).status, 403);
+    assert.equal((await req('/api/forum/owner/admins', 'DELETE', 'admin', { did: ADMIN_DID })).status, 403);
+    assert.equal((await req('/api/forum/admin/members', 'DELETE', 'admin', { did: OWNER_DID })).status, 403);
+    assert.equal((await req('/api/forum/admin/members', 'DELETE', 'admin', { did: ADMIN_DID })).status, 403);
+
+    // 6. Delegated Admin CAN create a board, lock/unlock, and admit/remove regular members
+    const mkBoard = await req('/api/forum/admin/boards', 'POST', 'admin', {
+      slug: 'ops-bay', category: 'OPERATIONS', title: 'Ops Bay', description: 'Admin created', sortOrder: 40,
+    });
+    assert.equal(mkBoard.status, 201);
+
+    // 7. Alice (member) reads index, posts topic + edits + replies + sets profile/signature + searches
+    const idx = await (await req('/api/forum/index', 'GET', 'alice')).json();
+    assert.ok(idx.boards.some(b => b.slug === 'ops-bay'));
+
+    const createdTopic = await (await req('/api/forum/topics', 'POST', 'alice', {
+      boardSlug: 'general', title: 'First Signal Thread', body: '[b]Hello[/b] [quote=owner]Welcome[/quote]',
+    })).json();
+    assert.ok(createdTopic.rkey);
+
+    const createdReply = await (await req('/api/forum/posts', 'POST', 'admin', {
+      topicUri: createdTopic.uri, body: 'Admin reply checking in',
+    })).json();
+    assert.ok(createdReply.uri);
+
+    await req('/api/forum/profile', 'PUT', 'alice', {
+      displayName: 'Alice Null', title: 'Signal Runner', location: 'Orbital-4', signature: '[i]0xCAFE[/i]',
+    });
+
+    const thread = await (await req(`/api/forum/topics/${encodeURIComponent(ALICE_DID)}/${createdTopic.rkey}`, 'GET', 'alice')).json();
+    assert.equal(thread.topic.authorProfile.signature, '[i]0xCAFE[/i]');
+    assert.equal(thread.posts.length, 1);
+
+    // Search returns rkey and respects hidden status
+    const searchOk = await (await req('/api/forum/search?q=Signal', 'GET', 'alice')).json();
+    assert.equal(searchOk.topics[0].rkey, createdTopic.rkey);
+
+    // Delegated Admin pins and hides topic -> Alice can no longer see hidden topic or reply inside it via search!
+    assert.equal((await req('/api/forum/mod/action', 'POST', 'admin', { action: 'pin', targetUri: createdTopic.uri })).status, 200);
+    assert.equal((await req('/api/forum/mod/action', 'POST', 'admin', { action: 'hide', targetUri: createdTopic.uri })).status, 200);
+    const searchHidden = await (await req('/api/forum/search?q=Admin%20reply', 'GET', 'alice')).json();
+    assert.equal(searchHidden.posts.length, 0);
+    assert.equal((await req(`/api/forum/topics/${encodeURIComponent(ALICE_DID)}/${createdTopic.rkey}`, 'GET', 'alice')).status, 404);
+    // Admin still sees hidden topic & mod log
+    assert.equal((await req(`/api/forum/topics/${encodeURIComponent(ALICE_DID)}/${createdTopic.rkey}`, 'GET', 'admin')).status, 200);
+    assert.ok((await (await req('/api/forum/mod/log', 'GET', 'admin')).json()).logs.length >= 2);
+
+    // Delegated Admin removes Alice (regular member) -> Alice loses access immediately (403)
+    assert.equal((await req('/api/forum/admin/members', 'DELETE', 'admin', { did: ALICE_DID })).status, 200);
+    assert.equal((await req('/api/forum/index', 'GET', 'alice')).status, 403);
+
+    // Owner demotes Admin back to member -> Admin loses admin routes (403)
+    assert.equal((await req('/api/forum/owner/admins', 'DELETE', 'owner', { did: ADMIN_DID })).status, 200);
+    assert.equal((await req('/api/forum/mod/log', 'GET', 'admin')).status, 403);
+    assert.equal((await req('/api/forum/index', 'GET', 'admin')).status, 200);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('BBCode renderer safely escapes HTML/XSS and renders classic tags', () => {
+  const rendered = renderForumMarkup(
+    '<script>alert(1)</script>[b]Bold[/b] [quote=alice]Hello[/quote] [code=js]<img onerror=alert(1)>[/code] [url=javascript:alert(1)]bad[/url] [url=https://lastnpcalex.agency]ok[/url] [spoiler]secret[/spoiler] [list][*]one[*]two[/list]',
+  );
+  assert.doesNotMatch(rendered, /<script>/i);
+  assert.doesNotMatch(rendered, /href="javascript:/i);
+  assert.match(rendered, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(rendered, /<strong>Bold<\/strong>/);
+  assert.match(rendered, /<blockquote class="forum-quote"><cite class="forum-quote-author">alice wrote:<\/cite>/);
+  assert.match(rendered, /<pre class="forum-code"><code>&lt;img onerror=alert\(1\)&gt;<\/code><\/pre>/);
+  assert.match(rendered, /<a class="forum-ext-link" href="https:\/\/lastnpcalex\.agency\/"/);
+  assert.match(rendered, /<details class="forum-spoiler">/);
+  assert.match(rendered, /<ul class="forum-list"><li>one<\/li><li>two<\/li><\/ul>/);
+});

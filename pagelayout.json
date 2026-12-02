@@ -19,6 +19,7 @@
         { "label": "Xeno Rock", "url": "/xeno-rock.html", "icon": "◈" }
       ]
     },
+    { "label": "FORUMS", "url": "/forums.html", "icon": "⌘" },
     { "label": "LICENSE", "url": "/license.html", "icon": "§" }
   ]
 }

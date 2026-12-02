@@ -1,0 +1,14 @@
+{
+  "client_id": "https://forums.lastnpcalex.agency/oauth-client-metadata.json",
+  "client_name": "Black Hole Private Forum",
+  "client_uri": "https://forums.lastnpcalex.agency",
+  "redirect_uris": [
+    "https://forums.lastnpcalex.agency/api/oauth/callback"
+  ],
+  "scope": "atproto transition:generic space:agency.lastnpcalex.forum?authority=did:plc:ccxl3ictrlvtrrgh5swvvg47 space:agency.lastnpcalex.forum?authority=did:plc:ccxl3ictrlvtrrgh5swvvg47&manage=create&manage=update space:agency.lastnpcalex.comments?authority=did:plc:ccxl3ictrlvtrrgh5swvvg47&manage=create&manage=update",
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "token_endpoint_auth_method": "none",
+  "application_type": "web",
+  "dpop_bound_access_tokens": true
+}

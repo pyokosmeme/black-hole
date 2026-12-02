@@ -19,20 +19,34 @@
     "run_worker_first": [
       "/api/*",
       "/p/*",
+      "/forums",
+      "/forums/*",
       "/llms.txt",
       "/.well-known/*",
       "/xrpc/*",
+      "/oauth-client-metadata.json",
+      "/client-metadata.json",
+      "/pagelayout.json",
       "/.deploy-surfaces-*",
       "/tmp_*.png"
     ]
   },
   "vars": {
-    "ADMIN_DIDS": "did:plc:ccxl3ictrlvtrrgh5swvvg47,did:plc:drrstoxu4to57dhv453ziznq"
+    "ADMIN_DIDS": "did:plc:ccxl3ictrlvtrrgh5swvvg47,did:plc:drrstoxu4to57dhv453ziznq",
+    "SPACE_AUTHORITY_DID": "did:plc:ccxl3ictrlvtrrgh5swvvg47"
   },
   "kv_namespaces": [
     {
       "binding": "SESSIONS",
       "id": "149e36b52d1c43518ce7f2d91c22528c"
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "black-hole-spaces",
+      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "migrations_dir": "migrations"
     }
   ]
 }

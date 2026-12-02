@@ -58,14 +58,25 @@ export async function oauthJson(url) {
   return JSON.parse(await oauthText(response));
 }
 
+function canonicalScopeToken(token) {
+  if (!token.startsWith('space:')) return token;
+  const qIdx = token.indexOf('?');
+  if (qIdx === -1) return token;
+  const prefix = token.slice(0, qIdx);
+  const params = [...new URLSearchParams(token.slice(qIdx + 1)).entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
+  if (!params.length) return prefix;
+  return `${prefix}?${new URLSearchParams(params).toString()}`;
+}
+
 export function grantedScope(data, expectedDid, requestedScope) {
   if (data?.sub !== expectedDid || typeof data.access_token !== 'string' || !data.access_token ||
       String(data.token_type).toLowerCase() !== 'dpop' || typeof data.scope !== 'string') {
     throw new Error('Invalid OAuth token identity or type');
   }
   const scopes = [...new Set(data.scope.split(/\s+/).filter(Boolean))];
-  const requested = new Set(String(requestedScope).split(/\s+/));
-  if (!scopes.includes('atproto') || scopes.some(scope => !requested.has(scope))) {
+  const requested = new Set(String(requestedScope).split(/\s+/).filter(Boolean).map(canonicalScopeToken));
+  if (!scopes.includes('atproto') || scopes.some(scope => !requested.has(canonicalScopeToken(scope)))) {
     throw new Error('Invalid OAuth grant');
   }
   return scopes.join(' ');

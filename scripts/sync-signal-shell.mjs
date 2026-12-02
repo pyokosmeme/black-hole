@@ -145,6 +145,15 @@ export const SIGNAL_PAGES = {
     headerLeaf: 'xeno rock',
     scriptsPlacement: 'head-defer',
   },
+  'forums.html': {
+    kind: 'standalone',
+    bodyClass: 'signal-hub forum-page',
+    skipHref: '#main',
+    skipLabel: 'Skip to forum content',
+    headerSub: { label: 'forums', href: '/forums.html' },
+    headerLeaf: null,
+    scriptsPlacement: 'body',
+  },
 };
 
 function renderStylesBlock(indent = '  ') {

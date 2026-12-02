@@ -256,6 +256,32 @@
         </table>
       </div>
     </section>
+
+      <section id="spaces-panel" class="subscriber-panel vessel admin-surface" aria-labelledby="spaces-title">
+        <div class="panel-heading section-header">
+          <h2 id="spaces-title">// ATPROTO SPACES</h2>
+          <div class="section-line"></div>
+          <a class="button-link" href="/forums.html">Private Forum ↗</a>
+        </div>
+        <p id="spaces-status-copy" class="labeler-identity-copy">Spaces status not loaded.</p>
+        <div class="labeler-identity-actions" style="margin:10px 0 14px">
+          <button id="spaces-load" type="button">Load Spaces status</button>
+          <button id="spaces-authorize-manage" type="button" hidden>Authorize Space Management (Owner)</button>
+          <button id="spaces-bootstrap" class="primary" type="button" hidden>Bootstrap Spaces &amp; Publish Lexicons</button>
+          <button id="spaces-sync" type="button">Sync Spaces Now</button>
+        </div>
+        <form id="spaces-revoke-form" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+          <input id="spaces-revoke-target" required placeholder="Commenter handle or DID to revoke..." style="flex:1;min-width:240px" />
+          <button id="spaces-revoke-submit" class="danger" type="submit">Revoke commenter</button>
+        </form>
+        <p id="spaces-action-status" class="status" role="status"></p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Revoked Commenter</th><th>Revoked By</th><th>PDS Sync</th><th>Updated</th><th></th></tr></thead>
+            <tbody id="spaces-revoked-list"></tbody>
+          </table>
+        </div>
+      </section>
       </details>
     </div>
   </main>
