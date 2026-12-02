@@ -3,7 +3,7 @@
  */
 
 import * as Auth from './bsky-auth.js';
-import { escapeHtml, renderForumMarkup } from './bbcode.js?v=20261202d';
+import { escapeHtml, renderForumMarkup } from './bbcode.js?v=20261202e';
 import { attachHandleTypeahead } from './bsky-typeahead.js';
 
 const BASE = window.location.hostname.toLowerCase() === 'forums.lastnpcalex.agency'
@@ -158,6 +158,14 @@ function fmtDate(iso) {
 function fmtShortDate(iso) {
   if (!iso) return '—';
   return new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: 'short' });
+}
+
+function formatBytes(bytes) {
+  const n = Math.max(0, Number(bytes || 0));
+  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(2)} GB`;
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${n} B`;
 }
 
 function el(tag, attrs = {}, ...children) {
@@ -536,7 +544,58 @@ function wrapTextarea(textarea, before, after, placeholder) {
   textarea.setSelectionRange(start + before.length, start + before.length + selected.length);
 }
 
-function buildBbcodeBar(textarea) {
+function insertTextAtCursor(textarea, snippet) {
+  const start = textarea.selectionStart ?? textarea.value.length;
+  const end = textarea.selectionEnd ?? start;
+  const before = textarea.value.slice(0, start);
+  const after = textarea.value.slice(end);
+  const padStart = before && !before.endsWith('\n') ? '\n' : '';
+  const padEnd = after && !after.startsWith('\n') ? '\n' : '';
+  const text = `${padStart}${snippet}${padEnd}`;
+  textarea.value = before + text + after;
+  const caret = start + text.length;
+  textarea.focus();
+  textarea.setSelectionRange(caret, caret);
+}
+
+function buildStorageQuotaWidget(quota) {
+  const pct = Math.min(100, Math.max(0, Number(quota?.percentUsed || 0)));
+  const cap = Number(quota?.hardCapBytes || 9_000_000_000);
+  const used = Number(quota?.usedBytes || 0);
+  const remaining = Math.max(0, cap - used);
+  let level = 'ok';
+  let title = `Private R2 Storage: ${formatBytes(used)} / ${formatBytes(cap)} (${pct}%) · ${quota?.fileCount || 0} file(s)`;
+  let detail = 'Max per file: Video (MP4/WebM) 25 MB · Image 8 MB · Audio 10 MB. Uploads auto-freeze at 9.00 GB total active storage so usage stays under R2’s 10 GB-month free tier.';
+  if (!quota?.enabled) {
+    level = 'warn';
+    title = 'R2 media storage is not configured in this environment.';
+    detail = 'Link external URLs with [url=...] instead.';
+  } else if (quota?.frozen) {
+    level = 'frozen';
+    title = `Uploads frozen — ${formatBytes(used)} / ${formatBytes(cap)} used (${pct}%)`;
+    detail = 'Reached the 9.00 GB active-storage cap (1.00 GB buffer below R2’s 10 GB-month free tier; stored files keep counting until deleted). Delete older uploads below or in Mod / Admin → Storage to unfreeze.';
+  } else if (quota?.warnLevel === 'critical') {
+    level = 'critical';
+    title = `Storage warning: ${pct}% used (${formatBytes(remaining)} left before auto-freeze)`;
+    detail = 'Active files keep counting toward the 9.00 GB cap until deleted. Delete old clips if you need room.';
+  } else if (quota?.warnLevel === 'warn') {
+    level = 'warn';
+    title = `Approaching 9.00 GB storage limit (${pct}% used · ${formatBytes(remaining)} remaining)`;
+    detail = 'Max per file: Video 25 MB · Image 8 MB · Audio 10 MB. Uploads freeze automatically at 9.00 GB.';
+  }
+
+  return el('div', { class: `forum-media-status forum-media-status--${level}` },
+    el('div', { class: `forum-media-warning forum-media-warning--${level}` },
+      el('strong', {}, title),
+      el('span', { class: 'forum-topic-sub' }, detail),
+    ),
+    el('div', { class: 'forum-media-meter', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round(pct)) },
+      el('div', { class: `forum-media-meter-fill forum-media-meter-fill--${level}`, style: `width:${pct}%` }),
+    ),
+  );
+}
+
+function buildBbcodeBar(textarea, { allowMedia = false } = {}) {
   const buttons = [
     ['[B]', '[b]', '[/b]', 'bold'],
     ['[I]', '[i]', '[/i]', 'italic'],
@@ -549,7 +608,7 @@ function buildBbcodeBar(textarea) {
     ['[NSFW]', '[nsfw]', '[/nsfw]', '18+ content', 'forum-bb-btn--nsfw'],
     ['[List]', '[list]\n[*]', '\n[/list]', 'item'],
   ];
-  return el('div', { class: 'forum-bbcode-bar', role: 'toolbar', 'aria-label': 'BBCode formatting' },
+  const bar = el('div', { class: 'forum-bbcode-bar', role: 'toolbar', 'aria-label': 'BBCode formatting' },
     buttons.map(([label, pre, post, ph, extraClass]) =>
       el('button', {
         type: 'button',
@@ -558,6 +617,152 @@ function buildBbcodeBar(textarea) {
       }, label),
     ),
   );
+  if (!allowMedia) return bar;
+
+  const drawer = el('div', { class: 'forum-media-drawer', hidden: true });
+  let loadedOnce = false;
+  let uploading = false;
+
+  async function refreshDrawer(statusMsg = '', statusErr = false) {
+    let data;
+    try {
+      data = await api('/api/forum/media');
+    } catch (err) {
+      drawer.innerHTML = '';
+      drawer.appendChild(el('div', { class: 'forum-media-warning forum-media-warning--frozen' },
+        el('strong', {}, err.message || 'Unable to load attachment quota.'),
+      ));
+      return;
+    }
+
+    const quota = data.quota || {};
+    const items = data.items || [];
+    const canUpload = Boolean(quota.enabled && !quota.frozen && !uploading);
+
+    const fileInput = el('input', {
+      type: 'file',
+      class: 'forum-file-input forum-media-file-input',
+      accept: 'video/mp4,video/webm,image/png,image/jpeg,image/webp,image/gif,audio/mpeg,audio/ogg,audio/wav,audio/mp4,audio/webm',
+      disabled: !canUpload,
+    });
+    const noteEl = el('div', {
+      class: `forum-media-upload-note${statusErr ? ' forum-media-upload-note--err' : ''}`,
+    }, statusMsg || 'Supported: MP4/WebM video (≤ 25 MB), PNG/JPG/WebP/GIF images (≤ 8 MB), MP3/OGG/WAV/M4A audio (≤ 10 MB).');
+
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files?.[0];
+      if (!file) return;
+      const mime = String(file.type || '').toLowerCase();
+      const maxForType = mime.startsWith('image/')
+        ? Number(quota.limits?.image || 8 * 1024 * 1024)
+        : (mime.startsWith('audio/')
+          ? Number(quota.limits?.audio || 10 * 1024 * 1024)
+          : Number(quota.limits?.video || 25 * 1024 * 1024));
+      if (!file.size) {
+        noteEl.className = 'forum-media-upload-note forum-media-upload-note--err';
+        noteEl.textContent = 'Cannot upload an empty file.';
+        fileInput.value = '';
+        return;
+      }
+      if (file.size > maxForType) {
+        noteEl.className = 'forum-media-upload-note forum-media-upload-note--err';
+        noteEl.textContent = `${file.name} (${formatBytes(file.size)}) exceeds the ${formatBytes(maxForType)} per-file limit.`;
+        fileInput.value = '';
+        return;
+      }
+      if (Number(quota.usedBytes || 0) + file.size > Number(quota.hardCapBytes || 9_000_000_000)) {
+        noteEl.className = 'forum-media-upload-note forum-media-upload-note--err';
+        noteEl.textContent = 'Blocked: uploading this file would exceed the 9.00 GB storage freeze cap. Delete an older file first.';
+        fileInput.value = '';
+        return;
+      }
+
+      uploading = true;
+      fileInput.disabled = true;
+      noteEl.className = 'forum-media-upload-note';
+      noteEl.textContent = `Uploading ${file.name} (${formatBytes(file.size)}) to private R2 storage…`;
+      try {
+        const res = await fetch('/api/forum/media', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': file.type || 'application/octet-stream',
+            'X-Forum-Filename': encodeURIComponent(file.name || 'attachment'),
+          },
+          body: file,
+        });
+        const payload = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(payload.error || `Upload failed (${res.status})`);
+        insertTextAtCursor(textarea, payload.media.bbcode);
+        uploading = false;
+        await refreshDrawer(`Attached ${payload.media.filename} (${formatBytes(payload.media.sizeBytes)}) and inserted tag.`, false);
+      } catch (err) {
+        uploading = false;
+        await refreshDrawer(err.message || 'Upload failed.', true);
+      }
+    });
+
+    drawer.innerHTML = '';
+    drawer.appendChild(buildStorageQuotaWidget(quota));
+    drawer.appendChild(el('div', { class: 'forum-media-upload-row' },
+      el('label', { class: `forum-btn forum-btn--sm${canUpload ? ' forum-btn--primary' : ''} forum-file-label` },
+        quota.frozen ? 'Uploads Frozen (9.00 GB Cap)' : 'Choose Video / Image / Audio',
+        fileInput,
+      ),
+      noteEl,
+    ));
+
+    if (items.length) {
+      const list = el('div', { class: 'forum-media-list' });
+      for (const item of items.slice(0, 6)) {
+        list.appendChild(el('div', { class: 'forum-media-item' },
+          el('span', { class: 'forum-media-item-meta' },
+            el('span', { class: 'forum-tag forum-tag--media' }, item.kind.toUpperCase()),
+            el('strong', {}, item.filename),
+            el('span', { class: 'forum-topic-sub' }, ` · ${formatBytes(item.sizeBytes)}`),
+          ),
+          el('div', { class: 'forum-postbit-actions' },
+            el('button', {
+              type: 'button',
+              class: 'forum-btn forum-btn--sm',
+              onclick: () => insertTextAtCursor(textarea, item.bbcode),
+            }, 'Insert Tag'),
+            item.canDelete ? el('button', {
+              type: 'button',
+              class: 'forum-btn forum-btn--sm forum-btn--danger',
+              onclick: async () => {
+                if (!await confirmAction('[ DELETE ATTACHMENT ]', `Delete ${item.filename} (${formatBytes(item.sizeBytes)}) from R2 storage? Posts using it will lose playback.`, 'Delete')) return;
+                await api(`/api/forum/media/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+                await refreshDrawer(`Deleted ${item.filename} (${formatBytes(item.sizeBytes)}) — storage freed.`, false);
+              },
+            }, 'Delete') : null,
+          ),
+        ));
+      }
+      drawer.appendChild(list);
+    }
+  }
+
+  const toggleBtn = el('button', {
+    type: 'button',
+    class: 'forum-bb-btn forum-bb-btn--media',
+    'aria-expanded': 'false',
+    onclick: async () => {
+      const opening = drawer.hidden;
+      drawer.hidden = !opening;
+      toggleBtn.setAttribute('aria-expanded', opening ? 'true' : 'false');
+      toggleBtn.classList.toggle('active', opening);
+      if (opening && !loadedOnce) {
+        loadedOnce = true;
+        drawer.innerHTML = '<div class="forum-topic-sub">Checking R2 storage quota…</div>';
+        await refreshDrawer();
+      } else if (opening) {
+        await refreshDrawer();
+      }
+    },
+  }, 'Attach Media');
+  bar.appendChild(toggleBtn);
+  return el('div', { class: 'forum-bbcode-wrap' }, bar, drawer);
 }
 
 function setBreadcrumbs(items) {
@@ -959,7 +1164,7 @@ async function renderBoard(slug, page, compose = false) {
   },
     el('div', { class: 'forum-form-stack' },
       el('label', { class: 'forum-field-label' }, 'Subject', titleInp),
-      el('div', { class: 'forum-field-label' }, 'Message', buildBbcodeBar(bodyTa), bodyTa),
+      el('div', { class: 'forum-field-label' }, 'Message', buildBbcodeBar(bodyTa, { allowMedia: true }), bodyTa),
       el('div', { class: 'forum-toolbar', style: 'margin-bottom:0' },
         postBtn,
         el('button', { type: 'button', class: 'forum-btn', onclick: () => { composerWrap.hidden = true; } }, 'Cancel'),
@@ -1116,7 +1321,7 @@ function buildPostbit(item, { isOp, postNumber, board, topic, onQuote, onRefresh
         bodyEl.innerHTML = '';
         bodyEl.appendChild(el('div', { class: 'forum-form-stack' },
           titleEdit ? el('label', { class: 'forum-field-label' }, 'Title', titleEdit) : null,
-          buildBbcodeBar(bodyEdit),
+          buildBbcodeBar(bodyEdit, { allowMedia: true }),
           bodyEdit,
           el('div', { class: 'forum-postbit-actions' },
             saveBtn,
@@ -1393,7 +1598,7 @@ async function renderTopic(authorDid, rkey, page) {
         el('h2', {}, '// QUICK REPLY'),
         el('div', { class: 'section-line' }),
       ),
-      buildBbcodeBar(replyTa),
+      buildBbcodeBar(replyTa, { allowMedia: true }),
       replyTa,
       el('div', { class: 'forum-toolbar', style: 'margin-top:12px;margin-bottom:0' },
         submitReply,
@@ -2297,6 +2502,7 @@ async function renderModPanel(tab = 'boards') {
   const tabs = [
     ['boards', 'Boards'],
     ['members', 'Members'],
+    ['storage', 'Storage'],
     ['log', 'Mod Log'],
   ];
   if (me.isOwner) tabs.push(['admins', 'Admins (Owner Only)']);
@@ -2512,6 +2718,46 @@ async function renderModPanel(tab = 'boards') {
     body.appendChild(el('div', { class: 'forum-table-scroll' },
       el('table', { class: 'forum-data-table' },
         el('thead', {}, el('tr', {}, el('th', {}, 'Date'), el('th', {}, 'Moderator'), el('th', {}, 'Action'), el('th', {}, 'Target URI'))),
+        tbody,
+      ),
+    ));
+  } else if (activeTab === 'storage') {
+    const data = await api('/api/forum/media?scope=all');
+    body.innerHTML = '';
+    body.appendChild(buildStorageQuotaWidget(data.quota || {}));
+    const items = data.items || [];
+    if (!items.length) {
+      body.appendChild(el('p', { class: 'forum-gate-copy', style: 'margin:10px 0 0' }, 'No media attachments have been uploaded to R2 yet.'));
+      return;
+    }
+    const tbody = el('tbody');
+    for (const item of items) {
+      tbody.appendChild(el('tr', {},
+        el('td', {}, el('strong', {}, item.filename), el('div', { class: 'forum-topic-sub' }, item.mime)),
+        el('td', {}, item.kind.toUpperCase()),
+        el('td', {}, formatBytes(item.sizeBytes)),
+        el('td', {}, '@' + item.uploaderHandle),
+        el('td', {}, fmtDate(item.createdAt)),
+        el('td', {},
+          el('div', { class: 'forum-postbit-actions' },
+            el('a', { class: 'forum-btn forum-btn--sm', href: item.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open'),
+            el('button', {
+              type: 'button',
+              class: 'forum-btn forum-btn--sm forum-btn--danger',
+              onclick: async () => {
+                if (!await confirmAction('[ DELETE MEDIA ]', `Delete ${item.filename} (${formatBytes(item.sizeBytes)}) uploaded by @${item.uploaderHandle}?`, 'Delete')) return;
+                await api(`/api/forum/media/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+                setBanner(`Deleted ${item.filename} (${formatBytes(item.sizeBytes)}).`, 'ok');
+                renderModPanel('storage');
+              },
+            }, 'Delete'),
+          ),
+        ),
+      ));
+    }
+    body.appendChild(el('div', { class: 'forum-table-scroll', style: 'margin-top:12px' },
+      el('table', { class: 'forum-data-table' },
+        el('thead', {}, el('tr', {}, el('th', {}, 'File'), el('th', {}, 'Type'), el('th', {}, 'Size'), el('th', {}, 'Uploader'), el('th', {}, 'Uploaded'), el('th', {}, 'Actions'))),
         tbody,
       ),
     ));

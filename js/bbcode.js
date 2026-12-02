@@ -28,8 +28,29 @@ export function sanitizeHttpUrl(raw) {
   }
 }
 
+export function sanitizeForumMediaPath(raw) {
+  const decoded = String(raw || '').replace(/&amp;/g, '&').trim();
+  const m = decoded.match(/^(\/api\/forum\/media\/[a-z0-9]{8,40})$/i);
+  return m ? escapeHtml(m[1]) : null;
+}
+
+function buildMediaFigureHtml(tag, label, rawPath) {
+  const safePath = sanitizeForumMediaPath(rawPath);
+  if (!safePath) return null;
+  const cleanLabel = String(label || '').trim();
+  const caption = cleanLabel ? `<figcaption class="forum-media-caption">${cleanLabel}</figcaption>` : '';
+  if (tag === 'img') {
+    const alt = cleanLabel || 'Forum attachment';
+    return `<figure class="forum-media-card forum-media-card--image"><a class="forum-media-link" href="${safePath}" target="_blank" rel="noopener noreferrer"><img class="forum-media-img" src="${safePath}" alt="${alt}" loading="lazy"></a>${caption}</figure>`;
+  }
+  if (tag === 'audio') {
+    return `<figure class="forum-media-card forum-media-card--audio"><audio class="forum-media-audio" controls preload="metadata" src="${safePath}"></audio>${caption}</figure>`;
+  }
+  return `<figure class="forum-media-card forum-media-card--video"><video class="forum-media-video" controls playsinline preload="metadata" src="${safePath}"></video>${caption}</figure>`;
+}
+
 /**
- * Render classic BBCode ([b], [i], [u], [s], [quote], [code], [url], [spoiler], [nsfw], [list], [hr])
+ * Render classic BBCode ([b], [i], [u], [s], [quote], [code], [url], [video], [img], [audio], [spoiler], [nsfw], [list], [hr])
  * and light Markdown (**bold**, *italic*, `code`, ||spoiler||) into sanitized HTML.
  */
 export function renderForumMarkup(rawInput, options = {}) {
@@ -118,6 +139,11 @@ export function renderForumMarkup(rawInput, options = {}) {
     return `<a class="forum-ext-link" href="${safe}" target="_blank" rel="noopener noreferrer">${safe}</a>`;
   });
 
+  // 8b. Private forum media tags ([video], [img], [audio] strictly scoped to /api/forum/media/:id)
+  html = html.replace(/\[(video|img|audio)(?:=([^\]]{1,80}))?\]([\s\S]*?)\[\/\1\]/gi, (full, tag, label, innerUrl) =>
+    buildMediaFigureHtml(tag.toLowerCase(), label, innerUrl) || full,
+  );
+
   // 9. Basic BBCode & Markdown inline styles
   html = html
     .replace(/\[b\]([\s\S]*?)\[\/b\]/gi, '<strong>$1</strong>')
@@ -134,8 +160,8 @@ export function renderForumMarkup(rawInput, options = {}) {
     .replace(/\n/g, '<br>');
   html = `<p>${html}</p>`
     .replace(/<p>\s*<\/p>/g, '')
-    .replace(/<p>(\s*(?:<blockquote|<div class="forum-code-wrap"|<details class="forum-spoiler"|<details class="forum-nsfw-block"|<div class="forum-nsfw-block|<ul class="forum-list"|<hr))/gi, '$1')
-    .replace(/(<\/blockquote>|<\/div>|<\/details>|<\/ul>|<hr class="forum-hr">)\s*<\/p>/gi, '$1');
+    .replace(/<p>(\s*(?:<blockquote|<div class="forum-code-wrap"|<details class="forum-spoiler"|<details class="forum-nsfw-block"|<div class="forum-nsfw-block|<figure class="forum-media-card|<ul class="forum-list"|<hr))/gi, '$1')
+    .replace(/(<\/blockquote>|<\/div>|<\/details>|<\/figure>|<\/ul>|<hr class="forum-hr">)\s*<\/p>/gi, '$1');
 
   // 11. Restore protected inline code & code blocks
   html = html.replace(/\u0000INLINECODE_(\d+)\u0000/g, (_, idx) => inlineCodes[Number(idx)] || '');

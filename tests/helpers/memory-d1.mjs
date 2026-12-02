@@ -96,6 +96,56 @@ export class MemoryKv {
   }
 }
 
+export class MemoryR2 {
+  constructor() {
+    this.objects = new Map();
+  }
+
+  async put(key, value, opts = {}) {
+    let bytes;
+    if (value instanceof Uint8Array) bytes = new Uint8Array(value);
+    else if (value instanceof ArrayBuffer) bytes = new Uint8Array(value);
+    else bytes = new TextEncoder().encode(String(value || ''));
+    this.objects.set(key, {
+      bytes,
+      httpMetadata: opts.httpMetadata || {},
+      customMetadata: opts.customMetadata || {},
+    });
+    return { key, size: bytes.byteLength };
+  }
+
+  async head(key) {
+    const entry = this.objects.get(key);
+    if (!entry) return null;
+    return { key, size: entry.bytes.byteLength, httpMetadata: entry.httpMetadata, customMetadata: entry.customMetadata };
+  }
+
+  async get(key, opts = {}) {
+    const entry = this.objects.get(key);
+    if (!entry) return null;
+    let slice = entry.bytes;
+    if (opts?.range && typeof opts.range.offset === 'number') {
+      const start = Math.max(0, opts.range.offset);
+      const len = typeof opts.range.length === 'number' ? opts.range.length : (slice.byteLength - start);
+      slice = slice.subarray(start, Math.min(slice.byteLength, start + len));
+    }
+    return {
+      key,
+      size: slice.byteLength,
+      httpMetadata: entry.httpMetadata,
+      customMetadata: entry.customMetadata,
+      body: new Uint8Array(slice),
+      async arrayBuffer() {
+        return slice.buffer.slice(slice.byteOffset, slice.byteOffset + slice.byteLength);
+      },
+    };
+  }
+
+  async delete(key) {
+    this.objects.delete(key);
+  }
+}
+
 export async function makeSessionEnv({
   sessions = {},
   assets = {},
@@ -127,6 +177,7 @@ export async function makeSessionEnv({
     ADMIN_DIDS: adminDids,
     SESSIONS: new MemoryKv(kvSeed),
     DB: createMemoryD1(),
+    MEDIA: new MemoryR2(),
     ASSETS: {
       async fetch(req) {
         const p = new URL(req.url).pathname;

@@ -354,6 +354,10 @@ def make_forum_state(role='owner'):
             },
         ],
         'watched_uris': {f'{FORUM_SPACE}/{ALICE_DID}/agency.lastnpcalex.forum.topic/3mtop2'},
+        'media': [],
+        'media_base_used': 0,
+        'media_hard_cap': 9_000_000_000,
+        'media_seq': 1,
         'avatarBytes': None,
         'avatarMime': None,
         'comments': [
@@ -673,6 +677,102 @@ def make_router(state):
 
         if path == '/api/forum/members':
             route.fulfill(json={'members': state['members']})
+            return
+
+        if path == '/api/forum/media/quota':
+            used = state.get('media_base_used', 0) + sum(m['sizeBytes'] for m in state['media'])
+            cap = state['media_hard_cap']
+            pct = min(100.0, round((used / cap) * 1000) / 10)
+            frozen = used >= cap
+            warn = 'frozen' if frozen else ('critical' if used >= cap * 0.85 else ('warn' if used >= cap * 0.70 else 'ok'))
+            route.fulfill(json={
+                'enabled': True,
+                'usedBytes': used,
+                'hardCapBytes': cap,
+                'freeTierBytes': 10_000_000_000,
+                'remainingBytes': max(0, cap - used),
+                'percentUsed': pct,
+                'fileCount': len(state['media']),
+                'frozen': frozen,
+                'warnLevel': warn,
+                'limits': {'image': 8 * 1024 * 1024, 'video': 25 * 1024 * 1024, 'audio': 10 * 1024 * 1024},
+            })
+            return
+
+        if path == '/api/forum/media':
+            used = state.get('media_base_used', 0) + sum(m['sizeBytes'] for m in state['media'])
+            cap = state['media_hard_cap']
+            pct = min(100.0, round((used / cap) * 1000) / 10)
+            frozen = used >= cap
+            warn = 'frozen' if frozen else ('critical' if used >= cap * 0.85 else ('warn' if used >= cap * 0.70 else 'ok'))
+            quota = {
+                'enabled': True,
+                'usedBytes': used,
+                'hardCapBytes': cap,
+                'freeTierBytes': 10_000_000_000,
+                'remainingBytes': max(0, cap - used),
+                'percentUsed': pct,
+                'fileCount': len(state['media']),
+                'frozen': frozen,
+                'warnLevel': warn,
+                'limits': {'image': 8 * 1024 * 1024, 'video': 25 * 1024 * 1024, 'audio': 10 * 1024 * 1024},
+            }
+            if method == 'GET':
+                scope_all = (url.query == 'scope=all' or 'scope=all' in route.request.url)
+                items = [
+                    {k: v for k, v in m.items() if k != '_bytes'}
+                    for m in state['media']
+                    if scope_all or m['uploaderDid'] == state['did']
+                ]
+                route.fulfill(json={'quota': quota, 'items': items})
+                return
+            if method == 'POST':
+                raw_bytes = route.request.post_data_buffer or b''
+                if used + len(raw_bytes) > cap:
+                    route.fulfill(status=507, json={'error': 'Forum media uploads are frozen (9.0 GB cap).', 'quota': quota})
+                    return
+                fname = unquote(route.request.headers.get('x-forum-filename', 'attachment'))
+                ctype = route.request.headers.get('content-type', 'application/octet-stream')
+                kind = 'video' if ctype.startswith('video/') else ('audio' if ctype.startswith('audio/') else 'image')
+                tag = 'img' if kind == 'image' else kind
+                mid = f"m000000{state['media_seq']:09x}"
+                state['media_seq'] += 1
+                item = {
+                    'id': mid,
+                    'url': f'/api/forum/media/{mid}',
+                    'filename': fname,
+                    'mime': ctype,
+                    'kind': kind,
+                    'sizeBytes': len(raw_bytes),
+                    'uploaderDid': state['did'],
+                    'uploaderHandle': state['handle'],
+                    'createdAt': '2026-12-02T01:05:00.000Z',
+                    'bbcode': f"[{tag}={fname}]/api/forum/media/{mid}[/{tag}]",
+                    'canDelete': True,
+                    '_bytes': raw_bytes,
+                }
+                state['media'].insert(0, item)
+                new_used = used + len(raw_bytes)
+                new_quota = {**quota, 'usedBytes': new_used, 'fileCount': len(state['media']), 'percentUsed': min(100.0, round((new_used / cap) * 1000) / 10)}
+                route.fulfill(status=201, json={'ok': True, 'media': {k: v for k, v in item.items() if k != '_bytes'}, 'quota': new_quota})
+                return
+
+        if path.startswith('/api/forum/media/'):
+            mid = path.rsplit('/', 1)[-1]
+            hit = next((m for m in state['media'] if m['id'] == mid), None)
+            if method == 'DELETE':
+                if not hit:
+                    route.fulfill(status=404, json={'error': 'Not found'})
+                    return
+                state['media'] = [m for m in state['media'] if m['id'] != mid]
+                used = state.get('media_base_used', 0) + sum(m['sizeBytes'] for m in state['media'])
+                cap = state['media_hard_cap']
+                route.fulfill(json={'ok': True, 'id': mid, 'quota': {'enabled': True, 'usedBytes': used, 'hardCapBytes': cap, 'remainingBytes': max(0, cap - used), 'percentUsed': min(100.0, round((used / cap) * 1000) / 10), 'fileCount': len(state['media']), 'frozen': used >= cap, 'warnLevel': 'ok', 'limits': {'image': 8 * 1024 * 1024, 'video': 25 * 1024 * 1024, 'audio': 10 * 1024 * 1024}}})
+                return
+            if not hit:
+                route.fulfill(status=404, body='Not found')
+                return
+            route.fulfill(body=hit['_bytes'], content_type=hit['mime'], headers={'Accept-Ranges': 'bytes'})
             return
 
         if path.startswith('/api/forum/avatar/'):
@@ -1070,13 +1170,39 @@ def run():
         page.evaluate("AcidburnMode.setMode('dark')")
         settle(page, 200)
 
-        # Quote & Quick Reply workflow
+        # Quote & Quick Reply + Private R2 Media Upload + Asset Limit Warnings
         page.locator('.forum-postbit-actions button', has_text='Quote').first.click()
-        ta_val = page.locator('.forum-composer-vessel textarea').input_value()
+        composer = page.locator('.forum-composer-vessel')
+        composer.locator('.forum-bb-btn--media').click()
+        composer.locator('.forum-media-drawer:not([hidden])').wait_for(state='visible')
+        assert '9.00 GB' in composer.locator('.forum-media-warning').inner_text()
+        assert composer.locator('.forum-media-meter').is_visible()
+        mp4_sample = bytes([
+            0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70,
+            0x69, 0x73, 0x6F, 0x6D, 0x00, 0x00, 0x02, 0x00,
+        ])
+        composer.locator('.forum-media-file-input').set_input_files({'name': 'tour.mp4', 'mimeType': 'video/mp4', 'buffer': mp4_sample})
+        page.wait_for_function("document.querySelector('.forum-composer-vessel textarea').value.includes('[video=tour.mp4]')")
+        composer.locator('.forum-media-file-input').set_input_files({'name': 'shot.png', 'mimeType': 'image/png', 'buffer': TINY_PNG})
+        page.wait_for_function("document.querySelector('.forum-composer-vessel textarea').value.includes('[img=shot.png]')")
+        page.screenshot(path=str(SHOTS / 'forums-media-composer-1366.png'))
+        ta_val = composer.locator('textarea').input_value()
         assert '[quote=alice.example]' in ta_val
-        page.locator('.forum-composer-vessel textarea').fill(ta_val + 'Browser verification reply.')
-        page.locator('.forum-composer-vessel button', has_text='Post Reply').click()
+        composer.locator('textarea').fill(ta_val + '\nBrowser verification reply.')
+        composer.locator('button', has_text='Post Reply').click()
         page.wait_for_function('document.querySelectorAll(".forum-postbit").length === 3')
+        assert page.locator('.forum-postbit .forum-media-video').count() == 1
+        assert page.locator('.forum-postbit .forum-media-img').count() == 1
+        page.set_viewport_size({'width': 390, 'height': 844})
+        settle(page, 180)
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'media post overflow at 390x844'
+        page.set_viewport_size({'width': 1366, 'height': 768})
+        # Verify frozen 9.00 GB banner & disabled input in composer
+        owner_state['media_base_used'] = 9_000_000_000
+        composer.locator('.forum-bb-btn--media').click()
+        composer.locator('.forum-media-warning--frozen').wait_for(state='visible')
+        assert composer.locator('.forum-media-file-input').is_disabled()
+        owner_state['media_base_used'] = 0
 
         # Members, Settings & Live Appearance Preview, Mod/Admin (Owner sees Admins tab!)
         page.locator('.forum-tab-btn[data-nav="members"]').click()
@@ -1187,6 +1313,9 @@ def run():
         assert page.locator('.forum-admin-parent-tag', has_text='writers-readers').count() == 2
         assert page.locator('.forum-data-table button', has_text='Mark SFW').count() >= 1
         assert page.locator('.forum-admin-tabs button', has_text='Admins (Owner Only)').is_visible()
+        page.locator('.forum-admin-tabs button', has_text='Storage').click()
+        page.wait_for_selector('.forum-admin-body .forum-data-table')
+        assert 'tour.mp4' in page.locator('.forum-admin-body .forum-data-table').inner_text()
         page.locator('.forum-admin-tabs button', has_text='Admins (Owner Only)').click()
         page.wait_for_selector('button:has-text("Grant Admin Role")')
         page.screenshot(path=str(SHOTS / 'forums-owner-admins-1366.png'))

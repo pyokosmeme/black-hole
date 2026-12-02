@@ -1149,6 +1149,188 @@
   color: var(--pink);
 }
 
+.forum-bb-btn--media {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.forum-bb-btn--media.active {
+  background: rgba(0, 255, 255, 0.14);
+}
+
+.forum-bbcode-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.forum-bbcode-wrap .forum-bbcode-bar {
+  margin-bottom: 0;
+}
+
+.forum-media-drawer {
+  padding: 12px 14px;
+  border: 1px solid var(--stroke);
+  background: var(--vessel-solid);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.forum-media-drawer[hidden] {
+  display: none;
+}
+
+.forum-media-status {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.forum-media-warning {
+  padding: 9px 12px;
+  border: 1px solid var(--stroke);
+  border-left: 3px solid var(--accent);
+  background: rgba(0, 255, 255, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--text);
+  font-size: 0.82rem;
+}
+
+.forum-media-warning--warn,
+.forum-media-warning--critical {
+  border-color: #f59e0b;
+  border-left-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.forum-media-warning--warn strong,
+.forum-media-warning--critical strong {
+  color: #fbbf24;
+}
+
+.forum-media-warning--frozen {
+  border-color: var(--pink);
+  border-left-color: var(--pink);
+  background: rgba(255, 0, 153, 0.12);
+}
+
+.forum-media-warning--frozen strong {
+  color: #ff6ec7;
+}
+
+.forum-media-meter {
+  width: 100%;
+  height: 8px;
+  border: 1px solid var(--stroke-subtle);
+  background: var(--vessel-solid);
+  overflow: hidden;
+}
+
+.forum-media-meter-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+.forum-media-meter-fill--warn,
+.forum-media-meter-fill--critical {
+  background: #f59e0b;
+}
+
+.forum-media-meter-fill--frozen {
+  background: var(--pink);
+}
+
+.forum-media-upload-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.forum-media-upload-note {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.forum-media-upload-note--err {
+  color: #ff6ec7;
+  font-weight: 600;
+}
+
+.forum-media-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.forum-media-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--stroke-subtle);
+  background: var(--vessel-solid);
+}
+
+.forum-media-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.forum-tag--media {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: rgba(0, 255, 255, 0.08);
+}
+
+.forum-media-card {
+  margin: 12px 0;
+  padding: 8px;
+  border: 1px solid var(--stroke-subtle);
+  background: var(--vessel-solid);
+  max-width: 100%;
+}
+
+.forum-media-video {
+  display: block;
+  width: 100%;
+  max-height: 480px;
+  background: #000000;
+}
+
+.forum-media-img {
+  display: block;
+  max-width: 100%;
+  max-height: 520px;
+  height: auto;
+}
+
+.forum-media-audio {
+  display: block;
+  width: 100%;
+}
+
+.forum-media-caption {
+  margin-top: 6px;
+  font-family: var(--font-signal-mono);
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
 .forum-form-stack {
   display: flex;
   flex-direction: column;
@@ -1391,6 +1573,60 @@ body[data-theme="space-light"] .forum-notif-item--unread,
 body[data-theme="light"] .forum-notif-item--unread {
   border-left-color: #0369a1;
   background: rgba(3, 105, 161, 0.07);
+}
+
+body.light-mode .forum-media-drawer,
+body[data-theme="space-light"] .forum-media-drawer,
+body[data-theme="light"] .forum-media-drawer,
+body.light-mode .forum-media-card,
+body[data-theme="space-light"] .forum-media-card,
+body[data-theme="light"] .forum-media-card {
+  background: rgba(255, 255, 255, 0.78);
+}
+
+body.light-mode .forum-bb-btn--media,
+body[data-theme="space-light"] .forum-bb-btn--media,
+body[data-theme="light"] .forum-bb-btn--media,
+body.light-mode .forum-tag--media,
+body[data-theme="space-light"] .forum-tag--media,
+body[data-theme="light"] .forum-tag--media {
+  border-color: #0369a1;
+  color: #0369a1;
+}
+
+body.light-mode .forum-media-warning--warn,
+body[data-theme="space-light"] .forum-media-warning--warn,
+body[data-theme="light"] .forum-media-warning--warn,
+body.light-mode .forum-media-warning--critical,
+body[data-theme="space-light"] .forum-media-warning--critical,
+body[data-theme="light"] .forum-media-warning--critical {
+  border-color: #b45309;
+  background: rgba(180, 83, 9, 0.09);
+}
+
+body.light-mode .forum-media-warning--warn strong,
+body[data-theme="space-light"] .forum-media-warning--warn strong,
+body[data-theme="light"] .forum-media-warning--warn strong,
+body.light-mode .forum-media-warning--critical strong,
+body[data-theme="space-light"] .forum-media-warning--critical strong,
+body[data-theme="light"] .forum-media-warning--critical strong {
+  color: #92400e;
+}
+
+body.light-mode .forum-media-warning--frozen,
+body[data-theme="space-light"] .forum-media-warning--frozen,
+body[data-theme="light"] .forum-media-warning--frozen,
+body.light-mode .forum-media-upload-note--err,
+body[data-theme="space-light"] .forum-media-upload-note--err,
+body[data-theme="light"] .forum-media-upload-note--err {
+  border-color: #b91c1c;
+  color: #b91c1c;
+}
+
+body.light-mode .forum-media-warning--frozen strong,
+body[data-theme="space-light"] .forum-media-warning--frozen strong,
+body[data-theme="light"] .forum-media-warning--frozen strong {
+  color: #991b1b;
 }
 
 /* ── Responsive Breakpoints (320px .. 720px) ── */
@@ -2017,6 +2253,24 @@ body.forum-page[data-forum-theme="classic-phpbb"] .forum-topic-head,
   color: #f4f8fc;
 }
 
+body.forum-page[data-forum-theme="classic-phpbb"] .forum-media-warning--warn strong,
+body.forum-page[data-forum-theme="classic-phpbb"] .forum-media-warning--critical strong,
+body.forum-page[data-forum-theme="warm-paper"] .forum-media-warning--warn strong,
+body.forum-page[data-forum-theme="warm-paper"] .forum-media-warning--critical strong,
+body.forum-page[data-forum-theme="solarized-light"] .forum-media-warning--warn strong,
+body.forum-page[data-forum-theme="solarized-light"] .forum-media-warning--critical strong {
+  color: #92400e;
+}
+
+body.forum-page[data-forum-theme="classic-phpbb"] .forum-media-warning--frozen strong,
+body.forum-page[data-forum-theme="warm-paper"] .forum-media-warning--frozen strong,
+body.forum-page[data-forum-theme="solarized-light"] .forum-media-warning--frozen strong,
+body.forum-page[data-forum-theme="classic-phpbb"] .forum-media-upload-note--err,
+body.forum-page[data-forum-theme="warm-paper"] .forum-media-upload-note--err,
+body.forum-page[data-forum-theme="solarized-light"] .forum-media-upload-note--err {
+  color: #991b1b;
+}
+
 body.forum-page[data-forum-theme]:not([data-forum-theme="acidburn"]) .header-bar {
   background: var(--bar-bg);
   border-bottom: 1px solid var(--stroke);
@@ -2140,6 +2394,11 @@ body.forum-page[data-forum-frame="rounded"] .forum-bot-settings-box,
 body.forum-page[data-forum-frame="rounded"] .forum-notif-item,
 body.forum-page[data-forum-frame="rounded"] .forum-notif-count,
 body.forum-page[data-forum-frame="rounded"] .forum-nsfw-block,
+body.forum-page[data-forum-frame="rounded"] .forum-media-drawer,
+body.forum-page[data-forum-frame="rounded"] .forum-media-warning,
+body.forum-page[data-forum-frame="rounded"] .forum-media-item,
+body.forum-page[data-forum-frame="rounded"] .forum-media-card,
+body.forum-page[data-forum-frame="rounded"] .forum-media-meter,
 .forum-preview-stage[data-forum-frame="rounded"] .forum-btn,
 .forum-preview-stage[data-forum-frame="rounded"] .forum-avatar,
 .forum-preview-stage[data-forum-frame="rounded"] .forum-pronouns-flair,

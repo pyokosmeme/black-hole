@@ -1052,3 +1052,141 @@ test('In-app notifications, watched topics, @mentions, quotes, unread NEW state,
     globalThis.fetch = origFetch;
   }
 });
+
+test('Private R2 forum media upload, Range streaming, magic-byte validation, and 9 GB freeze work end-to-end', async () => {
+  const env = await makeSessionEnv({
+    sessions: {
+      owner: { did: OWNER_DID, handle: 'lastnpcalex.agency', pds: 'https://pds.owner', scope: ownerManageScopes },
+      alice: { did: ALICE_DID, handle: 'alice.example', pds: 'https://pds.alice.example', scope: `atproto ${fScope}` },
+      stranger: { did: STRANGER_DID, handle: 'stranger.example', pds: 'https://pds.stranger', scope: `atproto ${fScope}` },
+    },
+  });
+  const log = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = mockForumPds(log);
+
+  const reqJson = (path, method = 'GET', sessionId = null, body = null) => worker.fetch(new Request(`${FORUM_ORIGIN}${path}`, {
+    method,
+    headers: {
+      ...(sessionId ? { Cookie: `session=${sessionId}` } : {}),
+      ...(method !== 'GET' && method !== 'HEAD' ? { Origin: FORUM_ORIGIN, 'Content-Type': 'application/json' } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  }), env);
+
+  const reqUpload = (sessionId, bytes, mime, filename) => worker.fetch(new Request(`${FORUM_ORIGIN}/api/forum/media`, {
+    method: 'POST',
+    headers: {
+      ...(sessionId ? { Cookie: `session=${sessionId}` } : {}),
+      Origin: FORUM_ORIGIN,
+      'Content-Type': mime,
+      'X-Forum-Filename': encodeURIComponent(filename),
+    },
+    body: bytes,
+  }), env);
+
+  try {
+    await env.DB.prepare(
+      `INSERT INTO space_members (space_uri, did, handle, can_read, can_write, role, granted_by, pds_sync_pending, updated_at)
+       VALUES (?, ?, 'alice.example', 1, 1, 'member', ?, 0, ?)`,
+    ).bind(forumSpaceUri(), ALICE_DID, OWNER_DID, '2026-12-02T00:00:00.000Z').run();
+
+    // Unauthenticated & non-member are strictly blocked (zero leak)
+    assert.equal((await reqJson('/api/forum/media/quota', 'GET', null)).status, 401);
+    assert.equal((await reqJson('/api/forum/media/quota', 'GET', 'stranger')).status, 403);
+
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4]);
+    const mp4Bytes = new Uint8Array([
+      0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70,
+      0x69, 0x73, 0x6F, 0x6D, 0x00, 0x00, 0x02, 0x00,
+    ]);
+
+    // Spoofed SVG/HTML disguised as image/png must be rejected
+    const fakePng = new TextEncoder().encode('<svg onload=alert(1)></svg>');
+    const spoofRes = await reqUpload('alice', fakePng, 'image/png', 'evil.png');
+    assert.equal(spoofRes.status, 400);
+
+    // Oversized PNG (> 8 MB) rejected with 413
+    const hugePng = new Uint8Array(8 * 1024 * 1024 + 16);
+    hugePng.set(pngBytes.subarray(0, 8), 0);
+    const hugeRes = await reqUpload('alice', hugePng, 'image/png', 'huge.png');
+    assert.equal(hugeRes.status, 413);
+
+    // Valid PNG + MP4 uploads succeed & return safe BBCode
+    const upImgRes = await reqUpload('alice', pngBytes, 'image/png', 'shot [1].png');
+    assert.equal(upImgRes.status, 201);
+    const upImg = await upImgRes.json();
+    assert.equal(upImg.media.kind, 'image');
+    assert.match(upImg.media.bbcode, /^\[img=shot 1\.png\]\/api\/forum\/media\/[a-f0-9]+\[\/img\]$/);
+
+    const upVidRes = await reqUpload('owner', mp4Bytes, 'video/mp4', 'walkthrough.mp4');
+    assert.equal(upVidRes.status, 201);
+    const upVid = await upVidRes.json();
+    assert.equal(upVid.media.kind, 'video');
+    assert.match(upVid.media.bbcode, /^\[video=walkthrough\.mp4\]\/api\/forum\/media\/[a-f0-9]+\[\/video\]$/);
+
+    // Private streaming + HEAD + Range (206) + invalid Range (416) + non-member block (403)
+    assert.equal((await reqJson(upVid.media.url, 'GET', null)).status, 401);
+    assert.equal((await reqJson(upVid.media.url, 'GET', 'stranger')).status, 403);
+
+    const headRes = await reqJson(upVid.media.url, 'HEAD', 'alice');
+    assert.equal(headRes.status, 200);
+    assert.equal(headRes.headers.get('Accept-Ranges'), 'bytes');
+    assert.equal(headRes.headers.get('Content-Type'), 'video/mp4');
+
+    const fullRes = await reqJson(upVid.media.url, 'GET', 'alice');
+    assert.equal(fullRes.status, 200);
+    assert.equal((await fullRes.arrayBuffer()).byteLength, mp4Bytes.byteLength);
+
+    const rangeRes = await worker.fetch(new Request(`${FORUM_ORIGIN}${upVid.media.url}`, {
+      method: 'GET',
+      headers: { Cookie: 'session=alice', Range: 'bytes=0-7' },
+    }), env);
+    assert.equal(rangeRes.status, 206);
+    assert.equal(rangeRes.headers.get('Content-Range'), 'bytes 0-7/16');
+    assert.equal((await rangeRes.arrayBuffer()).byteLength, 8);
+
+    const badRangeRes = await worker.fetch(new Request(`${FORUM_ORIGIN}${upVid.media.url}`, {
+      method: 'GET',
+      headers: { Cookie: 'session=alice', Range: 'bytes=999-1000' },
+    }), env);
+    assert.equal(badRangeRes.status, 416);
+
+    // Hard 9.0 GB freeze triggers HTTP 507 & deletion unfreezes
+    await env.DB.prepare(
+      `INSERT INTO forum_media
+       (id, space_uri, uploader_did, uploader_handle, r2_key, filename, mime, kind, size_bytes, created_at, deleted)
+       VALUES ('capfiller00000001', ?, ?, 'lastnpcalex.agency', 'forum/capfiller00000001.mp4', 'archive.mp4', 'video/mp4', 'video', 8999999990, '2026-12-02T00:05:00.000Z', 0)`,
+    ).bind(forumSpaceUri(), OWNER_DID).run();
+
+    const frozenRes = await reqUpload('alice', mp4Bytes, 'video/mp4', 'overcap.mp4');
+    assert.equal(frozenRes.status, 507);
+    const frozenJson = await frozenRes.json();
+    assert.equal(frozenJson.quota.warnLevel, 'frozen');
+
+    // Non-owner regular member cannot delete someone else's attachment (403)
+    const forbidDel = await reqJson('/api/forum/media/capfiller00000001', 'DELETE', 'alice');
+    assert.equal(forbidDel.status, 403);
+
+    // Owner/uploader deletes filler -> unfreezes uploads cleanly
+    const ownerDel = await reqJson('/api/forum/media/capfiller00000001', 'DELETE', 'owner');
+    assert.equal(ownerDel.status, 200);
+    assert.equal((await ownerDel.json()).quota.frozen, false);
+
+    const retryRes = await reqUpload('alice', mp4Bytes, 'video/mp4', 'unfrozen.mp4');
+    assert.equal(retryRes.status, 201);
+
+    // BBCode renderer allows internal /api/forum/media/:id tags, hides inside [nsfw], rejects external video URLs
+    const rendered = renderForumMarkup(
+      `${upVid.media.bbcode}\n${upImg.media.bbcode}\n[audio=Clip.wav]/api/forum/media/abcdef0123456789[/audio]\n[video]https://evil.example/a.mp4[/video]\n[nsfw]${upVid.media.bbcode}[/nsfw]`,
+      { nsfwMode: 'hide' },
+    );
+    assert.match(rendered, /<video class="forum-media-video" controls playsinline preload="metadata" src="\/api\/forum\/media\/[a-f0-9]+"><\/video>/);
+    assert.match(rendered, /<img class="forum-media-img" src="\/api\/forum\/media\/[a-f0-9]+"/);
+    assert.match(rendered, /<audio class="forum-media-audio" controls preload="metadata" src="\/api\/forum\/media\/abcdef0123456789"><\/audio>/);
+    assert.equal(rendered.includes('evil.example/a.mp4</video>'), false);
+    assert.equal(rendered.includes('data-nsfw-hidden="true"'), true);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

@@ -63,5 +63,11 @@
       "database_id": "f677282c-957a-41ef-b996-af825a439674",
       "migrations_dir": "migrations"
     }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "MEDIA",
+      "bucket_name": "black-hole-forum-media"
+    }
   ]
 }

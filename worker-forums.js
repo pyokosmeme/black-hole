@@ -62,6 +62,15 @@ import { hasSpaceScope } from './worker-comments.js';
 
 const PAGE_SIZE = 20;
 const LEXICONS_META_URI = 'meta:lexicons';
+const MEDIA_HARD_CAP_BYTES = 9_000_000_000;
+const MEDIA_FREE_TIER_BYTES = 10_000_000_000;
+const MEDIA_LIMITS = {
+  image: 8 * 1024 * 1024,
+  video: 25 * 1024 * 1024,
+  audio: 10 * 1024 * 1024,
+};
+const MEDIA_MAX_BYTES = 25 * 1024 * 1024;
+const UNSUPPORTED_ISOBMFF_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'mif1', 'msf1', 'avif', 'avis']);
 
 async function isLexiconsPublished(env) {
   const row = await env.DB.prepare(
@@ -243,6 +252,167 @@ async function resolveForumGate(request, env, ctx, { probePds = true } = {}) {
 function buildAvatarUrl(did, avatarMime, updatedAt) {
   if (!did || !avatarMime) return null;
   return `/api/forum/avatar/${encodeURIComponent(did)}?v=${encodeURIComponent(updatedAt || '1')}`;
+}
+
+function sanitizeMediaFilename(raw) {
+  const cleaned = String(raw || '')
+    .replace(/[\r\n\t\x00-\x1F\x7F/\\"]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return (cleaned || 'attachment').slice(0, 80);
+}
+
+function makeMediaBbcode(kind, id, filename) {
+  const tag = kind === 'image' ? 'img' : (kind === 'audio' ? 'audio' : 'video');
+  const safeLabel = sanitizeMediaFilename(filename).replace(/[\[\]=]+/g, '').replace(/\s+/g, ' ').trim();
+  const attr = safeLabel ? `=${safeLabel}` : '';
+  return `[${tag}${attr}]/api/forum/media/${id}[/${tag}]`;
+}
+
+function formatAsciiTag(bytes, start, len = 4) {
+  let out = '';
+  for (let i = 0; i < len; i++) out += String.fromCharCode(bytes[start + i] || 0);
+  return out;
+}
+
+function detectForumMedia(bytes, declaredMime = '', filename = '') {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 4) return null;
+  const mimeHint = String(declaredMime || '').toLowerCase();
+  const nameHint = String(filename || '').toLowerCase();
+
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (bytes.length >= 8 &&
+      bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47 &&
+      bytes[4] === 0x0D && bytes[5] === 0x0A && bytes[6] === 0x1A && bytes[7] === 0x0A) {
+    return { mime: 'image/png', kind: 'image', ext: 'png' };
+  }
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xFF && bytes[1] === 0xD8 && bytes[2] === 0xFF) {
+    return { mime: 'image/jpeg', kind: 'image', ext: 'jpg' };
+  }
+  // GIF: GIF87a / GIF89a
+  if (bytes.length >= 6) {
+    const sig6 = formatAsciiTag(bytes, 0, 6);
+    if (sig6 === 'GIF87a' || sig6 === 'GIF89a') {
+      return { mime: 'image/gif', kind: 'image', ext: 'gif' };
+    }
+  }
+  // RIFF container (WebP or WAV)
+  if (bytes.length >= 12 && formatAsciiTag(bytes, 0, 4) === 'RIFF') {
+    const form = formatAsciiTag(bytes, 8, 4);
+    if (form === 'WEBP') return { mime: 'image/webp', kind: 'image', ext: 'webp' };
+    if (form === 'WAVE') return { mime: 'audio/wav', kind: 'audio', ext: 'wav' };
+  }
+  // Ogg container
+  if (formatAsciiTag(bytes, 0, 4) === 'OggS') {
+    return { mime: 'audio/ogg', kind: 'audio', ext: 'ogg' };
+  }
+  // ISO BMFF (MP4 / M4A video or audio)
+  if (bytes.length >= 12 && formatAsciiTag(bytes, 4, 4) === 'ftyp') {
+    const brand = formatAsciiTag(bytes, 8, 4).toLowerCase();
+    if (UNSUPPORTED_ISOBMFF_BRANDS.has(brand)) return null;
+    if (mimeHint.startsWith('audio/') || nameHint.endsWith('.m4a')) {
+      return { mime: 'audio/mp4', kind: 'audio', ext: 'm4a' };
+    }
+    return { mime: 'video/mp4', kind: 'video', ext: 'mp4' };
+  }
+  // EBML (WebM video or audio)
+  if (bytes[0] === 0x1A && bytes[1] === 0x45 && bytes[2] === 0xDF && bytes[3] === 0xA3) {
+    if (mimeHint.startsWith('audio/') || nameHint.endsWith('.weba')) {
+      return { mime: 'audio/webm', kind: 'audio', ext: 'weba' };
+    }
+    return { mime: 'video/webm', kind: 'video', ext: 'webm' };
+  }
+  // MP3 (ID3 tag or MPEG audio sync)
+  if (formatAsciiTag(bytes, 0, 3) === 'ID3' ||
+      (bytes[0] === 0xFF && (bytes[1] & 0xE0) === 0xE0 && (bytes[1] & 0x06) !== 0)) {
+    return { mime: 'audio/mpeg', kind: 'audio', ext: 'mp3' };
+  }
+  return null;
+}
+
+function parseByteRange(rangeHeader, totalSize) {
+  if (!rangeHeader || !Number.isFinite(totalSize) || totalSize <= 0) return null;
+  const m = String(rangeHeader).trim().match(/^bytes=(\d*)-(\d*)$/i);
+  if (!m) return { invalid: true };
+  const [, rawStart, rawEnd] = m;
+  if (!rawStart && !rawEnd) return { invalid: true };
+  let start;
+  let end;
+  if (!rawStart) {
+    const suffix = Number(rawEnd);
+    if (!Number.isFinite(suffix) || suffix <= 0) return { invalid: true };
+    start = Math.max(0, totalSize - suffix);
+    end = totalSize - 1;
+  } else {
+    start = Number(rawStart);
+    end = rawEnd ? Math.min(totalSize - 1, Number(rawEnd)) : totalSize - 1;
+  }
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= totalSize || end < start) {
+    return { invalid: true };
+  }
+  return { start, end };
+}
+
+function randomMediaId() {
+  const bytes = new Uint8Array(10);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function getForumMediaQuota(env, spaceUri) {
+  const row = await env.DB.prepare(
+    'SELECT COALESCE(SUM(size_bytes), 0) AS used_bytes, COUNT(*) AS file_count FROM forum_media WHERE space_uri = ? AND deleted = 0',
+  ).bind(spaceUri).first();
+  const usedBytes = Number(row?.used_bytes || 0);
+  const fileCount = Number(row?.file_count || 0);
+  const remainingBytes = Math.max(0, MEDIA_HARD_CAP_BYTES - usedBytes);
+  const percentUsed = Math.min(100, Math.round((usedBytes / MEDIA_HARD_CAP_BYTES) * 1000) / 10);
+  const frozen = usedBytes >= MEDIA_HARD_CAP_BYTES;
+  const warnLevel = frozen
+    ? 'frozen'
+    : (usedBytes >= MEDIA_HARD_CAP_BYTES * 0.85 ? 'critical' : (usedBytes >= MEDIA_HARD_CAP_BYTES * 0.70 ? 'warn' : 'ok'));
+  return {
+    enabled: Boolean(env.MEDIA),
+    usedBytes,
+    hardCapBytes: MEDIA_HARD_CAP_BYTES,
+    freeTierBytes: MEDIA_FREE_TIER_BYTES,
+    remainingBytes,
+    percentUsed,
+    fileCount,
+    frozen,
+    warnLevel,
+    limits: MEDIA_LIMITS,
+  };
+}
+
+function formatMediaItem(row, viewerDid, isAdmin) {
+  const safeName = sanitizeMediaFilename(row.filename);
+  return {
+    id: row.id,
+    url: `/api/forum/media/${row.id}`,
+    filename: safeName,
+    mime: row.mime,
+    kind: row.kind,
+    sizeBytes: Number(row.size_bytes || 0),
+    uploaderDid: row.uploader_did,
+    uploaderHandle: row.uploader_handle || row.uploader_did,
+    createdAt: row.created_at,
+    bbcode: makeMediaBbcode(row.kind, row.id, safeName),
+    canDelete: Boolean(isAdmin || row.uploader_did === viewerDid),
+  };
+}
+
+function mediaHeaders(row, extra = {}) {
+  const safeDisp = sanitizeMediaFilename(row.filename).replace(/[^\x20-\x7E]|["\\]/g, '_');
+  return {
+    'Content-Type': row.mime,
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': 'private, max-age=86400, immutable',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Disposition': `inline; filename="${safeDisp}"`,
+    ...extra,
+  };
 }
 
 function parseProfilePrefs(prefsJson) {
@@ -775,6 +945,213 @@ export async function handleForumRequest(request, env, ctx) {
       });
     } catch {
       return new Response('Avatar not found', { status: 404 });
+    }
+  }
+
+  // ── GET /api/forum/media/quota (storage meter & hard 9 GB freeze status) ──
+  if (pathname === '/api/forum/media/quota' && request.method === 'GET') {
+    const quota = await getForumMediaQuota(env, fSpace);
+    return jsonResponse(quota, 200, request);
+  }
+
+  // ── GET /api/forum/media (member's own uploads, or ?scope=all for Admin/Owner) ──
+  if (pathname === '/api/forum/media' && request.method === 'GET') {
+    const scopeAll = isAdmin && url.searchParams.get('scope') === 'all';
+    const sql = scopeAll
+      ? 'SELECT * FROM forum_media WHERE space_uri = ? AND deleted = 0 ORDER BY created_at DESC LIMIT 100'
+      : 'SELECT * FROM forum_media WHERE space_uri = ? AND uploader_did = ? AND deleted = 0 ORDER BY created_at DESC LIMIT 50';
+    const rows = scopeAll
+      ? (await env.DB.prepare(sql).bind(fSpace).all()).results || []
+      : (await env.DB.prepare(sql).bind(fSpace, session.did).all()).results || [];
+    const quota = await getForumMediaQuota(env, fSpace);
+    return jsonResponse({
+      quota,
+      items: rows.map(r => formatMediaItem(r, session.did, isAdmin)),
+    }, 200, request);
+  }
+
+  // ── POST /api/forum/media (private R2 upload gated behind forum membership & 9 GB freeze) ──
+  if (pathname === '/api/forum/media' && request.method === 'POST') {
+    if (!env.MEDIA) {
+      return jsonResponse({ error: 'Forum media storage (R2) is not configured.' }, 503, request);
+    }
+    const contentLength = Number(request.headers.get('Content-Length') || 0);
+    if (Number.isFinite(contentLength) && contentLength > MEDIA_MAX_BYTES + 65536) {
+      return jsonResponse({ error: 'File exceeds maximum upload size (25 MB).' }, 413, request);
+    }
+
+    const reqType = String(request.headers.get('Content-Type') || '').toLowerCase();
+    let bytes;
+    let rawName = '';
+    let declaredMime = '';
+    if (reqType.startsWith('multipart/form-data')) {
+      const form = await request.formData().catch(() => null);
+      const file = form?.get('file');
+      if (!file || typeof file === 'string' || typeof file.arrayBuffer !== 'function') {
+        return jsonResponse({ error: 'Missing file upload field.' }, 400, request);
+      }
+      rawName = file.name || '';
+      declaredMime = file.type || '';
+      bytes = new Uint8Array(await file.arrayBuffer());
+    } else {
+      const headerName = request.headers.get('X-Forum-Filename') || '';
+      try {
+        rawName = decodeURIComponent(headerName);
+      } catch {
+        rawName = headerName;
+      }
+      declaredMime = reqType.split(';')[0].trim();
+      bytes = new Uint8Array(await request.arrayBuffer());
+    }
+
+    if (!bytes.byteLength) {
+      return jsonResponse({ error: 'Cannot upload an empty file.' }, 400, request);
+    }
+    if (bytes.byteLength > MEDIA_MAX_BYTES) {
+      return jsonResponse({ error: 'File exceeds maximum upload size (25 MB).' }, 413, request);
+    }
+
+    const filename = sanitizeMediaFilename(rawName);
+    const detected = detectForumMedia(bytes, declaredMime, filename);
+    if (!detected) {
+      return jsonResponse({
+        error: 'Unsupported file type. Allowed: MP4/WebM video, PNG/JPG/WebP/GIF images, MP3/OGG/WAV/M4A audio.',
+      }, 400, request);
+    }
+
+    const kindCap = MEDIA_LIMITS[detected.kind] || MEDIA_MAX_BYTES;
+    if (bytes.byteLength > kindCap) {
+      const mbCap = Math.round(kindCap / (1024 * 1024));
+      return jsonResponse({ error: `${detected.kind} attachment exceeds the ${mbCap} MB per-file limit.` }, 413, request);
+    }
+
+    const quota = await getForumMediaQuota(env, fSpace);
+    if (quota.frozen || quota.usedBytes + bytes.byteLength > MEDIA_HARD_CAP_BYTES) {
+      return jsonResponse({
+        error: 'Forum media uploads are frozen: adding this file would exceed the 9.0 GB free-tier cap. Delete older uploads or link external media instead.',
+        quota,
+      }, 507, request);
+    }
+
+    const id = randomMediaId();
+    const r2Key = `forum/${id}.${detected.ext}`;
+    const nowIso = new Date().toISOString();
+    await env.MEDIA.put(r2Key, bytes, {
+      httpMetadata: { contentType: detected.mime },
+      customMetadata: {
+        spaceUri: fSpace,
+        uploaderDid: session.did,
+        filename,
+      },
+    });
+
+    try {
+      await env.DB.prepare(
+        `INSERT INTO forum_media
+         (id, space_uri, uploader_did, uploader_handle, r2_key, filename, mime, kind, size_bytes, created_at, deleted)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+      ).bind(
+        id,
+        fSpace,
+        session.did,
+        session.handle || session.did,
+        r2Key,
+        filename,
+        detected.mime,
+        detected.kind,
+        bytes.byteLength,
+        nowIso,
+      ).run();
+    } catch (err) {
+      await env.MEDIA.delete(r2Key).catch(() => {});
+      throw err;
+    }
+
+    const updatedQuota = await getForumMediaQuota(env, fSpace);
+    if (updatedQuota.usedBytes > MEDIA_HARD_CAP_BYTES) {
+      await env.DB.prepare('DELETE FROM forum_media WHERE id = ?').bind(id).run();
+      await env.MEDIA.delete(r2Key).catch(() => {});
+      const rolledBack = await getForumMediaQuota(env, fSpace);
+      return jsonResponse({
+        error: 'Forum media uploads are frozen: 9.0 GB storage cap reached while saving this file.',
+        quota: rolledBack,
+      }, 507, request);
+    }
+
+    return jsonResponse({
+      ok: true,
+      media: formatMediaItem({
+        id,
+        filename,
+        mime: detected.mime,
+        kind: detected.kind,
+        size_bytes: bytes.byteLength,
+        uploader_did: session.did,
+        uploader_handle: session.handle || session.did,
+        created_at: nowIso,
+      }, session.did, isAdmin),
+      quota: updatedQuota,
+    }, 201, request);
+  }
+
+  // ── GET / HEAD / DELETE /api/forum/media/:id ──
+  const mediaMatch = pathname.match(/^\/api\/forum\/media\/([a-z0-9]{8,40})$/i);
+  if (mediaMatch) {
+    const mediaId = mediaMatch[1];
+    const row = await env.DB.prepare(
+      'SELECT * FROM forum_media WHERE id = ? AND space_uri = ? AND deleted = 0',
+    ).bind(mediaId, fSpace).first();
+
+    if (request.method === 'DELETE') {
+      if (!row) return jsonResponse({ error: 'Attachment not found' }, 404, request);
+      if (!isAdmin && row.uploader_did !== session.did) {
+        return jsonResponse({ error: 'You do not have permission to delete this attachment.' }, 403, request);
+      }
+      if (env.MEDIA) await env.MEDIA.delete(row.r2_key);
+      await env.DB.prepare(
+        'UPDATE forum_media SET deleted = 1, deleted_at = ? WHERE id = ? AND space_uri = ?',
+      ).bind(new Date().toISOString(), mediaId, fSpace).run();
+      const updatedQuota = await getForumMediaQuota(env, fSpace);
+      return jsonResponse({ ok: true, id: mediaId, quota: updatedQuota }, 200, request);
+    }
+
+    if (request.method === 'HEAD' || request.method === 'GET') {
+      if (!row || !env.MEDIA) return new Response('Attachment not found', { status: 404 });
+      const totalSize = Number(row.size_bytes || 0);
+      if (request.method === 'HEAD') {
+        return new Response(null, {
+          status: 200,
+          headers: mediaHeaders(row, { 'Content-Length': String(totalSize) }),
+        });
+      }
+      const rangeHeader = request.headers.get('Range');
+      if (rangeHeader) {
+        const parsedRange = parseByteRange(rangeHeader, totalSize);
+        if (parsedRange?.invalid) {
+          return new Response('Range Not Satisfiable', {
+            status: 416,
+            headers: { 'Content-Range': `bytes */${totalSize}` },
+          });
+        }
+        if (parsedRange) {
+          const length = parsedRange.end - parsedRange.start + 1;
+          const obj = await env.MEDIA.get(row.r2_key, { range: { offset: parsedRange.start, length } });
+          if (!obj) return new Response('Attachment not found', { status: 404 });
+          return new Response(obj.body, {
+            status: 206,
+            headers: mediaHeaders(row, {
+              'Content-Range': `bytes ${parsedRange.start}-${parsedRange.end}/${totalSize}`,
+              'Content-Length': String(length),
+            }),
+          });
+        }
+      }
+      const obj = await env.MEDIA.get(row.r2_key);
+      if (!obj) return new Response('Attachment not found', { status: 404 });
+      return new Response(obj.body, {
+        status: 200,
+        headers: mediaHeaders(row, { 'Content-Length': String(totalSize) }),
+      });
     }
   }
 
