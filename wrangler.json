@@ -17,10 +17,21 @@
     "directory": ".",
     "not_found_handling": "single-page-application",
     "run_worker_first": [
+      "/",
       "/api/*",
       "/p/*",
       "/forums",
       "/forums/*",
+      "/board/*",
+      "/topic/*",
+      "/members",
+      "/members/*",
+      "/search",
+      "/search/*",
+      "/profile",
+      "/profile/*",
+      "/mod",
+      "/mod/*",
       "/llms.txt",
       "/.well-known/*",
       "/xrpc/*",
@@ -45,7 +56,7 @@
     {
       "binding": "DB",
       "database_name": "black-hole-spaces",
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "database_id": "f677282c-957a-41ef-b996-af825a439674",
       "migrations_dir": "migrations"
     }
   ]

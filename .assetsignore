@@ -107,4 +107,12 @@ nav-menu-Kayleighbot.js
 /.deploy-surfaces-*.zip
 /tmp_*.png
 /verify-labels.mjs
-/$null 
+/*.ps1
+/*.tsx
+/*.mjs
+/*.tgz
+/bluesky-labeler-scraping-trunk/
+/!html.includes(c))
+/(.{0
+/.{0
+/$null
