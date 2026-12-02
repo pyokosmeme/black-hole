@@ -102,6 +102,7 @@ def make_forum_state(role='owner'):
             'lastPostAuthorHandle': 'lastnpcalex.agency',
             'authorProfile': {
                 'displayName': 'Alice Null',
+                'pronouns': 'she/they',
                 'title': 'Signal Runner',
                 'signature': '[i]Orbital relay // node 04[/i] — [url=https://lastnpcalex.agency]lastnpcalex.agency[/url]',
                 'location': 'Ya Ke Lagrange',
@@ -125,6 +126,7 @@ def make_forum_state(role='owner'):
                 'updatedAt': None,
                 'authorProfile': {
                     'displayName': 'Author NPC Alex',
+                    'pronouns': 'he/they',
                     'title': 'Space Authority',
                     'signature': '[b]TRANSMIT // END[/b]',
                     'location': 'Event Horizon',
@@ -135,12 +137,13 @@ def make_forum_state(role='owner'):
             }
         ],
         'members': [
-            {'did': OWNER_DID, 'handle': 'lastnpcalex.agency', 'role': 'owner', 'display_name': 'Author NPC Alex', 'title': 'Space Authority', 'location': 'Event Horizon', 'post_count': 42, 'joined_at': '2026-06-01T00:00:00.000Z', 'pds_sync_pending': 0, 'avatarUrl': None},
-            {'did': ADMIN_DID, 'handle': 'mod.example', 'role': 'admin', 'display_name': 'Mod Proxy', 'title': 'Delegated Admin', 'location': 'Relay 2', 'post_count': 9, 'joined_at': '2026-10-01T00:00:00.000Z', 'pds_sync_pending': 0, 'avatarUrl': None},
-            {'did': ALICE_DID, 'handle': 'alice.example', 'role': 'member', 'display_name': 'Alice Null', 'title': 'Signal Runner', 'location': 'Ya Ke Lagrange', 'post_count': 14, 'joined_at': '2026-09-01T00:00:00.000Z', 'pds_sync_pending': 0, 'avatarUrl': None},
+            {'did': OWNER_DID, 'handle': 'lastnpcalex.agency', 'role': 'owner', 'display_name': 'Author NPC Alex', 'pronouns': 'he/they', 'title': 'Space Authority', 'location': 'Event Horizon', 'post_count': 42, 'joined_at': '2026-06-01T00:00:00.000Z', 'pds_sync_pending': 0, 'avatarUrl': None},
+            {'did': ADMIN_DID, 'handle': 'mod.example', 'role': 'admin', 'display_name': 'Mod Proxy', 'pronouns': 'they/them', 'title': 'Delegated Admin', 'location': 'Relay 2', 'post_count': 9, 'joined_at': '2026-10-01T00:00:00.000Z', 'pds_sync_pending': 0, 'avatarUrl': None},
+            {'did': ALICE_DID, 'handle': 'alice.example', 'role': 'member', 'display_name': 'Alice Null', 'pronouns': 'she/they', 'title': 'Signal Runner', 'location': 'Ya Ke Lagrange', 'post_count': 14, 'joined_at': '2026-09-01T00:00:00.000Z', 'pds_sync_pending': 0, 'avatarUrl': None},
         ],
         'profile': {
             'displayName': 'Author NPC Alex',
+            'pronouns': 'he/they',
             'title': 'Space Authority',
             'signature': '[b]TRANSMIT // END[/b]',
             'location': 'Event Horizon',
@@ -230,6 +233,7 @@ def make_router(state):
                 'hasSpaceScope': True,
                 'hasManageScope': role == 'owner',
                 'pdsSyncPendingCount': 0,
+                'pronouns': state['profile']['pronouns'],
                 'avatarUrl': state['profile']['avatarUrl'],
                 'prefs': state['profile']['prefs'],
             })
@@ -284,6 +288,7 @@ def make_router(state):
                 'lastPostAuthorHandle': state['handle'],
                 'authorProfile': {
                     'displayName': 'Author NPC Alex',
+                    'pronouns': 'he/they',
                     'title': 'Space Authority',
                     'signature': '[b]TRANSMIT // END[/b]',
                     'location': 'Event Horizon',
@@ -344,6 +349,7 @@ def make_router(state):
                 'updatedAt': None,
                 'authorProfile': {
                     'displayName': 'Author NPC Alex',
+                    'pronouns': 'he/they',
                     'title': 'Space Authority',
                     'signature': '[b]TRANSMIT // END[/b]',
                     'location': 'Event Horizon',
@@ -388,7 +394,7 @@ def make_router(state):
                     state['avatarBytes'] = base64.b64decode(body['avatarData'])
                     state['avatarMime'] = body.get('avatarMime') or 'image/webp'
                     state['profile']['avatarUrl'] = f"/api/forum/avatar/{state['did']}?v=1"
-                for k in ('displayName', 'title', 'signature', 'location'):
+                for k in ('displayName', 'pronouns', 'title', 'signature', 'location'):
                     if k in body:
                         state['profile'][k] = body[k]
                 if isinstance(body.get('prefs'), dict):
@@ -651,6 +657,9 @@ def run():
         assert page.locator('.forum-code').count() >= 1
         assert page.locator('.forum-spoiler').count() >= 1
         assert page.locator('.forum-signature').count() >= 2
+        assert page.locator('.forum-postbit .forum-pronouns-flair').count() >= 2
+        assert 'she/they' in page.locator('.forum-postbit .forum-pronouns-flair').nth(0).inner_text()
+        assert 'he/they' in page.locator('.forum-postbit .forum-pronouns-flair').nth(1).inner_text()
         page.screenshot(path=str(SHOTS / 'forums-thread-dark-1366.png'))
 
         # Check Light Cobalt polarity on thread postbits + mobile 390x844
@@ -676,9 +685,12 @@ def run():
         # Members, Settings & Live Appearance Preview, Mod/Admin (Owner sees Admins tab!)
         page.locator('.forum-tab-btn[data-nav="members"]').click()
         page.wait_for_selector('.forum-data-table')
+        assert page.locator('.forum-data-table .forum-pronouns-flair').count() >= 2
         page.locator('.forum-tab-btn[data-nav="profile"]').click()
         page.wait_for_selector('#profile-h')
         page.wait_for_selector('#forum-settings-preview .forum-postbit')
+        page.locator('input[name="pronouns"]').fill('fae/faer')
+        assert page.locator('#forum-settings-preview .forum-pronouns-flair').inner_text() == 'fae/faer'
         page.screenshot(path=str(SHOTS / 'forums-settings-1366.png'))
 
         # Switch to Classic phpBB skin + Clean Sans + Solid background -> verify preview & live page update cleanly
@@ -703,6 +715,8 @@ def run():
         page.wait_for_selector('#forum-settings-preview .forum-postbit')
         assert page.evaluate('document.body.getAttribute("data-forum-theme") === "clean-dark"')
         assert page.evaluate('document.body.getAttribute("data-forum-frame") === "rounded"')
+        assert page.locator('#forum-viewer-pronouns').is_visible()
+        assert page.locator('#forum-viewer-pronouns').inner_text() == 'fae/faer'
         page.screenshot(path=str(SHOTS / 'forums-clean-dark-1366.png'))
 
         page.set_viewport_size({'width': 390, 'height': 844})

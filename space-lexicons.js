@@ -189,6 +189,7 @@ export const SPACE_LEXICONS = [
           required: ['updatedAt'],
           properties: {
             displayName: { type: 'string', maxLength: 80 },
+            pronouns: { type: 'string', maxLength: 48 },
             title: { type: 'string', maxLength: 80 },
             signature: { type: 'string', maxLength: 1000 },
             location: { type: 'string', maxLength: 80 },

@@ -363,9 +363,10 @@ test('Member settings store private Space PFP, forum-only preferences, and gate 
     });
     assert.equal(badMagic.status, 400);
 
-    // Alice saves display name, signature, Space PFP, and forum-only styling preferences
+    // Alice saves display name, pronouns flair, signature, Space PFP, and forum-only styling preferences
     const saveRes = await req('/api/forum/profile', 'PUT', 'alice', {
       displayName: 'Alice Null',
+      pronouns: 'she/they',
       title: 'Signal Runner',
       location: 'Orbital-4',
       signature: '[b]0xCAFE[/b]',
@@ -386,13 +387,14 @@ test('Member settings store private Space PFP, forum-only preferences, and gate 
     });
     assert.equal(saveRes.status, 200);
     const saved = await saveRes.json();
+    assert.equal(saved.pronouns, 'she/they');
     assert.ok(saved.avatarUrl.startsWith(`/api/forum/avatar/${encodeURIComponent(ALICE_DID)}`));
     assert.equal(saved.prefs.theme, 'classic-phpbb');
     assert.equal(saved.prefs.customBg, '#ddeeff');
     assert.equal(saved.prefs.font, 'sans');
     assert.equal('maliciousExtra' in saved.prefs, false);
 
-    // Updating only displayName preserves existing Space PFP and preferences
+    // Updating only displayName preserves existing pronouns, Space PFP, and preferences
     const partialRes = await req('/api/forum/profile', 'PUT', 'alice', {
       displayName: 'Alice Updated',
       title: 'Signal Runner',
@@ -401,6 +403,7 @@ test('Member settings store private Space PFP, forum-only preferences, and gate 
     });
     assert.equal(partialRes.status, 200);
     const partial = await partialRes.json();
+    assert.equal(partial.pronouns, 'she/they');
     assert.ok(partial.avatarUrl);
     assert.equal(partial.prefs.theme, 'classic-phpbb');
 
@@ -416,15 +419,31 @@ test('Member settings store private Space PFP, forum-only preferences, and gate 
     assert.equal((await req(`/api/forum/avatar/${encodeURIComponent(ALICE_DID)}`, 'GET', null)).status, 401);
     assert.equal((await req(`/api/forum/avatar/${encodeURIComponent(ALICE_DID)}`, 'GET', 'stranger')).status, 403);
 
-    // /api/forum/me exposes Alice's own prefs + avatarUrl, while /api/forum/members hides private prefs
+    // /api/forum/me and /api/forum/profile expose Alice's pronouns, prefs, and avatarUrl, while /api/forum/members exposes pronouns without private prefs
     const aliceMe = await (await req('/api/forum/me', 'GET', 'alice')).json();
+    assert.equal(aliceMe.pronouns, 'she/they');
     assert.equal(aliceMe.prefs.theme, 'classic-phpbb');
     assert.ok(aliceMe.avatarUrl);
 
+    const aliceProf = await (await req('/api/forum/profile', 'GET', 'alice')).json();
+    assert.equal(aliceProf.pronouns, 'she/they');
+
     const membersRes = await (await req('/api/forum/members', 'GET', 'owner')).json();
     const aliceRow = membersRes.members.find(m => m.did === ALICE_DID);
+    assert.equal(aliceRow.pronouns, 'she/they');
     assert.ok(aliceRow.avatarUrl);
     assert.equal('prefs' in aliceRow, false);
+
+    // Topic authorProfile includes pronouns flair for thread postbits
+    const topicRes = await req('/api/forum/topics', 'POST', 'alice', {
+      boardSlug: 'general',
+      title: 'Pronouns Check',
+      body: 'Checking flair visibility.',
+    });
+    assert.equal(topicRes.status, 201);
+    const { rkey: aliceTopRkey } = await topicRes.json();
+    const fetchedTopic = await (await req(`/api/forum/topics/${encodeURIComponent(ALICE_DID)}/${aliceTopRkey}`, 'GET', 'owner')).json();
+    assert.equal(fetchedTopic.topic.authorProfile.pronouns, 'she/they');
   } finally {
     globalThis.fetch = origFetch;
   }

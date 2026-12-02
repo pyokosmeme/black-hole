@@ -25,6 +25,7 @@ const viewEl = document.getElementById('forum-view');
 const viewerAvatarEl = document.getElementById('forum-viewer-avatar');
 const viewerHandleEl = document.getElementById('forum-viewer-handle');
 const viewerBadgeEl = document.getElementById('forum-viewer-badge');
+const viewerPronounsEl = document.getElementById('forum-viewer-pronouns');
 const modTabEl = document.getElementById('forum-tab-mod');
 const logoutBtn = document.getElementById('forum-logout-btn');
 
@@ -207,6 +208,12 @@ function roleBadge(role) {
   return el('span', { class: cls }, r.toUpperCase());
 }
 
+function pronounsFlair(pronouns) {
+  const clean = String(pronouns || '').trim();
+  if (!clean) return null;
+  return el('span', { class: 'forum-pronouns-flair', title: 'Pronouns' }, clean);
+}
+
 const DEFAULT_PREFS = {
   theme: 'acidburn',
   background: 'default',
@@ -357,6 +364,11 @@ function renderAvatarEl(avatarUrl, label, extraClass = '') {
 }
 
 function syncViewerStrip() {
+  if (viewerPronounsEl) {
+    const cleanPronouns = String(me?.pronouns || '').trim();
+    viewerPronounsEl.textContent = cleanPronouns;
+    viewerPronounsEl.hidden = !cleanPronouns;
+  }
   if (!viewerAvatarEl) return;
   viewerAvatarEl.innerHTML = '';
   const initials = getInitials(me?.handle || '?');
@@ -797,7 +809,10 @@ function buildPostbit(item, { isOp, postNumber, board, topic, onQuote, onRefresh
     renderAvatarEl(prof.avatarUrl, prof.displayName || item.authorHandle, 'forum-avatar--postbit forum-postbit-avatar'),
     el('span', { class: 'forum-author-handle' }, '@' + item.authorHandle),
     prof.displayName ? el('div', { class: 'forum-author-display' }, prof.displayName) : null,
-    roleBadge(prof.role),
+    el('div', { class: 'forum-flair-row' },
+      roleBadge(prof.role),
+      pronounsFlair(prof.pronouns),
+    ),
     prof.title ? el('div', { class: 'forum-author-rank' }, prof.title) : null,
     el('div', { class: 'forum-author-meta' },
       el('div', {}, `Posts: ${prof.postCount || 0}`),
@@ -1106,7 +1121,10 @@ async function renderMembers() {
         el('div', { class: 'forum-member-ident' },
           renderAvatarEl(m.avatarUrl, m.display_name || m.handle, 'forum-avatar--sm forum-member-avatar'),
           el('div', {},
-            el('div', {}, '@' + m.handle),
+            el('div', { class: 'forum-member-name-row' },
+              el('span', {}, '@' + m.handle),
+              pronounsFlair(m.pronouns),
+            ),
             m.display_name ? el('div', { class: 'forum-topic-sub' }, m.display_name) : null,
           ),
         ),
@@ -1212,6 +1230,7 @@ async function renderProfile() {
 
   const savedSnapshot = {
     displayName: prof.displayName || '',
+    pronouns: prof.pronouns || '',
     title: prof.title || '',
     location: prof.location || '',
     signature: prof.signature || '',
@@ -1227,6 +1246,7 @@ async function renderProfile() {
   let dirty = false;
 
   const dn = el('input', { type: 'text', class: 'forum-input', value: savedSnapshot.displayName, maxlength: '80', placeholder: 'Optional display name' });
+  const pronounsIn = el('input', { type: 'text', name: 'pronouns', class: 'forum-input', value: savedSnapshot.pronouns, maxlength: '48', placeholder: 'Choose anything (e.g. she/her, they/them, he/they, any)' });
   const title = el('input', { type: 'text', class: 'forum-input', value: savedSnapshot.title, maxlength: '80', placeholder: 'Custom rank / title' });
   const loc = el('input', { type: 'text', class: 'forum-input', value: savedSnapshot.location, maxlength: '80', placeholder: 'System / node location' });
   const sig = el('textarea', { class: 'forum-textarea', rows: '4', maxlength: '1000', placeholder: 'Classic forum signature (BBCode supported)...' }, savedSnapshot.signature);
@@ -1378,7 +1398,10 @@ async function renderProfile() {
           renderAvatarEl(previewAvatarUrl, dn.value.trim() || me.handle, 'forum-avatar--postbit forum-postbit-avatar'),
           el('span', { class: 'forum-author-handle' }, '@' + me.handle),
           dn.value.trim() ? el('div', { class: 'forum-author-display' }, dn.value.trim()) : null,
-          roleBadge(prof.role || me.role),
+          el('div', { class: 'forum-flair-row' },
+            roleBadge(prof.role || me.role),
+            pronounsFlair(pronounsIn.value),
+          ),
           title.value.trim() ? el('div', { class: 'forum-author-rank' }, title.value.trim()) : null,
           el('div', { class: 'forum-author-meta' },
             el('div', {}, `Posts: ${prof.postCount || 0}`),
@@ -1460,7 +1483,7 @@ async function renderProfile() {
     updateDraft(true);
   });
 
-  [dn, title, loc, sig].forEach(inp => inp.addEventListener('input', () => updateDraft(true)));
+  [dn, pronounsIn, title, loc, sig].forEach(inp => inp.addEventListener('input', () => updateDraft(true)));
   bgSelect.addEventListener('change', () => { draftPrefs.background = bgSelect.value; updateDraft(true); });
   customBgInput.addEventListener('input', () => { draftPrefs.customBg = customBgInput.value.toLowerCase(); updateDraft(true); });
   customBgReset.addEventListener('click', () => { draftPrefs.customBg = ''; updateDraft(true); });
@@ -1474,6 +1497,7 @@ async function renderProfile() {
 
   revertBtn.addEventListener('click', () => {
     dn.value = savedSnapshot.displayName;
+    pronounsIn.value = savedSnapshot.pronouns;
     title.value = savedSnapshot.title;
     loc.value = savedSnapshot.location;
     sig.value = savedSnapshot.signature;
@@ -1498,6 +1522,7 @@ async function renderProfile() {
     try {
       const payload = {
         displayName: dn.value.trim(),
+        pronouns: pronounsIn.value.trim(),
         title: title.value.trim(),
         location: loc.value.trim(),
         signature: sig.value.trim(),
@@ -1510,6 +1535,7 @@ async function renderProfile() {
       }
       const res = await api('/api/forum/profile', { method: 'PUT', body: JSON.stringify(payload) });
       savedSnapshot.displayName = res.displayName ?? payload.displayName;
+      savedSnapshot.pronouns = res.pronouns ?? payload.pronouns;
       savedSnapshot.title = res.title ?? payload.title;
       savedSnapshot.location = res.location ?? payload.location;
       savedSnapshot.signature = res.signature ?? payload.signature;
@@ -1518,6 +1544,7 @@ async function renderProfile() {
 
       activeSavedPrefs = { ...savedSnapshot.prefs };
       me.prefs = { ...activeSavedPrefs };
+      me.pronouns = savedSnapshot.pronouns;
       me.avatarUrl = savedSnapshot.avatarUrl;
       pendingAvatarData = undefined;
       pendingAvatarMime = undefined;
@@ -1594,6 +1621,7 @@ async function renderProfile() {
     el('div', { class: 'forum-form-stack' },
       el('div', { class: 'forum-admin-grid' },
         el('label', { class: 'forum-field-label' }, 'Display Name', dn),
+        el('label', { class: 'forum-field-label' }, 'Pronouns (Flair)', pronounsIn),
         el('label', { class: 'forum-field-label' }, 'Rank / Title', title),
         el('label', { class: 'forum-field-label' }, 'Location', loc),
       ),

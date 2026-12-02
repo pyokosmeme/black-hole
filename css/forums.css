@@ -218,6 +218,35 @@
   color: var(--pink);
 }
 
+.forum-flair-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin: 4px 0;
+}
+
+.forum-member-name-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.forum-pronouns-flair {
+  display: inline-block;
+  max-width: 100%;
+  padding: 2px 7px;
+  border: 1px solid var(--accent-alt, #c084fc);
+  background: rgba(192, 132, 252, 0.14);
+  color: var(--text-heading);
+  font-family: var(--font-signal-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.03em;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
 .forum-breadcrumbs {
   display: flex;
   flex-wrap: wrap;
@@ -917,6 +946,14 @@ body[data-theme="light"] .forum-role-badge--admin {
   color: #4f46e5;
 }
 
+body.light-mode .forum-pronouns-flair,
+body[data-theme="space-light"] .forum-pronouns-flair,
+body[data-theme="light"] .forum-pronouns-flair {
+  border-color: #6d28d9;
+  background: rgba(109, 40, 217, 0.09);
+  color: #2e1065;
+}
+
 body.light-mode .forum-btn--danger,
 body[data-theme="space-light"] .forum-btn--danger,
 body[data-theme="light"] .forum-btn--danger,
@@ -1521,6 +1558,13 @@ body.forum-page[data-forum-theme]:not([data-forum-theme="acidburn"]) .forum-role
   color: var(--accent-alt);
 }
 
+body.forum-page[data-forum-theme]:not([data-forum-theme="acidburn"]) .forum-pronouns-flair,
+.forum-preview-stage[data-forum-theme]:not([data-forum-theme="acidburn"]) .forum-pronouns-flair {
+  border-color: var(--accent-alt);
+  background: var(--vessel-hover);
+  color: var(--text-heading);
+}
+
 body.forum-page[data-forum-theme]:not([data-forum-theme="acidburn"]) .forum-postbit-author,
 .forum-preview-stage[data-forum-theme]:not([data-forum-theme="acidburn"]) .forum-postbit-author {
   background: var(--vessel-hover);
@@ -1658,8 +1702,10 @@ body.forum-page[data-forum-frame="rounded"] .forum-avatar,
 body.forum-page[data-forum-frame="rounded"] .forum-breadcrumbs,
 body.forum-page[data-forum-frame="rounded"] .forum-status-banner,
 body.forum-page[data-forum-frame="rounded"] .forum-skin-card,
+body.forum-page[data-forum-frame="rounded"] .forum-pronouns-flair,
 .forum-preview-stage[data-forum-frame="rounded"] .forum-btn,
-.forum-preview-stage[data-forum-frame="rounded"] .forum-avatar {
+.forum-preview-stage[data-forum-frame="rounded"] .forum-avatar,
+.forum-preview-stage[data-forum-frame="rounded"] .forum-pronouns-flair {
   border-radius: 6px;
 }
 
