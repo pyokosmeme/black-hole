@@ -69,7 +69,19 @@ def make_forum_state(role='owner'):
                     'authorHandle': 'alice.example',
                 },
             },
+            {
+                'slug': 'introductions',
+                'category': 'COMMON CHANNELS',
+                'title': 'Introductions',
+                'description': 'Say hello to the rest of the private forum.',
+                'sortOrder': 30,
+                'locked': False,
+                'topicCount': 0,
+                'postCount': 0,
+                'lastTopic': None,
+            },
         ],
+        'extra_topics': {},
         'topic': {
             'uri': f'{FORUM_SPACE}/{ALICE_DID}/agency.lastnpcalex.forum.topic/3mtop2',
             'boardSlug': 'general',
@@ -222,24 +234,80 @@ def make_router(state):
         if path.startswith('/api/forum/boards/'):
             slug = path.rsplit('/', 1)[-1]
             board = next((b for b in state['boards'] if b['slug'] == slug), state['boards'][0])
+            if slug == 'general':
+                topics = [state['topic'], *[t for t in state['extra_topics'].values() if t['boardSlug'] == 'general']]
+            else:
+                topics = [t for t in state['extra_topics'].values() if t['boardSlug'] == slug]
             route.fulfill(json={
                 'board': board,
-                'topics': [state['topic']],
+                'topics': topics,
                 'page': 1,
                 'totalPages': 1,
-                'totalTopics': 1,
+                'totalTopics': len(topics),
             })
             return
 
+        if path == '/api/forum/topics' and method == 'POST':
+            body = route.request.post_data_json or {}
+            slug = body.get('boardSlug', 'introductions')
+            rkey = f"3mtop_{len(state['extra_topics']) + 1}"
+            now_iso = '2026-12-02T01:02:00.000Z'
+            new_topic = {
+                'uri': f"{FORUM_SPACE}/{state['did']}/agency.lastnpcalex.forum.topic/{rkey}",
+                'boardSlug': slug,
+                'authorDid': state['did'],
+                'authorHandle': state['handle'],
+                'rkey': rkey,
+                'title': body['title'],
+                'body': body['body'],
+                'pinned': False,
+                'announcement': False,
+                'locked': False,
+                'hidden': False,
+                'replyCount': 0,
+                'createdAt': now_iso,
+                'updatedAt': None,
+                'lastPostAt': now_iso,
+                'lastPostAuthorDid': state['did'],
+                'lastPostAuthorHandle': state['handle'],
+                'authorProfile': {
+                    'displayName': 'Author NPC Alex',
+                    'title': 'Space Authority',
+                    'signature': '[b]TRANSMIT // END[/b]',
+                    'location': 'Event Horizon',
+                    'postCount': 43,
+                    'joinedAt': '2026-06-01T00:00:00.000Z',
+                    'role': state['role'],
+                },
+            }
+            state['extra_topics'][rkey] = new_topic
+            for b in state['boards']:
+                if b['slug'] == slug:
+                    b['topicCount'] += 1
+                    b['postCount'] += 1
+                    b['lastTopic'] = {
+                        'uri': new_topic['uri'],
+                        'title': new_topic['title'],
+                        'lastPostAt': now_iso,
+                        'authorDid': state['did'],
+                        'authorHandle': state['handle'],
+                    }
+            route.fulfill(status=201, json={'uri': new_topic['uri'], 'rkey': rkey})
+            return
+
         if path.startswith('/api/forum/topics/') and method == 'GET':
+            rkey = path.rsplit('/', 1)[-1]
+            topic = state['extra_topics'].get(rkey, state['topic'])
+            board = next((b for b in state['boards'] if b['slug'] == topic['boardSlug']), state['boards'][1])
+            posts = [] if rkey in state['extra_topics'] else state['posts']
             route.fulfill(json={
-                'board': state['boards'][1],
-                'topic': state['topic'],
-                'posts': state['posts'],
+                'board': board,
+                'topic': topic,
+                'posts': posts,
                 'boards': state['boards'],
                 'page': 1,
                 'totalPages': 1,
-                'totalPosts': len(state['posts']),
+                'totalPosts': len(posts),
             })
             return
 
@@ -503,8 +571,21 @@ def run():
         settle(page, 250)
         page.screenshot(path=str(SHOTS / 'forums-index-dark-1366.png'))
 
-        # Navigate into board -> topic -> verify classic postbit, Quote, Quick Reply
-        page.locator('.forum-board-title', has_text='Void Terminal').click()
+        # Verify empty board direct "+ New Topic" CTA opens composer & creates a topic
+        intro_row = page.locator('.forum-board-row', has_text='Introductions')
+        intro_row.locator('button', has_text='+ New Topic').click()
+        page.wait_for_selector('#board-title-h')
+        assert page.locator('.forum-composer-vessel:not([hidden])').is_visible(), 'compose=1 should open composer'
+        page.locator('.forum-composer-vessel input[name="title"]').fill('First Hello from Introductions')
+        page.locator('.forum-composer-vessel textarea[name="body"]').fill('[b]Testing posting on new board.[/b]')
+        page.locator('.forum-composer-vessel button', has_text='Post Topic').click()
+        page.wait_for_selector('#topic-head-title')
+        assert 'First Hello from Introductions' in page.locator('#topic-head-title').inner_text()
+
+        # Navigate back to Board Index via breadcrumb, then click board row description (full-row clickable)
+        page.locator('#forum-breadcrumbs a', has_text='Board Index').click()
+        page.wait_for_selector('.forum-board-row')
+        page.locator('.forum-board-row', has_text='Void Terminal').locator('.forum-board-desc').click()
         page.wait_for_selector('.forum-topic-link')
         page.locator('.forum-topic-link').first.click()
         page.wait_for_selector('.forum-postbit')
@@ -579,6 +660,7 @@ def run():
 
         page.locator('.forum-tab-btn[data-nav="mod"]').click()
         page.wait_for_selector('.forum-admin-tabs')
+        page.wait_for_selector('.forum-data-table button:has-text("Open")')
         assert page.locator('.forum-admin-tabs button', has_text='Admins (Owner Only)').is_visible()
         page.locator('.forum-admin-tabs button', has_text='Admins (Owner Only)').click()
         page.wait_for_selector('button:has-text("Grant Admin Role")')

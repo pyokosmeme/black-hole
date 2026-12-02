@@ -46,7 +46,7 @@ function parseRoute() {
 
   if (p === '/' || p === '') return { view: 'index' };
   const boardMatch = p.match(/^\/board\/([a-z0-9-]+)\/?$/);
-  if (boardMatch) return { view: 'board', slug: boardMatch[1], page };
+  if (boardMatch) return { view: 'board', slug: boardMatch[1], page, compose: search.get('compose') === '1' };
   const topicMatch = p.match(/^\/topic\/([^/]+)\/([^/]+)\/?$/);
   if (topicMatch) {
     return {
@@ -71,16 +71,38 @@ function navigate(sub) {
   renderRoute();
 }
 
-function setBanner(msg = '', kind = '') {
+function reauthForumAction() {
+  return {
+    label: 'Re-authorize Forum Space',
+    onClick: async () => {
+      if (!me?.handle) return;
+      setBanner('Opening ATProto authentication…');
+      try {
+        await Auth.login(me.handle, location.href, { scopeProfile: 'forum' });
+      } catch (err) {
+        setBanner(err.message, 'error');
+      }
+    },
+  };
+}
+
+function setBanner(msg = '', kind = '', action = null) {
+  statusEl.innerHTML = '';
   if (!msg) {
     statusEl.hidden = true;
-    statusEl.textContent = '';
     statusEl.className = 'forum-status-banner';
     return;
   }
   statusEl.hidden = false;
-  statusEl.textContent = msg;
   statusEl.className = `forum-status-banner${kind ? ` forum-status-banner--${kind}` : ''}`;
+  statusEl.appendChild(el('span', {}, msg));
+  if (action?.label && typeof action.onClick === 'function') {
+    statusEl.appendChild(el('button', {
+      type: 'button',
+      class: 'forum-btn forum-btn--sm forum-btn--primary',
+      onclick: action.onClick,
+    }, action.label));
+  }
 }
 
 async function api(path, init = {}) {
@@ -540,10 +562,29 @@ async function renderIndex() {
         }, b.lastTopic.title));
         lastCell.appendChild(el('div', {}, `by @${b.lastTopic.authorHandle} · ${fmtDate(b.lastTopic.lastPostAt)}`));
       } else {
-        lastCell.textContent = 'No posts yet';
+        lastCell.appendChild(el('div', { class: 'forum-last-empty' }, 'No topics yet'));
+        if (!b.locked || me.isAdmin) {
+          lastCell.appendChild(el('button', {
+            type: 'button',
+            class: 'forum-btn forum-btn--sm forum-btn--primary forum-board-cta',
+            onclick: () => navigate(`/board/${b.slug}?compose=1`),
+          }, '+ New Topic'));
+        } else {
+          lastCell.appendChild(el('button', {
+            type: 'button',
+            class: 'forum-btn forum-btn--sm forum-board-cta',
+            onclick: () => navigate(`/board/${b.slug}`),
+          }, 'View Board'));
+        }
       }
 
-      sec.appendChild(el('div', { class: 'forum-board-row' },
+      sec.appendChild(el('div', {
+        class: 'forum-board-row forum-board-row--clickable',
+        onclick: e => {
+          if (e.target.closest('a, button')) return;
+          navigate(`/board/${b.slug}`);
+        },
+      },
         el('div', { class: 'forum-board-ident' },
           el('div', { class: 'forum-board-glyph', 'aria-hidden': 'true' }, b.locked ? '✖' : '◈'),
           el('div', { class: 'forum-board-info' },
@@ -581,7 +622,7 @@ async function renderIndex() {
 }
 
 /* ── View: Board Topic Listing + New Topic Composer ── */
-async function renderBoard(slug, page) {
+async function renderBoard(slug, page, compose = false) {
   updateSubnav('board');
   viewEl.innerHTML = '<div class="vessel forum-panel-vessel">Loading topics…</div>';
   const data = await api(`/api/forum/boards/${encodeURIComponent(slug)}?page=${page}`);
@@ -592,14 +633,25 @@ async function renderBoard(slug, page) {
   ]);
   viewEl.innerHTML = '';
 
+  const canPost = !board.locked || me.isAdmin;
   let composerWrap = null;
-  const newTopicBtn = (!board.locked || me.isAdmin)
+  const openComposer = () => {
+    if (!composerWrap) return;
+    composerWrap.hidden = false;
+    const inp = composerWrap.querySelector('input[name="title"]');
+    if (inp) {
+      inp.focus();
+      composerWrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  };
+
+  const newTopicBtn = canPost
     ? el('button', {
         type: 'button',
         class: 'forum-btn forum-btn--primary',
         onclick: () => {
-          composerWrap.hidden = !composerWrap.hidden;
-          if (!composerWrap.hidden) composerWrap.querySelector('input[name="title"]').focus();
+          if (composerWrap.hidden) openComposer();
+          else composerWrap.hidden = true;
         },
       }, '+ New Topic')
     : null;
@@ -636,7 +688,7 @@ async function renderBoard(slug, page) {
         setBanner('');
         navigate(`/topic/${encodeURIComponent(me.did)}/${encodeURIComponent(created.rkey)}`);
       } catch (err) {
-        setBanner(err.message, 'error');
+        setBanner(err.message, 'error', err.needsReauth ? reauthForumAction() : null);
         postBtn.disabled = false;
       }
     },
@@ -659,7 +711,17 @@ async function renderBoard(slug, page) {
   ));
 
   if (!topics.length) {
-    panel.appendChild(el('p', { class: 'forum-gate-copy', style: 'padding:16px 6px;margin:0' }, 'No topics in this board yet.'));
+    panel.appendChild(el('div', { class: 'forum-empty-board' },
+      el('p', { class: 'forum-gate-copy', style: 'margin:0' },
+        board.locked && !me.isAdmin
+          ? 'No topics in this board yet. This board is locked for new posts.'
+          : 'No topics in this board yet.'),
+      canPost ? el('button', {
+        type: 'button',
+        class: 'forum-btn forum-btn--primary forum-btn--sm',
+        onclick: openComposer,
+      }, '+ Start First Topic') : null,
+    ));
   } else {
     for (const t of topics) {
       const tags = el('span', { class: 'forum-topic-tags' });
@@ -701,6 +763,7 @@ async function renderBoard(slug, page) {
   }
 
   viewEl.appendChild(panel);
+  if (canPost && compose) openComposer();
 }
 
 /* ── Classic Postbit Builder (shared by OP + replies) ── */
@@ -980,7 +1043,7 @@ async function renderTopic(authorDid, rkey, page) {
           replyTa.value = '';
           await reloadThread();
         } catch (err) {
-          setBanner(err.message, 'error');
+          setBanner(err.message, 'error', err.needsReauth ? reauthForumAction() : null);
           submitReply.disabled = false;
         }
       },
@@ -1655,10 +1718,19 @@ async function renderModPanel(tab = 'boards') {
       tbody.appendChild(el('tr', {},
         el('td', {}, b.slug),
         el('td', {}, b.category),
-        el('td', {}, b.title),
+        el('td', {}, el('a', {
+          class: 'forum-topic-link',
+          href: routePath(`/board/${b.slug}`),
+          onclick: e => { e.preventDefault(); navigate(`/board/${b.slug}`); },
+        }, b.title)),
         el('td', {}, b.locked ? 'Locked' : 'Open'),
         el('td', {},
           el('div', { class: 'forum-postbit-actions' },
+            el('button', {
+              type: 'button',
+              class: 'forum-btn forum-btn--sm',
+              onclick: () => navigate(`/board/${b.slug}`),
+            }, 'Open'),
             el('button', {
               type: 'button',
               class: 'forum-btn forum-btn--sm',
@@ -1891,7 +1963,7 @@ async function renderRoute() {
   } else if (me.isOwner && !me.spaceInitialized && !me.hasManageScope) {
     setBanner('Space Lexicons are published. Open Mod / Admin → Admins to authorize Space Management and create the Spaces.');
   } else if (!me.hasSpaceScope) {
-    setBanner('Your ATProto session lacks Forum Space permissions. Posting requires re-authorization (click Settings or Sign out and back in).');
+    setBanner('Your ATProto session lacks Forum Space permissions. Posting requires re-authorization.', '', reauthForumAction());
   } else if (me.isOwner && me.pdsSyncPendingCount > 0) {
     setBanner(`${me.pdsSyncPendingCount} admin membership change(s) pending PDS sync. Open Mod / Admin -> Admins to flush.`);
   }
@@ -1899,7 +1971,7 @@ async function renderRoute() {
   const r = parseRoute();
   if (r.view !== 'profile') applyForumPrefs(activeSavedPrefs, document.body);
   try {
-    if (r.view === 'board') await renderBoard(r.slug, r.page);
+    if (r.view === 'board') await renderBoard(r.slug, r.page, r.compose);
     else if (r.view === 'topic') await renderTopic(r.authorDid, r.rkey, r.page);
     else if (r.view === 'members') await renderMembers();
     else if (r.view === 'search') await renderSearch(r.q);

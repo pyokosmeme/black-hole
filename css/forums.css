@@ -242,6 +242,11 @@
 }
 
 .forum-status-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   margin-bottom: 14px;
   padding: 10px 14px;
   border: 1px solid var(--stroke);
@@ -303,6 +308,10 @@
   background: var(--vessel-hover);
 }
 
+.forum-board-row--clickable {
+  cursor: pointer;
+}
+
 .forum-board-ident {
   display: flex;
   align-items: flex-start;
@@ -331,14 +340,14 @@
   font-family: var(--forum-font-display, 'Orbitron', sans-serif);
   font-size: 0.94rem;
   font-weight: 700;
-  color: var(--text-heading);
+  color: var(--accent);
   text-decoration: none;
   letter-spacing: 0.03em;
   overflow-wrap: anywhere;
 }
 
 .forum-board-title:hover {
-  color: var(--accent);
+  color: var(--text-heading);
   text-decoration: underline;
 }
 
@@ -385,6 +394,23 @@
 
 .forum-last-link:hover {
   text-decoration: underline;
+}
+
+.forum-last-empty {
+  color: var(--text-muted);
+}
+
+.forum-board-cta {
+  margin-top: 6px;
+}
+
+.forum-empty-board {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 8px;
 }
 
 /* ── Board Stats Footer Box ── */
