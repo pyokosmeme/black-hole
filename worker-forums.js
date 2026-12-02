@@ -602,21 +602,26 @@ async function flushPendingPdsMemberships(env, ownerDpopFetch, ownerPds) {
   const cSpace = commentsSpaceUri(env);
   const fSpace = forumSpaceUri(env);
   let flushed = 0;
+  const errors = [];
 
   // Flush pending comment revocations / restorations
   const cPending = (await env.DB.prepare(
     'SELECT * FROM space_members WHERE space_uri = ? AND pds_sync_pending = 1',
   ).bind(cSpace).all()).results || [];
   for (const m of cPending) {
-    if (m.can_write === 0) {
-      await putMembers(ownerDpopFetch, ownerPds, { space: cSpace, members: [{ did: m.did, read: true, write: false }] });
-      await removeWriter(ownerDpopFetch, ownerPds, { space: cSpace, repo: m.did });
-    } else {
-      await removeMembers(ownerDpopFetch, ownerPds, { space: cSpace, dids: [m.did] });
+    try {
+      if (m.can_write === 0) {
+        await putMembers(ownerDpopFetch, ownerPds, { space: cSpace, members: [{ did: m.did, read: true, write: false }] });
+        await removeWriter(ownerDpopFetch, ownerPds, { space: cSpace, repo: m.did });
+      } else {
+        await removeMembers(ownerDpopFetch, ownerPds, { space: cSpace, dids: [m.did] });
+      }
+      await env.DB.prepare('UPDATE space_members SET pds_sync_pending = 0 WHERE space_uri = ? AND did = ?')
+        .bind(cSpace, m.did).run();
+      flushed++;
+    } catch (err) {
+      errors.push({ spaceUri: cSpace, did: m.did, handle: m.handle || m.did, error: err?.message || 'PDS sync failed' });
     }
-    await env.DB.prepare('UPDATE space_members SET pds_sync_pending = 0 WHERE space_uri = ? AND did = ?')
-      .bind(cSpace, m.did).run();
-    flushed++;
   }
 
   // Flush pending forum admits / removals
@@ -624,17 +629,21 @@ async function flushPendingPdsMemberships(env, ownerDpopFetch, ownerPds) {
     'SELECT * FROM space_members WHERE space_uri = ? AND pds_sync_pending = 1',
   ).bind(fSpace).all()).results || [];
   for (const m of fPending) {
-    if (m.can_read === 1) {
-      await putMembers(ownerDpopFetch, ownerPds, { space: fSpace, members: [{ did: m.did, read: true, write: m.can_write === 1 }] });
-    } else {
-      await removeMembers(ownerDpopFetch, ownerPds, { space: fSpace, dids: [m.did] });
-      await removeWriter(ownerDpopFetch, ownerPds, { space: fSpace, repo: m.did });
+    try {
+      if (m.can_read === 1) {
+        await putMembers(ownerDpopFetch, ownerPds, { space: fSpace, members: [{ did: m.did, read: true, write: m.can_write === 1 }] });
+      } else {
+        await removeMembers(ownerDpopFetch, ownerPds, { space: fSpace, dids: [m.did] });
+        await removeWriter(ownerDpopFetch, ownerPds, { space: fSpace, repo: m.did });
+      }
+      await env.DB.prepare('UPDATE space_members SET pds_sync_pending = 0 WHERE space_uri = ? AND did = ?')
+        .bind(fSpace, m.did).run();
+      flushed++;
+    } catch (err) {
+      errors.push({ spaceUri: fSpace, did: m.did, handle: m.handle || m.did, error: err?.message || 'PDS sync failed' });
     }
-    await env.DB.prepare('UPDATE space_members SET pds_sync_pending = 0 WHERE space_uri = ? AND did = ?')
-      .bind(fSpace, m.did).run();
-    flushed++;
   }
-  return flushed;
+  return { flushed, errors };
 }
 
 export async function handleForumRequest(request, env, ctx) {
@@ -766,7 +775,7 @@ export async function handleForumRequest(request, env, ctx) {
       ).bind(fSpace, session.did, session.handle || session.did, authorityDid, nowIso).run();
       await ensureProfileRow(env, fSpace, session.did, session.handle);
 
-      const flushed = await flushPendingPdsMemberships(env, dpop, session.pds);
+      const { flushed, errors: flushErrors } = await flushPendingPdsMemberships(env, dpop, session.pds);
 
       // Register webhooks / obtain initial Space credentials
       const notifyOrigin = url.protocol === 'https:' && !url.hostname.endsWith('.test') ? url.origin : null;
@@ -805,6 +814,7 @@ export async function handleForumRequest(request, env, ctx) {
         ok: true,
         publishedLexicons,
         flushedMemberships: flushed,
+        flushErrors,
         sync: syncResults,
       }, 200, request);
     }
@@ -813,11 +823,25 @@ export async function handleForumRequest(request, env, ctx) {
       if (!isAdmin) return jsonResponse({ error: 'Admin access required' }, 403, request);
       const dpop = makeDpop(session);
       const notifyOrigin = url.protocol === 'https:' && !url.hostname.endsWith('.test') ? url.origin : null;
+      const pendingBeforeRow = await env.DB.prepare(
+        'SELECT COUNT(*) AS cnt FROM space_members WHERE (space_uri = ? OR space_uri = ?) AND pds_sync_pending = 1',
+      ).bind(fSpace, cSpace).first();
+      const pendingBefore = Number(pendingBeforeRow?.cnt || 0);
       let flushed = 0;
+      let flushErrors = [];
+      let needsManageScope = false;
       if (isOwner && hasSpaceScope(session, FORUM_SPACE_TYPE, { manage: true })) {
-        flushed = await flushPendingPdsMemberships(env, dpop, session.pds);
+        const flushRes = await flushPendingPdsMemberships(env, dpop, session.pds);
+        flushed = flushRes.flushed;
+        flushErrors = flushRes.errors;
+      } else if (isOwner && pendingBefore > 0) {
+        needsManageScope = true;
       }
-      const out = { flushedMemberships: flushed };
+      const pendingAfterRow = await env.DB.prepare(
+        'SELECT COUNT(*) AS cnt FROM space_members WHERE (space_uri = ? OR space_uri = ?) AND pds_sync_pending = 1',
+      ).bind(fSpace, cSpace).first();
+      const pendingRemaining = Number(pendingAfterRow?.cnt || 0);
+      const out = { flushedMemberships: flushed, pendingRemaining, needsManageScope, flushErrors };
       try {
         out.comments = await syncSpaceIncremental(env, cSpace, { notifyEndpoint: notifyOrigin });
       } catch (err) {

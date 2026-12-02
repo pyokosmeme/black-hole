@@ -267,7 +267,9 @@ async function handleLogin(request, env) {
           return jsonResponse({ error: 'This private forum Space has not been initialized by the owner yet.' }, 503, request);
         }
       } else {
-        scope = `atproto ${forumScope}`;
+        scope = did === authorityDid
+          ? `${SCOPE} ${commentsScope}&manage=create&manage=update ${forumScope}&manage=create&manage=update`
+          : `atproto ${forumScope}`;
       }
     } else {
       const lexReady = await areSpaceLexiconsReady(env);

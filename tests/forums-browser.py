@@ -400,11 +400,35 @@ def make_router(state):
             tiny_avatar = f"data:image/png;base64,{base64.b64encode(TINY_PNG).decode('ascii')}"
             catalog = [
                 {'did': ALICE_DID, 'handle': 'alice.example', 'displayName': 'Alice Null', 'avatar': tiny_avatar},
-                {'did': OWNER_DID, 'handle': 'lastnpcalex.agency', 'displayName': 'Author NPC Alex', 'avatar': tiny_avatar},
+                {'did': 'did:plc:bridge1234567890abcdef', 'handle': 'alexgude.com.web.brid.gy', 'displayName': 'Bridgy Alex', 'avatar': None},
                 {'did': 'did:plc:neutral1234567890abcdef', 'handle': 'neutral.zone', 'displayName': 'Neutral Zone', 'avatar': None},
             ]
+            # Simulate real AppView quirk: custom domains like lastnpcalex.agency & alexgude.com missing from typeahead index
             matches = [a for a in catalog if q in a['handle'].lower() or q in (a['displayName'] or '').lower()]
             route.fulfill(json={'actors': matches})
+            return
+
+        if url.hostname == 'public.api.bsky.app' and url.path == '/xrpc/app.bsky.actor.getProfile':
+            actor = (parse_qs(url.query).get('actor', [''])[0] or '').strip().lower()
+            tiny_avatar = f"data:image/png;base64,{base64.b64encode(TINY_PNG).decode('ascii')}"
+            profiles = {
+                'lastnpcalex.agency': {'did': OWNER_DID, 'handle': 'lastnpcalex.agency', 'displayName': 'Author NPC Alex', 'avatar': tiny_avatar},
+                'alexgude.com': {'did': 'did:plc:y5qiqqtzjmlwggzuttldivxq', 'handle': 'alexgude.com', 'displayName': 'Alex Gude', 'avatar': tiny_avatar},
+            }
+            hit = profiles.get(actor)
+            if hit:
+                route.fulfill(json=hit)
+            else:
+                route.fulfill(status=400, json={'error': 'InvalidRequest', 'message': 'Profile not found'})
+            return
+
+        if url.hostname == 'public.api.bsky.app' and url.path == '/xrpc/com.atproto.identity.resolveHandle':
+            handle = (parse_qs(url.query).get('handle', [''])[0] or '').strip().lower()
+            resolved = {'custom.pds.example': 'did:plc:custompds1234567890ab'}.get(handle)
+            if resolved:
+                route.fulfill(json={'did': resolved})
+            else:
+                route.fulfill(status=400, json={'error': 'InvalidRequest', 'message': 'Unable to resolve handle'})
             return
 
         if url.hostname != 'site.test':
@@ -906,6 +930,8 @@ def attach_error_listeners(page, errors, state=None):
             return
         if state and state.get('expect_nsfw_403') and '403' in msg.text:
             return
+        if state and state.get('expect_bsky_400') and '400' in msg.text:
+            return
         errors.append(f'console.{msg.type}: {msg.text}')
 
     def on_response(res):
@@ -935,7 +961,7 @@ def run():
         ctx_anon.route('**/*', make_router(anon_state))
         page_anon = ctx_anon.new_page()
         errors_anon = []
-        attach_error_listeners(page_anon, errors_anon)
+        attach_error_listeners(page_anon, errors_anon, anon_state)
         page_anon.goto('https://site.test/forums')
         page_anon.wait_for_selector('#forum-gate:not([hidden])')
         assert page_anon.locator('#forum-shell').is_hidden()
@@ -969,6 +995,20 @@ def run():
         page_anon.keyboard.press('Enter')
         assert handle_inp.input_value() == 'alice.example'
         assert page_anon.locator('.bsky-typeahead-list').is_hidden()
+
+        # Verify custom domain handles resolve cleanly even when missing from searchActorsTypeahead
+        handle_inp.fill('lastnpcalex.agency')
+        page_anon.wait_for_selector('.bsky-typeahead-list:not([hidden]) .bsky-typeahead-option')
+        assert '@lastnpcalex.agency' in page_anon.locator('.bsky-typeahead-option').first.inner_text()
+
+        handle_inp.fill('alexgude.com')
+        page_anon.wait_for_function("document.querySelector('.bsky-typeahead-option')?.textContent.includes('@alexgude.com')")
+        assert '@alexgude.com' in page_anon.locator('.bsky-typeahead-option').first.inner_text()
+
+        anon_state['expect_bsky_400'] = True
+        handle_inp.fill('custom.pds.example')
+        page_anon.wait_for_function("document.querySelector('.bsky-typeahead-option')?.textContent.includes('@custom.pds.example')")
+        anon_state['expect_bsky_400'] = False
 
         handle_inp.fill('did:plc:alicemember1234567890ab')
         page_anon.wait_for_timeout(260)

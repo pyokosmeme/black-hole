@@ -1190,3 +1190,97 @@ test('Private R2 forum media upload, Range streaming, magic-byte validation, and
     globalThis.fetch = origFetch;
   }
 });
+
+test('Owner forum login includes manage scopes after lexicons are published and sync reports needsManageScope honestly', async () => {
+  const env = await makeSessionEnv({
+    sessions: {
+      ownerNoManage: { did: OWNER_DID, handle: 'lastnpcalex.agency', pds: 'https://pds.owner', scope: `atproto ${fScope}` },
+      ownerManage: { did: OWNER_DID, handle: 'lastnpcalex.agency', pds: 'https://pds.owner', scope: ownerManageScopes },
+    },
+  });
+
+  const parScopes = [];
+  const log = [];
+  const baseFetch = mockForumPds(log);
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.startsWith('https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle')) {
+      const h = new URL(u).searchParams.get('handle');
+      if (h === 'lastnpcalex.agency') return Response.json({ did: OWNER_DID });
+    }
+    if (u === 'https://pds.owner/.well-known/oauth-protected-resource') {
+      return Response.json({ resource: 'https://pds.owner', authorization_servers: ['https://auth.owner'] });
+    }
+    if (u === 'https://auth.owner/.well-known/oauth-authorization-server') {
+      return Response.json({
+        issuer: 'https://auth.owner',
+        scopes_supported: ['atproto'],
+        authorization_endpoint: 'https://auth.owner/authorize',
+        token_endpoint: 'https://auth.owner/oauth/token',
+        pushed_authorization_request_endpoint: 'https://auth.owner/oauth/par',
+      });
+    }
+    if (u === 'https://auth.owner/oauth/par') {
+      parScopes.push(new URLSearchParams(init.body).get('scope'));
+      return Response.json({ request_uri: 'urn:ietf:params:oauth:request_uri:syncfix' });
+    }
+    if (u === 'https://pds.alice.example/.well-known/oauth-protected-resource') {
+      return Response.json({ resource: 'https://pds.alice.example', authorization_servers: ['https://auth.alice'] });
+    }
+    if (u === 'https://auth.alice/.well-known/oauth-authorization-server') {
+      return Response.json({
+        issuer: 'https://auth.alice',
+        scopes_supported: ['atproto'],
+        authorization_endpoint: 'https://auth.alice/authorize',
+        token_endpoint: 'https://auth.alice/oauth/token',
+        pushed_authorization_request_endpoint: 'https://auth.alice/oauth/par',
+      });
+    }
+    if (u === 'https://auth.alice/oauth/par') {
+      parScopes.push(new URLSearchParams(init.body).get('scope'));
+      return Response.json({ request_uri: 'urn:ietf:params:oauth:request_uri:alice' });
+    }
+    return baseFetch(url, init);
+  };
+
+  const req = (path, method = 'GET', sessionId = null, body = null) => worker.fetch(new Request(`${FORUM_ORIGIN}${path}`, {
+    method,
+    headers: {
+      ...(sessionId ? { Cookie: `session=${sessionId}` } : {}),
+      ...(method !== 'GET' ? { Origin: FORUM_ORIGIN, 'Content-Type': 'application/json' } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  }), env);
+
+  try {
+    assert.equal((await req('/api/admin/spaces/publish-lexicons', 'POST', 'ownerManage')).status, 200);
+
+    // Owner normal forum login receives manage scopes; member login receives member-only forum scope
+    assert.equal((await req('/api/oauth/login', 'POST', null, { handle: 'lastnpcalex.agency', scopeProfile: 'forum' })).status, 200);
+    assert.equal(parScopes.at(-1), ownerManageScopes);
+
+    assert.equal((await req('/api/oauth/login', 'POST', null, { handle: 'alice.example', scopeProfile: 'forum' })).status, 200);
+    assert.equal(parScopes.at(-1), `atproto ${fScope}`);
+
+    // Seed a pending PDS membership row (pds_sync_pending = 1)
+    await env.DB.prepare(
+      `INSERT INTO space_members (space_uri, did, handle, can_read, can_write, role, granted_by, pds_sync_pending, updated_at)
+       VALUES (?, ?, 'lathrys.at', 1, 1, 'member', ?, 1, '2026-12-02T18:32:01.000Z')`,
+    ).bind(forumSpaceUri(), ALICE_DID, OWNER_DID).run();
+
+    // Sync without manage scope does NOT claim flush succeeded: flags needsManageScope + pendingRemaining
+    const noManageSync = await (await req('/api/admin/spaces/sync', 'POST', 'ownerNoManage')).json();
+    assert.equal(noManageSync.needsManageScope, true);
+    assert.equal(noManageSync.flushedMemberships, 0);
+    assert.equal(noManageSync.pendingRemaining, 1);
+
+    // Sync with manage scope flushes cleanly and zeroes pendingRemaining
+    const manageSync = await (await req('/api/admin/spaces/sync', 'POST', 'ownerManage')).json();
+    assert.equal(manageSync.needsManageScope, false);
+    assert.equal(manageSync.flushedMemberships, 1);
+    assert.equal(manageSync.pendingRemaining, 0);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

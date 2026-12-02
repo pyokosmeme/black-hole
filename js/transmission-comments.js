@@ -4,7 +4,7 @@
 
 import * as Auth from './bsky-auth.js';
 import * as Comment from './bsky-comment.js';
-import { attachHandleTypeahead } from './bsky-typeahead.js';
+import { attachHandleTypeahead } from './bsky-typeahead.js?v=20261202f';
 
 const MAX_CHARS = 500;
 

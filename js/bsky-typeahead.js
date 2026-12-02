@@ -6,6 +6,80 @@
  */
 
 export const TYPEAHEAD_ENDPOINT = 'https://public.api.bsky.app/xrpc/app.bsky.actor.searchActorsTypeahead';
+export const PROFILE_ENDPOINT = 'https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile';
+export const RESOLVE_HANDLE_ENDPOINT = 'https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle';
+
+function isLikelyDomainHandle(q) {
+  return (
+    q.includes('.') &&
+    /\.[a-z]{2,}$/i.test(q) &&
+    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i.test(q)
+  );
+}
+
+async function lookupExactHandle(query, signal) {
+  try {
+    const profRes = await fetch(`${PROFILE_ENDPOINT}?actor=${encodeURIComponent(query)}`, {
+      headers: { Accept: 'application/json' },
+      signal,
+    });
+    if (profRes.ok) {
+      const prof = await profRes.json().catch(() => null);
+      if (prof?.did && prof?.handle) {
+        return {
+          did: prof.did,
+          handle: prof.handle,
+          displayName: prof.displayName || '',
+          avatar: prof.avatar || null,
+        };
+      }
+    }
+  } catch {
+    if (signal?.aborted) return null;
+  }
+
+  try {
+    const idRes = await fetch(`${RESOLVE_HANDLE_ENDPOINT}?handle=${encodeURIComponent(query)}`, {
+      headers: { Accept: 'application/json' },
+      signal,
+    });
+    if (idRes.ok) {
+      const resolved = await idRes.json().catch(() => null);
+      if (resolved?.did) {
+        return {
+          did: resolved.did,
+          handle: query,
+          displayName: 'ATProto handle',
+          avatar: null,
+        };
+      }
+    }
+  } catch {
+    /* ignore lookup errors so manual entry remains seamless */
+  }
+  return null;
+}
+
+function mergeActors(exactActor, typeaheadActors, limit) {
+  const out = [];
+  const seenHandles = new Set();
+  const seenDids = new Set();
+  const push = actor => {
+    if (!actor || typeof actor.handle !== 'string' || !actor.handle.trim()) return;
+    const hKey = actor.handle.trim().toLowerCase();
+    const dKey = typeof actor.did === 'string' && actor.did ? actor.did : '';
+    if (seenHandles.has(hKey) || (dKey && seenDids.has(dKey))) return;
+    seenHandles.add(hKey);
+    if (dKey) seenDids.add(dKey);
+    out.push(actor);
+  };
+  if (exactActor) push(exactActor);
+  for (const item of typeaheadActors || []) {
+    if (out.length >= limit) break;
+    push(item);
+  }
+  return out.slice(0, limit);
+}
 
 const STYLE_ID = 'bsky-typeahead-styles';
 const MAX_CACHE = 50;
@@ -304,15 +378,27 @@ export function attachHandleTypeahead(input, options = {}) {
     const ctrl = new AbortController();
     abortCtrl = ctrl;
     try {
-      const url = `${endpoint}?q=${encodeURIComponent(query)}&limit=${limit}`;
-      const res = await fetch(url, {
-        headers: { Accept: 'application/json' },
-        signal: ctrl.signal,
-      });
-      if (!res.ok) return;
-      const data = await res.json().catch(() => null);
+      const typeaheadPromise = (async () => {
+        try {
+          const url = `${endpoint}?q=${encodeURIComponent(query)}&limit=${limit}`;
+          const res = await fetch(url, {
+            headers: { Accept: 'application/json' },
+            signal: ctrl.signal,
+          });
+          if (!res.ok) return [];
+          const data = await res.json().catch(() => null);
+          return Array.isArray(data?.actors) ? data.actors : [];
+        } catch {
+          return [];
+        }
+      })();
+      const exactPromise = isLikelyDomainHandle(query)
+        ? lookupExactHandle(query, ctrl.signal)
+        : Promise.resolve(null);
+
+      const [typeaheadActors, exactActor] = await Promise.all([typeaheadPromise, exactPromise]);
       if (ctrl.signal.aborted || destroyed) return;
-      const results = Array.isArray(data?.actors) ? data.actors : [];
+      const results = mergeActors(exactActor, typeaheadActors, limit);
       if (cache.size >= MAX_CACHE) {
         const oldest = cache.keys().next().value;
         if (oldest !== undefined) cache.delete(oldest);

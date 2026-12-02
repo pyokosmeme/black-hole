@@ -1,6 +1,6 @@
 import * as Auth from './bsky-auth.js';
 import { markProseBrackets } from './prose-brackets.js';
-import { attachHandleTypeahead } from './bsky-typeahead.js';
+import { attachHandleTypeahead } from './bsky-typeahead.js?v=20261202f';
 
 const state = { transmissions: [], active: null, isNew: true, dirty: false, busy: false, revision: 0, sections: new Set(), pending: new Map() };
 const authPanel = document.getElementById('auth-panel');

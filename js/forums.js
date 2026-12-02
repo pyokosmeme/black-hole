@@ -4,7 +4,7 @@
 
 import * as Auth from './bsky-auth.js';
 import { escapeHtml, renderForumMarkup } from './bbcode.js?v=20261202e';
-import { attachHandleTypeahead } from './bsky-typeahead.js';
+import { attachHandleTypeahead } from './bsky-typeahead.js?v=20261202f';
 
 const BASE = window.location.hostname.toLowerCase() === 'forums.lastnpcalex.agency'
   ? ''
@@ -99,6 +99,55 @@ function reauthForumAction() {
       }
     },
   };
+}
+
+function ownerManageAction() {
+  return {
+    label: 'Authorize Space Management',
+    onClick: async () => {
+      if (!me?.handle) return;
+      setBanner('Opening ATProto Owner Space authorization…');
+      try {
+        await Auth.login(me.handle, location.href, { scopeProfile: 'owner-manage' });
+      } catch (err) {
+        setBanner(err.message, 'error');
+      }
+    },
+  };
+}
+
+async function runSpaceSyncFlush({ rerender = null } = {}) {
+  const res = await api('/api/admin/spaces/sync', { method: 'POST' });
+  me = await api('/api/forum/me');
+  if (typeof me.unreadNotifications === 'number') syncNotifBadge(me.unreadNotifications);
+  if (rerender) await rerender();
+  if (res.needsManageScope) {
+    const count = res.pendingRemaining || me.pdsSyncPendingCount || 1;
+    setBanner(
+      `Cannot flush ${count} pending membership(s) to PDS: your current session lacks Owner Space Management permission.`,
+      'error',
+      ownerManageAction(),
+    );
+  } else if (Array.isArray(res.flushErrors) && res.flushErrors.length) {
+    const first = res.flushErrors[0];
+    setBanner(
+      `PDS flush failed for @${first.handle || first.did}: ${first.error}`,
+      'error',
+    );
+  } else if (res.pendingRemaining > 0) {
+    setBanner(
+      `${res.pendingRemaining} membership change(s) still pending PDS sync.`,
+      'error',
+    );
+  } else if (res.flushedMemberships > 0) {
+    setBanner(
+      `Space sync complete — flushed ${res.flushedMemberships} membership change(s) to PDS.`,
+      'ok',
+    );
+  } else {
+    setBanner('Space sync complete (all memberships up to date).', 'ok');
+  }
+  return res;
 }
 
 function setBanner(msg = '', kind = '', action = null) {
@@ -2818,9 +2867,7 @@ async function renderModPanel(tab = 'boards') {
       onclick: async () => {
         setBanner('Syncing Spaces with PDS…');
         try {
-          await api('/api/admin/spaces/sync', { method: 'POST' });
-          setBanner('Space sync complete.', 'ok');
-          renderModPanel('admins');
+          await runSpaceSyncFlush({ rerender: () => renderModPanel('admins') });
         } catch (err) {
           setBanner(err.message, 'error');
         }
@@ -2895,7 +2942,29 @@ async function renderRoute() {
   } else if (!me.hasSpaceScope) {
     setBanner('Your ATProto session lacks Forum Space permissions. Posting requires re-authorization.', '', reauthForumAction());
   } else if (me.isOwner && me.pdsSyncPendingCount > 0) {
-    setBanner(`${me.pdsSyncPendingCount} admin membership change(s) pending PDS sync. Open Mod / Admin -> Admins to flush.`);
+    if (!me.hasManageScope) {
+      setBanner(
+        `${me.pdsSyncPendingCount} membership change(s) pending PDS sync — your current session lacks Owner Space Management permission.`,
+        '',
+        ownerManageAction(),
+      );
+    } else {
+      setBanner(
+        `${me.pdsSyncPendingCount} membership change(s) pending PDS sync.`,
+        '',
+        {
+          label: 'Flush to PDS',
+          onClick: async () => {
+            setBanner('Flushing pending memberships to your PDS…');
+            try {
+              await runSpaceSyncFlush({ rerender: () => renderRoute() });
+            } catch (err) {
+              setBanner(err.message, 'error');
+            }
+          },
+        },
+      );
+    }
   }
 
   const r = parseRoute();
