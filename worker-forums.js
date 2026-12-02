@@ -17,17 +17,22 @@
  */
 
 import { SPACE_LEXICONS } from './space-lexicons.js';
+import { oauthUrl } from './oauth-security.js';
 import {
+  BSKY_PUBLIC,
   COLLECTIONS,
   COMMENTS_SPACE_TYPE,
+  DEFAULT_FORUM_PREFS,
   FORUM_SPACE_TYPE,
   SpaceXrpcError,
   applyModActionEffect,
   authorizeSpaceSync,
+  base64ToBytes,
   commentsPolicy,
   commentsSpaceUri,
   createSpace,
   deleteProjectedRecord,
+  detectRasterMime,
   ensureSpaceCredential,
   ensureSpaceStateRow,
   forumPolicy,
@@ -45,11 +50,13 @@ import {
   removeWriter,
   resolveDid,
   resolveHandleOrDid,
+  sanitizeForumPrefs,
   spaceCreateRecord,
   spaceDeleteRecord,
   spacePutRecord,
   syncSpaceIncremental,
   updateSpace,
+  validateAvatarPayload,
 } from './space-protocol.js';
 import { hasSpaceScope } from './worker-comments.js';
 
@@ -233,6 +240,16 @@ async function resolveForumGate(request, env, ctx, { probePds = true } = {}) {
   };
 }
 
+function buildAvatarUrl(did, avatarMime, updatedAt) {
+  if (!did || !avatarMime) return null;
+  return `/api/forum/avatar/${encodeURIComponent(did)}?v=${encodeURIComponent(updatedAt || '1')}`;
+}
+
+function parseProfilePrefs(prefsJson) {
+  if (!prefsJson) return { ...DEFAULT_FORUM_PREFS };
+  return sanitizeForumPrefs(prefsJson);
+}
+
 function formatBoardRow(b) {
   return {
     slug: b.slug,
@@ -277,6 +294,7 @@ function formatTopicRow(t) {
       title: t.profile_title || '',
       signature: t.signature || '',
       location: t.location || '',
+      avatarUrl: buildAvatarUrl(t.author_did, t.avatar_mime, t.profile_updated_at),
       postCount: Number(t.post_count || 0),
       joinedAt: t.joined_at || t.created_at,
       role: t.member_role || 'member',
@@ -302,6 +320,7 @@ function formatPostRow(p) {
       title: p.profile_title || '',
       signature: p.signature || '',
       location: p.location || '',
+      avatarUrl: buildAvatarUrl(p.author_did, p.avatar_mime, p.profile_updated_at),
       postCount: Number(p.post_count || 0),
       joinedAt: p.joined_at || p.created_at,
       role: p.member_role || 'member',
@@ -595,6 +614,9 @@ export async function handleForumRequest(request, env, ctx) {
       ).bind(fSpace, cSpace).first();
       pdsSyncPendingCount = Number(pending?.cnt || 0);
     }
+    const viewerProf = await env.DB.prepare(
+      'SELECT avatar_mime, updated_at, prefs_json FROM forum_profiles WHERE did = ?',
+    ).bind(session.did).first();
     return jsonResponse({
       authenticated: true,
       did: session.did,
@@ -609,6 +631,8 @@ export async function handleForumRequest(request, env, ctx) {
       hasSpaceScope: hasScope,
       hasManageScope: hasManage,
       pdsSyncPendingCount,
+      avatarUrl: buildAvatarUrl(session.did, viewerProf?.avatar_mime, viewerProf?.updated_at),
+      prefs: parseProfilePrefs(viewerProf?.prefs_json),
     }, 200, request);
   }
 
@@ -620,6 +644,32 @@ export async function handleForumRequest(request, env, ctx) {
 
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method) && !sameOriginMutation(request)) {
     return jsonResponse({ error: 'Origin not allowed' }, 403, request);
+  }
+
+  // ── GET /api/forum/avatar/:did (strictly gated private Space PFP bytes) ──
+  const avatarMatch = pathname.match(/^\/api\/forum\/avatar\/([^/]+)$/);
+  if (avatarMatch && request.method === 'GET') {
+    const targetDid = decodeURIComponent(avatarMatch[1]);
+    if (!isValidDid(targetDid)) return jsonResponse({ error: 'Invalid DID' }, 400, request);
+    const row = await env.DB.prepare(
+      'SELECT avatar_data, avatar_mime FROM forum_profiles WHERE did = ? AND space_uri = ?',
+    ).bind(targetDid, fSpace).first();
+    if (!row?.avatar_data || !row?.avatar_mime) {
+      return new Response('Avatar not found', { status: 404 });
+    }
+    try {
+      const bytes = base64ToBytes(row.avatar_data);
+      return new Response(bytes, {
+        status: 200,
+        headers: {
+          'Content-Type': row.avatar_mime,
+          'Cache-Control': 'private, max-age=300',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    } catch {
+      return new Response('Avatar not found', { status: 404 });
+    }
   }
 
   // ── GET /api/forum/index ──
@@ -648,7 +698,7 @@ export async function handleForumRequest(request, env, ctx) {
       'SELECT COUNT(*) AS cnt FROM space_members WHERE space_uri = ? AND can_read = 1',
     ).bind(fSpace).first();
     const recentMembers = (await env.DB.prepare(
-      `SELECT sm.did, COALESCE(NULLIF(sm.handle, ''), fp.handle, sm.did) AS handle, sm.role, fp.display_name
+      `SELECT sm.did, COALESCE(NULLIF(sm.handle, ''), fp.handle, sm.did) AS handle, sm.role, fp.display_name, fp.avatar_mime, fp.updated_at AS profile_updated_at
        FROM space_members sm
        LEFT JOIN forum_profiles fp ON fp.did = sm.did
        WHERE sm.space_uri = ? AND sm.can_read = 1
@@ -662,7 +712,13 @@ export async function handleForumRequest(request, env, ctx) {
         posts: Number(topicTotals?.posts || 0),
         members: Number(memberTotals?.cnt || 0),
       },
-      recentMembers,
+      recentMembers: recentMembers.map(m => ({
+        did: m.did,
+        handle: m.handle,
+        role: m.role,
+        display_name: m.display_name,
+        avatarUrl: buildAvatarUrl(m.did, m.avatar_mime, m.profile_updated_at),
+      })),
       viewer: { did: session.did, handle: session.handle, role, isOwner, isAdmin },
     }, 200, request);
   }
@@ -685,7 +741,7 @@ export async function handleForumRequest(request, env, ctx) {
     const totalPages = Math.max(1, Math.ceil(totalTopics / PAGE_SIZE));
 
     const topicsRaw = (await env.DB.prepare(
-      `SELECT t.*, fp.display_name, fp.title AS profile_title, fp.signature, fp.location, fp.post_count, fp.joined_at, sm.role AS member_role
+      `SELECT t.*, fp.display_name, fp.title AS profile_title, fp.signature, fp.location, fp.avatar_mime, fp.updated_at AS profile_updated_at, fp.post_count, fp.joined_at, sm.role AS member_role
        FROM forum_topics t
        LEFT JOIN forum_profiles fp ON fp.did = t.author_did
        LEFT JOIN space_members sm ON sm.space_uri = t.space_uri AND sm.did = t.author_did
@@ -715,7 +771,7 @@ export async function handleForumRequest(request, env, ctx) {
 
     if (request.method === 'GET') {
       const topicRow = await env.DB.prepare(
-        `SELECT t.*, fp.display_name, fp.title AS profile_title, fp.signature, fp.location, fp.post_count, fp.joined_at, sm.role AS member_role
+        `SELECT t.*, fp.display_name, fp.title AS profile_title, fp.signature, fp.location, fp.avatar_mime, fp.updated_at AS profile_updated_at, fp.post_count, fp.joined_at, sm.role AS member_role
          FROM forum_topics t
          LEFT JOIN forum_profiles fp ON fp.did = t.author_did
          LEFT JOIN space_members sm ON sm.space_uri = t.space_uri AND sm.did = t.author_did
@@ -736,7 +792,7 @@ export async function handleForumRequest(request, env, ctx) {
       const totalPages = Math.max(1, Math.ceil(Math.max(1, totalPosts) / PAGE_SIZE));
 
       const postsRaw = (await env.DB.prepare(
-        `SELECT p.*, fp.display_name, fp.title AS profile_title, fp.signature, fp.location, fp.post_count, fp.joined_at, sm.role AS member_role
+        `SELECT p.*, fp.display_name, fp.title AS profile_title, fp.signature, fp.location, fp.avatar_mime, fp.updated_at AS profile_updated_at, fp.post_count, fp.joined_at, sm.role AS member_role
          FROM forum_posts p
          LEFT JOIN forum_profiles fp ON fp.did = p.author_did
          LEFT JOIN space_members sm ON sm.space_uri = p.space_uri AND sm.did = p.author_did
@@ -969,6 +1025,8 @@ export async function handleForumRequest(request, env, ctx) {
          fp.display_name,
          fp.title,
          fp.location,
+         fp.avatar_mime,
+         fp.updated_at AS profile_updated_at,
          COALESCE(fp.post_count, 0) AS post_count,
          COALESCE(fp.joined_at, sm.updated_at) AS joined_at
        FROM space_members sm
@@ -980,7 +1038,54 @@ export async function handleForumRequest(request, env, ctx) {
          handle ASC`,
     ).bind(fSpace).all()).results || [];
 
-    return jsonResponse({ members }, 200, request);
+    return jsonResponse({
+      members: members.map(m => ({
+        did: m.did,
+        handle: m.handle,
+        role: m.role,
+        can_write: m.can_write,
+        pds_sync_pending: m.pds_sync_pending,
+        updated_at: m.updated_at,
+        display_name: m.display_name,
+        title: m.title,
+        location: m.location,
+        avatarUrl: buildAvatarUrl(m.did, m.avatar_mime, m.profile_updated_at),
+        post_count: m.post_count,
+        joined_at: m.joined_at,
+      })),
+    }, 200, request);
+  }
+
+  // ── GET /api/forum/profile/bsky-avatar (fetch viewer's public Bluesky PFP bytes for client crop) ──
+  if (pathname === '/api/forum/profile/bsky-avatar' && request.method === 'GET') {
+    try {
+      const profRes = await fetch(`${BSKY_PUBLIC}/xrpc/app.bsky.actor.getProfile?actor=${encodeURIComponent(session.did)}`);
+      if (!profRes.ok) return jsonResponse({ error: 'No Bluesky profile found' }, 404, request);
+      const prof = await profRes.json();
+      if (!prof?.avatar) return jsonResponse({ error: 'No Bluesky profile picture set on your account' }, 404, request);
+      const avatarUrl = new URL(oauthUrl(prof.avatar));
+      const host = avatarUrl.hostname.toLowerCase();
+      if (host !== 'cdn.bsky.app' && !host.endsWith('.bsky.app') && !host.endsWith('.bsky.network')) {
+        return jsonResponse({ error: 'Unsupported Bluesky avatar CDN host' }, 400, request);
+      }
+      const imgRes = await fetch(avatarUrl.toString(), { redirect: 'manual', signal: AbortSignal.timeout(10_000) });
+      if (!imgRes.ok) return jsonResponse({ error: 'Unable to fetch Bluesky avatar' }, 502, request);
+      const buf = await imgRes.arrayBuffer();
+      if (buf.byteLength > 2_000_000) return jsonResponse({ error: 'Bluesky avatar too large' }, 413, request);
+      const bytes = new Uint8Array(buf);
+      const mime = detectRasterMime(bytes);
+      if (!mime) return jsonResponse({ error: 'Unsupported avatar image format' }, 400, request);
+      return new Response(bytes, {
+        status: 200,
+        headers: {
+          'Content-Type': mime,
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    } catch (err) {
+      return jsonResponse({ error: err.message || 'Unable to fetch Bluesky avatar' }, 502, request);
+    }
   }
 
   // ── GET/PUT /api/forum/profile ──
@@ -995,6 +1100,8 @@ export async function handleForumRequest(request, env, ctx) {
         title: profile?.title || '',
         signature: profile?.signature || '',
         location: profile?.location || '',
+        avatarUrl: buildAvatarUrl(session.did, profile?.avatar_mime, profile?.updated_at),
+        prefs: parseProfilePrefs(profile?.prefs_json),
         postCount: Number(profile?.post_count || 0),
         joinedAt: profile?.joined_at || new Date().toISOString(),
       }, 200, request);
@@ -1005,10 +1112,34 @@ export async function handleForumRequest(request, env, ctx) {
         return jsonResponse({ error: 'Forum Space permissions required', needsReauth: true }, 403, request);
       }
       const body = await request.json().catch(() => null);
+      const existing = await env.DB.prepare(
+        'SELECT avatar_data, avatar_mime, prefs_json FROM forum_profiles WHERE did = ? AND space_uri = ?',
+      ).bind(session.did, fSpace).first();
+
       const displayName = String(body?.displayName || '').trim().slice(0, 80);
       const title = String(body?.title || '').trim().slice(0, 80);
       const signature = String(body?.signature || '').trim().slice(0, 1000);
       const location = String(body?.location || '').trim().slice(0, 80);
+
+      let avatarData = existing?.avatar_data || null;
+      let avatarMime = existing?.avatar_mime || null;
+      if (body?.clearAvatar === true) {
+        avatarData = null;
+        avatarMime = null;
+      } else if (body?.avatarData !== undefined) {
+        try {
+          const valid = validateAvatarPayload(body.avatarData, body.avatarMime);
+          avatarData = valid.avatarData;
+          avatarMime = valid.avatarMime;
+        } catch (err) {
+          return jsonResponse({ error: err.message }, 400, request);
+        }
+      }
+
+      const prefs = body?.prefs !== undefined
+        ? sanitizeForumPrefs(body.prefs)
+        : parseProfilePrefs(existing?.prefs_json);
+
       const nowIso = new Date().toISOString();
       const record = {
         $type: COLLECTIONS.FORUM_PROFILE,
@@ -1016,6 +1147,8 @@ export async function handleForumRequest(request, env, ctx) {
         title,
         signature,
         location,
+        ...(avatarData && avatarMime ? { avatarData, avatarMime } : {}),
+        prefs,
         updatedAt: nowIso,
       };
       try {
@@ -1027,7 +1160,15 @@ export async function handleForumRequest(request, env, ctx) {
           record,
         });
         await projectRecordToDb(env, fSpace, session.did, session.handle, COLLECTIONS.FORUM_PROFILE, 'self', record);
-        return jsonResponse({ ok: true, displayName, title, signature, location }, 200, request);
+        return jsonResponse({
+          ok: true,
+          displayName,
+          title,
+          signature,
+          location,
+          avatarUrl: buildAvatarUrl(session.did, avatarMime, nowIso),
+          prefs,
+        }, 200, request);
       } catch (err) {
         return jsonResponse({ error: err.message }, err.status || 502, request);
       }

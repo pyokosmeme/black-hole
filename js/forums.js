@@ -21,6 +21,7 @@ const shellEl = document.getElementById('forum-shell');
 const breadcrumbsEl = document.getElementById('forum-breadcrumbs');
 const statusEl = document.getElementById('forum-status');
 const viewEl = document.getElementById('forum-view');
+const viewerAvatarEl = document.getElementById('forum-viewer-avatar');
 const viewerHandleEl = document.getElementById('forum-viewer-handle');
 const viewerBadgeEl = document.getElementById('forum-viewer-badge');
 const modTabEl = document.getElementById('forum-tab-mod');
@@ -57,7 +58,7 @@ function parseRoute() {
   }
   if (p === '/members') return { view: 'members' };
   if (p === '/search') return { view: 'search', q: search.get('q') || '' };
-  if (p === '/profile') return { view: 'profile' };
+  if (p === '/profile' || p === '/settings') return { view: 'profile' };
   if (p === '/mod') return { view: 'mod', tab: search.get('tab') || lastModTab };
   return { view: 'index' };
 }
@@ -173,6 +174,210 @@ function roleBadge(role) {
   const r = role === 'owner' ? 'owner' : (role === 'admin' ? 'admin' : 'member');
   const cls = `forum-role-badge${r !== 'member' ? ` forum-role-badge--${r}` : ''}`;
   return el('span', { class: cls }, r.toUpperCase());
+}
+
+const DEFAULT_PREFS = {
+  theme: 'acidburn',
+  background: 'default',
+  customBg: '',
+  font: 'default',
+  frame: 'default',
+  accent: '',
+  density: 'comfortable',
+  showSignatures: true,
+  showAvatars: true,
+};
+
+const SKIN_PRESETS = [
+  { id: 'acidburn', label: 'Acid Burn (Default)', note: 'Neon black hole & striped vessels', swatches: ['#07060d', '#bf00ff', '#00ffff'] },
+  { id: 'classic-phpbb', label: 'Classic phpBB', note: 'Traditional steel-blue forum tables', swatches: ['#dce4ee', '#2b547e', '#1d4e89'] },
+  { id: 'clean-dark', label: 'Midnight Slate', note: 'Calm modern dark slate reading', swatches: ['#0f141b', '#161d27', '#58a6ff'] },
+  { id: 'warm-paper', label: 'Warm Paper', note: 'Daylight cream paper & rust ink', swatches: ['#f4efe6', '#fffdf9', '#9a3412'] },
+  { id: 'forest-dusk', label: 'Moss & Pine', note: 'Deep emerald dusk & mint highlights', swatches: ['#0d1512', '#14201b', '#34d399'] },
+  { id: 'solar-light', label: 'Solarized Cream', note: 'Crisp warm cream & azure ink', swatches: ['#fdf6e3', '#fffcf3', '#268bd2'] },
+];
+
+const ACCENT_SWATCHES = [
+  { value: '', label: 'Theme Default' },
+  { value: '#1d4e89', label: 'Cobalt' },
+  { value: '#58a6ff', label: 'Sky Blue' },
+  { value: '#059669', label: 'Emerald' },
+  { value: '#d97706', label: 'Amber' },
+  { value: '#dc2626', label: 'Crimson' },
+  { value: '#9333ea', label: 'Violet' },
+];
+
+const FONT_OPTIONS = [
+  ['default', 'Acid Burn (Orbitron + Mono)'],
+  ['sans', 'Clean Sans (System UI)'],
+  ['classic', 'Classic Forum (Verdana)'],
+  ['serif', 'Editorial Serif (Source Serif 4)'],
+  ['mono', 'Pure Monospace (JetBrains)'],
+];
+
+const VALID_THEMES = new Set(SKIN_PRESETS.map(s => s.id));
+const VALID_BACKGROUNDS = new Set(['default', 'solid', 'subtle-grid', 'dots', 'canvas-dim']);
+const VALID_FONTS = new Set(FONT_OPTIONS.map(([id]) => id));
+const VALID_FRAMES = new Set(['default', 'clean', 'rounded']);
+const VALID_DENSITIES = new Set(['compact', 'comfortable', 'spacious']);
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+let activeSavedPrefs = { ...DEFAULT_PREFS };
+
+function normalizePrefs(raw) {
+  const obj = raw && typeof raw === 'object' ? raw : {};
+  return {
+    theme: VALID_THEMES.has(obj.theme) ? obj.theme : DEFAULT_PREFS.theme,
+    background: VALID_BACKGROUNDS.has(obj.background) ? obj.background : DEFAULT_PREFS.background,
+    customBg: typeof obj.customBg === 'string' && HEX_COLOR_RE.test(obj.customBg.trim()) ? obj.customBg.trim().toLowerCase() : '',
+    font: VALID_FONTS.has(obj.font) ? obj.font : DEFAULT_PREFS.font,
+    frame: VALID_FRAMES.has(obj.frame) ? obj.frame : DEFAULT_PREFS.frame,
+    accent: typeof obj.accent === 'string' && HEX_COLOR_RE.test(obj.accent.trim()) ? obj.accent.trim().toLowerCase() : '',
+    density: VALID_DENSITIES.has(obj.density) ? obj.density : DEFAULT_PREFS.density,
+    showSignatures: obj.showSignatures !== false,
+    showAvatars: obj.showAvatars !== false,
+  };
+}
+
+function applyForumPrefs(rawPrefs, targetEl = document.body) {
+  if (!targetEl) return;
+  const p = normalizePrefs(rawPrefs);
+  targetEl.setAttribute('data-forum-theme', p.theme);
+
+  const canvasMode = (p.background === 'solid' || p.background === 'subtle-grid' || p.background === 'dots' || (p.theme !== 'acidburn' && p.background === 'default'))
+    ? 'off'
+    : (p.background === 'canvas-dim' ? 'dim' : 'on');
+  targetEl.setAttribute('data-forum-canvas', canvasMode);
+
+  if (p.background === 'solid' || p.background === 'subtle-grid' || p.background === 'dots') {
+    targetEl.setAttribute('data-forum-bg', p.background);
+  } else {
+    targetEl.removeAttribute('data-forum-bg');
+  }
+
+  if (p.customBg && (p.background === 'solid' || p.background === 'subtle-grid' || p.background === 'dots')) {
+    targetEl.style.setProperty('--forum-custom-bg', p.customBg);
+  } else {
+    targetEl.style.removeProperty('--forum-custom-bg');
+  }
+
+  const effFrame = p.frame === 'default' ? (p.theme === 'acidburn' ? 'default' : 'clean') : p.frame;
+  if (effFrame !== 'default') targetEl.setAttribute('data-forum-frame', effFrame);
+  else targetEl.removeAttribute('data-forum-frame');
+
+  if (p.font !== 'default') targetEl.setAttribute('data-forum-font', p.font);
+  else targetEl.removeAttribute('data-forum-font');
+
+  if (p.accent) {
+    targetEl.setAttribute('data-forum-accent', 'custom');
+    targetEl.style.setProperty('--forum-custom-accent', p.accent);
+  } else {
+    targetEl.removeAttribute('data-forum-accent');
+    targetEl.style.removeProperty('--forum-custom-accent');
+  }
+
+  if (p.density !== 'comfortable') targetEl.setAttribute('data-forum-density', p.density);
+  else targetEl.removeAttribute('data-forum-density');
+
+  targetEl.setAttribute('data-forum-sigs', p.showSignatures ? 'on' : 'off');
+  targetEl.setAttribute('data-forum-avatars', p.showAvatars ? 'on' : 'off');
+}
+
+function loadLocalPrefs(did) {
+  if (!did) return null;
+  try {
+    const raw = localStorage.getItem(`forum-prefs:${did}`);
+    return raw ? normalizePrefs(JSON.parse(raw)) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveLocalPrefs(did, prefs) {
+  if (!did) return;
+  try {
+    localStorage.setItem(`forum-prefs:${did}`, JSON.stringify(normalizePrefs(prefs)));
+  } catch { /* ignore quota */ }
+}
+
+function getInitials(label) {
+  const clean = String(label || '?').replace(/^@+/, '').trim();
+  const parts = clean.split(/[\s._-]+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return clean.slice(0, 2).toUpperCase() || '?';
+}
+
+function renderAvatarEl(avatarUrl, label, extraClass = '') {
+  const initials = getInitials(label);
+  const fallback = el('span', {
+    class: `forum-avatar ${extraClass}`.trim(),
+    'aria-hidden': 'true',
+  }, initials);
+  if (!avatarUrl) return fallback;
+  const img = el('img', {
+    src: avatarUrl,
+    alt: '',
+    loading: 'lazy',
+    class: `forum-avatar ${extraClass}`.trim(),
+  });
+  img.addEventListener('error', () => {
+    if (img.parentNode) img.parentNode.replaceChild(fallback, img);
+  });
+  return img;
+}
+
+function syncViewerStrip() {
+  if (!viewerAvatarEl) return;
+  viewerAvatarEl.innerHTML = '';
+  const initials = getInitials(me?.handle || '?');
+  if (me?.avatarUrl) {
+    const img = el('img', { src: me.avatarUrl, alt: '', style: 'width:100%;height:100%;object-fit:cover;display:block;' });
+    img.addEventListener('error', () => { viewerAvatarEl.textContent = initials; });
+    viewerAvatarEl.appendChild(img);
+  } else {
+    viewerAvatarEl.textContent = initials;
+  }
+}
+
+async function cropBlobOrFileToAvatar(blobOrFile) {
+  const url = URL.createObjectURL(blobOrFile);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error('Could not decode image file'));
+      image.src = url;
+    });
+    const size = 160;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const sw = img.naturalWidth || img.width;
+    const sh = img.naturalHeight || img.height;
+    if (!sw || !sh) throw new Error('Invalid image dimensions');
+    const side = Math.min(sw, sh);
+    const sx = Math.floor((sw - side) / 2);
+    const sy = Math.floor((sh - side) / 2);
+    ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+
+    for (const [mime, q] of [
+      ['image/webp', 0.86],
+      ['image/webp', 0.72],
+      ['image/webp', 0.56],
+      ['image/jpeg', 0.82],
+      ['image/jpeg', 0.65],
+      ['image/png', 1],
+    ]) {
+      const dataUrl = canvas.toDataURL(mime, q);
+      const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+      if (match && ['image/webp', 'image/jpeg', 'image/png'].includes(match[1]) && match[2].length <= 63000) {
+        return { avatarData: match[2], avatarMime: match[1], previewDataUrl: dataUrl };
+      }
+    }
+    throw new Error('Could not compress avatar under 48 KB');
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 function wrapTextarea(textarea, before, after, placeholder) {
@@ -508,6 +713,7 @@ function buildPostbit(item, { isOp, postNumber, board, topic, onQuote, onRefresh
   });
 
   const authorCol = el('aside', { class: 'forum-postbit-author' },
+    renderAvatarEl(prof.avatarUrl, prof.displayName || item.authorHandle, 'forum-avatar--postbit forum-postbit-avatar'),
     el('span', { class: 'forum-author-handle' }, '@' + item.authorHandle),
     prof.displayName ? el('div', { class: 'forum-author-display' }, prof.displayName) : null,
     roleBadge(prof.role),
@@ -815,7 +1021,15 @@ async function renderMembers() {
   const tbody = el('tbody');
   for (const m of data.members || []) {
     tbody.appendChild(el('tr', {},
-      el('td', {}, '@' + m.handle, m.display_name ? el('div', { class: 'forum-topic-sub' }, m.display_name) : null),
+      el('td', {},
+        el('div', { class: 'forum-member-ident' },
+          renderAvatarEl(m.avatarUrl, m.display_name || m.handle, 'forum-avatar--sm forum-member-avatar'),
+          el('div', {},
+            el('div', {}, '@' + m.handle),
+            m.display_name ? el('div', { class: 'forum-topic-sub' }, m.display_name) : null,
+          ),
+        ),
+      ),
       el('td', {}, roleBadge(m.role)),
       el('td', {}, m.title || '—'),
       el('td', {}, String(m.post_count || 0)),
@@ -854,7 +1068,7 @@ async function renderSearch(initialQuery = '') {
     try {
       const data = await api(`/api/forum/search?q=${encodeURIComponent(q.trim())}`);
       resultsBox.innerHTML = '';
-      resultsBox.appendChild(el('h3', { style: 'margin:14px 0 8px;font-family:Orbitron,sans-serif;font-size:0.9rem;color:var(--accent)' }, `Topics (${data.topics.length})`));
+      resultsBox.appendChild(el('h3', { style: 'margin:14px 0 8px;font-family:var(--forum-font-display, Orbitron, sans-serif);font-size:0.9rem;color:var(--accent)' }, `Topics (${data.topics.length})`));
       if (!data.topics.length) resultsBox.appendChild(el('p', { class: 'forum-topic-sub' }, 'No matching topics.'));
       for (const t of data.topics) {
         const href = `/topic/${encodeURIComponent(t.author_did)}/${encodeURIComponent(t.rkey)}`;
@@ -864,7 +1078,7 @@ async function renderSearch(initialQuery = '') {
         ));
       }
 
-      resultsBox.appendChild(el('h3', { style: 'margin:18px 0 8px;font-family:Orbitron,sans-serif;font-size:0.9rem;color:var(--accent)' }, `Replies (${data.posts.length})`));
+      resultsBox.appendChild(el('h3', { style: 'margin:18px 0 8px;font-family:var(--forum-font-display, Orbitron, sans-serif);font-size:0.9rem;color:var(--accent)' }, `Replies (${data.posts.length})`));
       if (!data.posts.length) resultsBox.appendChild(el('p', { class: 'forum-topic-sub' }, 'No matching replies.'));
       for (const p of data.posts) {
         const parts = p.topic_uri.split('/');
@@ -907,57 +1121,452 @@ async function renderSearch(initialQuery = '') {
   if (initialQuery && initialQuery.trim().length >= 2) runSearch(initialQuery);
 }
 
-/* ── View: Profile & Signature ── */
+/* ── View: Member Settings, Space PFP, Signature & Forum-Only Appearance ── */
 async function renderProfile() {
   updateSubnav('profile');
-  setBreadcrumbs([{ label: 'Board Index', sub: '/' }, { label: 'Profile' }]);
-  viewEl.innerHTML = '<div class="vessel forum-panel-vessel">Loading profile…</div>';
+  setBreadcrumbs([{ label: 'Board Index', sub: '/' }, { label: 'Member Settings' }]);
+  viewEl.innerHTML = '<div class="vessel forum-panel-vessel">Loading settings…</div>';
   const prof = await api('/api/forum/profile');
   viewEl.innerHTML = '';
 
-  const dn = el('input', { type: 'text', class: 'forum-input', value: prof.displayName || '', maxlength: '80', placeholder: 'Optional display name' });
-  const title = el('input', { type: 'text', class: 'forum-input', value: prof.title || '', maxlength: '80', placeholder: 'Custom rank / title' });
-  const loc = el('input', { type: 'text', class: 'forum-input', value: prof.location || '', maxlength: '80', placeholder: 'System / node location' });
-  const sig = el('textarea', { class: 'forum-textarea', rows: '4', maxlength: '1000', placeholder: 'Classic forum signature (BBCode supported)...' }, prof.signature || '');
-  const saveBtn = el('button', { type: 'submit', class: 'forum-btn forum-btn--primary' }, 'Save Profile');
+  const savedSnapshot = {
+    displayName: prof.displayName || '',
+    title: prof.title || '',
+    location: prof.location || '',
+    signature: prof.signature || '',
+    avatarUrl: prof.avatarUrl || null,
+    prefs: normalizePrefs(prof.prefs || activeSavedPrefs),
+  };
 
-  viewEl.appendChild(el('section', { class: 'vessel forum-panel-vessel', 'aria-labelledby': 'profile-h' },
-    el('div', { class: 'section-header forum-cat-header' },
-      el('h2', { id: 'profile-h' }, '// OPERATIVE PROFILE'),
-      el('div', { class: 'section-line' }),
-    ),
-    el('form', {
-      class: 'forum-form-stack',
-      onsubmit: async e => {
-        e.preventDefault();
-        saveBtn.disabled = true;
-        try {
-          await api('/api/forum/profile', {
-            method: 'PUT',
-            body: JSON.stringify({
-              displayName: dn.value.trim(),
-              title: title.value.trim(),
-              location: loc.value.trim(),
-              signature: sig.value.trim(),
-            }),
-          });
-          setBanner('Profile & signature saved to your Forum Space repo.', 'ok');
-        } catch (err) {
-          setBanner(err.message, 'error');
-        } finally {
-          saveBtn.disabled = false;
-        }
+  let draftPrefs = { ...savedSnapshot.prefs };
+  let pendingAvatarData = undefined; // undefined = unchanged, string = uploaded b64, null = clear
+  let pendingAvatarMime = undefined;
+  let previewAvatarUrl = savedSnapshot.avatarUrl;
+  let livePagePreview = true;
+  let dirty = false;
+
+  const dn = el('input', { type: 'text', class: 'forum-input', value: savedSnapshot.displayName, maxlength: '80', placeholder: 'Optional display name' });
+  const title = el('input', { type: 'text', class: 'forum-input', value: savedSnapshot.title, maxlength: '80', placeholder: 'Custom rank / title' });
+  const loc = el('input', { type: 'text', class: 'forum-input', value: savedSnapshot.location, maxlength: '80', placeholder: 'System / node location' });
+  const sig = el('textarea', { class: 'forum-textarea', rows: '4', maxlength: '1000', placeholder: 'Classic forum signature (BBCode supported)...' }, savedSnapshot.signature);
+
+  const avatarThumbHost = el('div', { 'aria-live': 'polite' });
+  const avatarStatus = el('span', { class: 'forum-topic-sub' }, 'Stored privately inside your Forum Space repo.');
+  const fileInput = el('input', {
+    type: 'file',
+    class: 'forum-file-input',
+    accept: 'image/png,image/jpeg,image/webp,image/gif',
+    'aria-label': 'Upload private Space profile picture',
+  });
+  const importBskyBtn = el('button', { type: 'button', class: 'forum-btn forum-btn--sm' }, 'Import Bluesky PFP');
+  const clearAvatarBtn = el('button', { type: 'button', class: 'forum-btn forum-btn--sm forum-btn--danger' }, 'Clear PFP');
+
+  const skinButtons = new Map();
+  const bgSelect = el('select', { class: 'forum-select', 'aria-label': 'Forum Background Style' },
+    [
+      ['default', 'Default (Follow Skin)'],
+      ['solid', 'Solid Custom Color'],
+      ['subtle-grid', 'Subtle Grid'],
+      ['dots', 'Dot Matrix'],
+      ['canvas-dim', 'Dim Acid Burn Canvas'],
+    ].map(([val, label]) => el('option', { value: val }, label)),
+  );
+  const customBgInput = el('input', {
+    type: 'color',
+    class: 'forum-color-picker',
+    value: draftPrefs.customBg || '#18202c',
+    'aria-label': 'Custom solid background color',
+  });
+  const customBgReset = el('button', { type: 'button', class: 'forum-btn forum-btn--sm' }, 'Reset Bg');
+  const customBgWrap = el('label', { class: 'forum-field-label' },
+    'Background Tint',
+    el('div', { class: 'forum-color-row' }, customBgInput, customBgReset),
+  );
+
+  const fontSelect = el('select', { class: 'forum-select', 'aria-label': 'Forum Font' },
+    FONT_OPTIONS.map(([val, label]) => el('option', { value: val }, label)),
+  );
+  const frameSelect = el('select', { class: 'forum-select', 'aria-label': 'Panel Frame Style' },
+    [
+      ['default', 'Default (Follow Skin)'],
+      ['clean', 'Crisp Flat Borders'],
+      ['rounded', 'Soft Rounded Cards'],
+    ].map(([val, label]) => el('option', { value: val }, label)),
+  );
+  const densitySelect = el('select', { class: 'forum-select', 'aria-label': 'Reading Density' },
+    [
+      ['compact', 'Compact'],
+      ['comfortable', 'Comfortable'],
+      ['spacious', 'Spacious'],
+    ].map(([val, label]) => el('option', { value: val }, label)),
+  );
+
+  const accentButtons = new Map();
+  const customAccentInput = el('input', {
+    type: 'color',
+    class: 'forum-color-picker',
+    value: draftPrefs.accent || '#58a6ff',
+    'aria-label': 'Custom accent color',
+  });
+  const showSigsChk = el('input', { type: 'checkbox' });
+  const showAvatarsChk = el('input', { type: 'checkbox' });
+  const livePreviewChk = el('input', { type: 'checkbox' });
+  livePreviewChk.checked = true;
+
+  const dirtyNote = el('span', { class: 'forum-topic-sub' }, 'All saved changes active.');
+  const saveBtn = el('button', { type: 'button', class: 'forum-btn forum-btn--primary' }, 'Save Settings');
+  const revertBtn = el('button', { type: 'button', class: 'forum-btn forum-btn--sm' }, 'Revert Unsaved');
+  const resetDefaultBtn = el('button', { type: 'button', class: 'forum-btn forum-btn--sm' }, 'Reset to Acid Burn');
+  const previewStage = el('div', { class: 'forum-preview-stage', id: 'forum-settings-preview' });
+
+  function renderAvatarThumb() {
+    avatarThumbHost.innerHTML = '';
+    avatarThumbHost.appendChild(renderAvatarEl(previewAvatarUrl, dn.value.trim() || me.handle, 'forum-avatar--preview'));
+    clearAvatarBtn.disabled = !previewAvatarUrl;
+  }
+
+  function syncControlsFromDraft() {
+    bgSelect.value = draftPrefs.background;
+    fontSelect.value = draftPrefs.font;
+    frameSelect.value = draftPrefs.frame;
+    densitySelect.value = draftPrefs.density;
+    showSigsChk.checked = draftPrefs.showSignatures;
+    showAvatarsChk.checked = draftPrefs.showAvatars;
+    customBgInput.value = draftPrefs.customBg || '#18202c';
+    customBgWrap.hidden = !['solid', 'subtle-grid', 'dots'].includes(draftPrefs.background);
+    customAccentInput.value = draftPrefs.accent || '#58a6ff';
+
+    for (const [id, btn] of skinButtons.entries()) {
+      btn.classList.toggle('active', draftPrefs.theme === id);
+      btn.setAttribute('aria-pressed', draftPrefs.theme === id ? 'true' : 'false');
+    }
+    for (const [val, btn] of accentButtons.entries()) {
+      btn.classList.toggle('active', draftPrefs.accent === val);
+      btn.setAttribute('aria-pressed', draftPrefs.accent === val ? 'true' : 'false');
+    }
+  }
+
+  function renderLivePreview() {
+    applyForumPrefs(draftPrefs, previewStage);
+    if (livePagePreview) applyForumPrefs(draftPrefs, document.body);
+    else applyForumPrefs(activeSavedPrefs, document.body);
+
+    const previewSig = sig.value.trim();
+    const previewSigEl = previewSig
+      ? (() => {
+          const d = el('div', { class: 'forum-signature' });
+          d.innerHTML = renderForumMarkup(previewSig);
+          return d;
+        })()
+      : el('div', { class: 'forum-signature forum-topic-sub' }, '(No signature set — add BBCode text on the left to preview it)');
+
+    const sampleBody = el('div', { class: 'forum-post-body' });
+    sampleBody.innerHTML = renderForumMarkup(
+      `[quote=lastnpcalex.agency]Welcome to the private forum Space.[/quote]\nPreviewing [b]${draftPrefs.theme}[/b] styling with [code=txt]${draftPrefs.font} font · ${draftPrefs.density}[/code] layout!`,
+    );
+
+    previewStage.innerHTML = '';
+    previewStage.appendChild(
+      el('section', { class: 'vessel forum-cat-vessel', 'aria-label': 'Sample board preview' },
+        el('div', { class: 'section-header forum-cat-header' },
+          el('h2', {}, '// SAMPLE BOARD'),
+          el('div', { class: 'section-line' }),
+        ),
+        el('div', { class: 'forum-table-head' },
+          el('span', {}, 'Board'),
+          el('span', {}, 'Posts'),
+          el('span', {}, 'Last Post'),
+        ),
+        el('div', { class: 'forum-board-row' },
+          el('div', { class: 'forum-board-ident' },
+            el('div', { class: 'forum-board-glyph', 'aria-hidden': 'true' }, '◈'),
+            el('div', { class: 'forum-board-info' },
+              el('span', { class: 'forum-board-title' }, 'Void Terminal'),
+              el('p', { class: 'forum-board-desc' }, 'How threads & category rows look in this skin.'),
+            ),
+          ),
+          el('div', { class: 'forum-col-stat' }, el('span', { class: 'forum-col-stat-label' }, 'Posts:'), '48'),
+          el('div', { class: 'forum-last-cell' }, el('span', { class: 'forum-last-link' }, 'Latest Signal'), `@${me.handle}`),
+        ),
+      ),
+    );
+
+    previewStage.appendChild(
+      el('article', { class: 'vessel forum-postbit', 'aria-label': 'Sample post preview' },
+        el('aside', { class: 'forum-postbit-author' },
+          renderAvatarEl(previewAvatarUrl, dn.value.trim() || me.handle, 'forum-avatar--postbit forum-postbit-avatar'),
+          el('span', { class: 'forum-author-handle' }, '@' + me.handle),
+          dn.value.trim() ? el('div', { class: 'forum-author-display' }, dn.value.trim()) : null,
+          roleBadge(prof.role || me.role),
+          title.value.trim() ? el('div', { class: 'forum-author-rank' }, title.value.trim()) : null,
+          el('div', { class: 'forum-author-meta' },
+            el('div', {}, `Posts: ${prof.postCount || 0}`),
+            el('div', {}, `Joined: ${fmtShortDate(prof.joinedAt)}`),
+            loc.value.trim() ? el('div', {}, `Loc: ${loc.value.trim()}`) : null,
+          ),
+        ),
+        el('div', { class: 'forum-postbit-main' },
+          el('div', { class: 'forum-postbit-bar' },
+            el('span', {}, '#1 · Preview Post'),
+            el('div', { class: 'forum-postbit-actions' },
+              el('button', { type: 'button', class: 'forum-btn forum-btn--sm' }, 'Quote'),
+              el('button', { type: 'button', class: 'forum-btn forum-btn--sm forum-btn--primary' }, 'Reply'),
+            ),
+          ),
+          sampleBody,
+          previewSigEl,
+        ),
+      ),
+    );
+  }
+
+  function updateDraft(markDirty = true) {
+    if (markDirty) dirty = true;
+    dirtyNote.textContent = dirty ? 'Unsaved changes — previewing live. Click Save Settings to persist.' : 'Saved settings active.';
+    revertBtn.disabled = !dirty;
+    syncControlsFromDraft();
+    renderAvatarThumb();
+    renderLivePreview();
+  }
+
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = '';
+    if (!file) return;
+    avatarStatus.textContent = 'Optimizing 160×160 Space avatar…';
+    try {
+      const { avatarData, avatarMime, previewDataUrl } = await cropBlobOrFileToAvatar(file);
+      pendingAvatarData = avatarData;
+      pendingAvatarMime = avatarMime;
+      previewAvatarUrl = previewDataUrl;
+      avatarStatus.textContent = 'Avatar ready to preview — click Save Settings to store in your Space repo.';
+      updateDraft(true);
+    } catch (err) {
+      avatarStatus.textContent = err.message;
+      setBanner(err.message, 'error');
+    }
+  });
+
+  importBskyBtn.addEventListener('click', async () => {
+    importBskyBtn.disabled = true;
+    avatarStatus.textContent = 'Fetching Bluesky profile picture…';
+    try {
+      const res = await fetch('/api/forum/profile/bsky-avatar', { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody.error || `Could not import Bluesky avatar (${res.status})`);
+      }
+      const blob = await res.blob();
+      const { avatarData, avatarMime, previewDataUrl } = await cropBlobOrFileToAvatar(blob);
+      pendingAvatarData = avatarData;
+      pendingAvatarMime = avatarMime;
+      previewAvatarUrl = previewDataUrl;
+      avatarStatus.textContent = 'Imported Bluesky PFP — click Save Settings to persist privately in your Space.';
+      updateDraft(true);
+    } catch (err) {
+      avatarStatus.textContent = err.message;
+      setBanner(err.message, 'error');
+    } finally {
+      importBskyBtn.disabled = false;
+    }
+  });
+
+  clearAvatarBtn.addEventListener('click', () => {
+    pendingAvatarData = null;
+    pendingAvatarMime = null;
+    previewAvatarUrl = null;
+    avatarStatus.textContent = 'Avatar cleared in preview — click Save Settings to apply.';
+    updateDraft(true);
+  });
+
+  [dn, title, loc, sig].forEach(inp => inp.addEventListener('input', () => updateDraft(true)));
+  bgSelect.addEventListener('change', () => { draftPrefs.background = bgSelect.value; updateDraft(true); });
+  customBgInput.addEventListener('input', () => { draftPrefs.customBg = customBgInput.value.toLowerCase(); updateDraft(true); });
+  customBgReset.addEventListener('click', () => { draftPrefs.customBg = ''; updateDraft(true); });
+  fontSelect.addEventListener('change', () => { draftPrefs.font = fontSelect.value; updateDraft(true); });
+  frameSelect.addEventListener('change', () => { draftPrefs.frame = frameSelect.value; updateDraft(true); });
+  densitySelect.addEventListener('change', () => { draftPrefs.density = densitySelect.value; updateDraft(true); });
+  customAccentInput.addEventListener('input', () => { draftPrefs.accent = customAccentInput.value.toLowerCase(); updateDraft(true); });
+  showSigsChk.addEventListener('change', () => { draftPrefs.showSignatures = showSigsChk.checked; updateDraft(true); });
+  showAvatarsChk.addEventListener('change', () => { draftPrefs.showAvatars = showAvatarsChk.checked; updateDraft(true); });
+  livePreviewChk.addEventListener('change', () => { livePagePreview = livePreviewChk.checked; renderLivePreview(); });
+
+  revertBtn.addEventListener('click', () => {
+    dn.value = savedSnapshot.displayName;
+    title.value = savedSnapshot.title;
+    loc.value = savedSnapshot.location;
+    sig.value = savedSnapshot.signature;
+    draftPrefs = { ...savedSnapshot.prefs };
+    pendingAvatarData = undefined;
+    pendingAvatarMime = undefined;
+    previewAvatarUrl = savedSnapshot.avatarUrl;
+    dirty = false;
+    updateDraft(false);
+    setBanner('Reverted unsaved changes.');
+  });
+
+  resetDefaultBtn.addEventListener('click', () => {
+    draftPrefs = { ...DEFAULT_PREFS };
+    updateDraft(true);
+    setBanner('Loaded Acid Burn defaults in preview. Click Save Settings to keep them.');
+  });
+
+  saveBtn.addEventListener('click', async () => {
+    saveBtn.disabled = true;
+    setBanner('Saving profile & forum preferences to your Space repo…');
+    try {
+      const payload = {
+        displayName: dn.value.trim(),
+        title: title.value.trim(),
+        location: loc.value.trim(),
+        signature: sig.value.trim(),
+        prefs: draftPrefs,
+      };
+      if (pendingAvatarData === null) payload.clearAvatar = true;
+      else if (typeof pendingAvatarData === 'string') {
+        payload.avatarData = pendingAvatarData;
+        payload.avatarMime = pendingAvatarMime;
+      }
+      const res = await api('/api/forum/profile', { method: 'PUT', body: JSON.stringify(payload) });
+      savedSnapshot.displayName = res.displayName ?? payload.displayName;
+      savedSnapshot.title = res.title ?? payload.title;
+      savedSnapshot.location = res.location ?? payload.location;
+      savedSnapshot.signature = res.signature ?? payload.signature;
+      savedSnapshot.avatarUrl = res.avatarUrl || null;
+      savedSnapshot.prefs = normalizePrefs(res.prefs || draftPrefs);
+
+      activeSavedPrefs = { ...savedSnapshot.prefs };
+      me.prefs = { ...activeSavedPrefs };
+      me.avatarUrl = savedSnapshot.avatarUrl;
+      pendingAvatarData = undefined;
+      pendingAvatarMime = undefined;
+      previewAvatarUrl = savedSnapshot.avatarUrl;
+      dirty = false;
+      saveLocalPrefs(me.did, activeSavedPrefs);
+      applyForumPrefs(activeSavedPrefs, document.body);
+      syncViewerStrip();
+      updateDraft(false);
+      avatarStatus.textContent = savedSnapshot.avatarUrl
+        ? 'Private Space avatar active.'
+        : 'No custom Space avatar set (using monogram).';
+      setBanner('Member settings, Space PFP, and forum appearance saved.', 'ok');
+    } catch (err) {
+      setBanner(err.message, 'error');
+    } finally {
+      saveBtn.disabled = false;
+    }
+  });
+
+  const skinGrid = el('div', { class: 'forum-skin-grid', role: 'group', 'aria-label': 'Forum visual skins' });
+  for (const s of SKIN_PRESETS) {
+    const btn = el('button', {
+      type: 'button',
+      class: 'forum-skin-card',
+      'data-skin': s.id,
+      onclick: () => {
+        draftPrefs.theme = s.id;
+        updateDraft(true);
       },
     },
+      el('div', { class: 'forum-skin-swatches' }, s.swatches.map(c => el('span', { class: 'forum-swatch-dot', style: `background:${c}` }))),
+      el('strong', {}, s.label),
+      el('span', { class: 'forum-topic-sub' }, s.note),
+    );
+    skinButtons.set(s.id, btn);
+    skinGrid.appendChild(btn);
+  }
+
+  const accentRow = el('div', { class: 'forum-color-row', role: 'group', 'aria-label': 'Accent color presets' });
+  for (const sw of ACCENT_SWATCHES) {
+    const btn = el('button', {
+      type: 'button',
+      class: 'forum-accent-btn',
+      style: sw.value ? `--swatch-color:${sw.value}` : '',
+      title: sw.label,
+      'aria-label': sw.label,
+      onclick: () => {
+        draftPrefs.accent = sw.value;
+        updateDraft(true);
+      },
+    }, sw.value ? '' : 'DEF');
+    accentButtons.set(sw.value, btn);
+    accentRow.appendChild(btn);
+  }
+  accentRow.appendChild(customAccentInput);
+
+  const profileCard = el('section', { class: 'vessel forum-panel-vessel', 'aria-labelledby': 'profile-h' },
+    el('div', { class: 'section-header forum-cat-header' },
+      el('h2', { id: 'profile-h' }, '// MEMBER SETTINGS & PROFILE'),
+      el('div', { class: 'section-line' }),
+    ),
+    el('div', { class: 'forum-avatar-row' },
+      avatarThumbHost,
+      el('div', { class: 'forum-form-stack', style: 'flex:1;min-width:200px' },
+        el('div', { class: 'forum-avatar-actions' },
+          el('label', { class: 'forum-btn forum-btn--sm forum-btn--primary forum-file-label' }, 'Upload PFP', fileInput),
+          importBskyBtn,
+          clearAvatarBtn,
+        ),
+        avatarStatus,
+      ),
+    ),
+    el('div', { class: 'forum-form-stack' },
       el('div', { class: 'forum-admin-grid' },
         el('label', { class: 'forum-field-label' }, 'Display Name', dn),
         el('label', { class: 'forum-field-label' }, 'Rank / Title', title),
         el('label', { class: 'forum-field-label' }, 'Location', loc),
       ),
       el('div', { class: 'forum-field-label' }, 'Signature', buildBbcodeBar(sig), sig),
-      el('div', {}, saveBtn),
     ),
-  ));
+  );
+
+  const appearanceCard = el('section', { class: 'vessel forum-panel-vessel', 'aria-labelledby': 'appearance-h' },
+    el('div', { class: 'section-header forum-cat-header' },
+      el('h2', { id: 'appearance-h' }, '// FORUM APPEARANCE (FORUMS ONLY)'),
+      el('div', { class: 'section-line' }),
+    ),
+    el('p', { class: 'forum-settings-subtitle' },
+      'Customize skins, backgrounds, fonts, panel borders, and density for the private forum without changing lastnpcalex.agency pages.',
+    ),
+    el('div', { class: 'forum-field-label', style: 'margin-bottom:6px' }, 'Theme / Skin'),
+    skinGrid,
+    el('div', { class: 'forum-admin-grid' },
+      el('label', { class: 'forum-field-label' }, 'Background', bgSelect),
+      el('label', { class: 'forum-field-label' }, 'Typography', fontSelect),
+      el('label', { class: 'forum-field-label' }, 'Panel Frame', frameSelect),
+      el('label', { class: 'forum-field-label' }, 'Density', densitySelect),
+    ),
+    customBgWrap,
+    el('div', { class: 'forum-field-label', style: 'margin:10px 0' }, 'Accent Color', accentRow),
+    el('div', { class: 'forum-toggle-grid' },
+      el('label', { class: 'forum-check-label' }, showSigsChk, 'Show Signatures'),
+      el('label', { class: 'forum-check-label' }, showAvatarsChk, 'Show Avatars'),
+      el('label', { class: 'forum-check-label' }, livePreviewChk, 'Live preview across page'),
+    ),
+  );
+
+  const saveBar = el('div', { class: 'vessel forum-save-bar' },
+    dirtyNote,
+    el('div', { class: 'forum-postbit-actions' }, saveBtn, revertBtn, resetDefaultBtn),
+  );
+
+  const previewCard = el('section', { class: 'vessel forum-panel-vessel forum-preview-sticky', 'aria-labelledby': 'preview-h' },
+    el('div', { class: 'section-header forum-cat-header' },
+      el('h2', { id: 'preview-h' }, '// LIVE FORUM PREVIEW'),
+      el('div', { class: 'section-line' }),
+    ),
+    el('p', { class: 'forum-settings-subtitle' }, 'Interactive preview of how boards, postbits, quotes, code blocks, and your PFP render.'),
+    previewStage,
+  );
+
+  viewEl.appendChild(
+    el('div', { class: 'forum-settings-layout' },
+      el('div', { class: 'forum-settings-col' }, profileCard, appearanceCard, saveBar),
+      el('div', { class: 'forum-settings-col' }, previewCard),
+    ),
+  );
+
+  updateDraft(false);
 }
 
 /* ── View: Mod / Admin / Owner Control Panel ── */
@@ -1265,11 +1874,13 @@ async function renderModPanel(tab = 'boards') {
 
 async function renderRoute() {
   if (!me?.access) {
+    applyForumPrefs(DEFAULT_PREFS, document.body);
     renderGate();
     return;
   }
   gateEl.hidden = true;
   shellEl.hidden = false;
+  syncViewerStrip();
   viewerHandleEl.textContent = '@' + me.handle;
   viewerBadgeEl.textContent = me.role.toUpperCase();
   viewerBadgeEl.className = `forum-role-badge${me.role !== 'member' ? ` forum-role-badge--${me.role}` : ''}`;
@@ -1280,12 +1891,13 @@ async function renderRoute() {
   } else if (me.isOwner && !me.spaceInitialized && !me.hasManageScope) {
     setBanner('Space Lexicons are published. Open Mod / Admin → Admins to authorize Space Management and create the Spaces.');
   } else if (!me.hasSpaceScope) {
-    setBanner('Your ATProto session lacks Forum Space permissions. Posting requires re-authorization (click Profile or Sign out and back in).');
+    setBanner('Your ATProto session lacks Forum Space permissions. Posting requires re-authorization (click Settings or Sign out and back in).');
   } else if (me.isOwner && me.pdsSyncPendingCount > 0) {
     setBanner(`${me.pdsSyncPendingCount} admin membership change(s) pending PDS sync. Open Mod / Admin -> Admins to flush.`);
   }
 
   const r = parseRoute();
+  if (r.view !== 'profile') applyForumPrefs(activeSavedPrefs, document.body);
   try {
     if (r.view === 'board') await renderBoard(r.slug, r.page);
     else if (r.view === 'topic') await renderTopic(r.authorDid, r.rkey, r.page);
@@ -1348,6 +1960,11 @@ async function boot() {
   } catch (err) {
     me = { authenticated: false, access: false };
     gateStatus.textContent = err.message;
+  }
+  if (me?.access) {
+    activeSavedPrefs = normalizePrefs(me.prefs || loadLocalPrefs(me.did) || DEFAULT_PREFS);
+    saveLocalPrefs(me.did, activeSavedPrefs);
+    applyForumPrefs(activeSavedPrefs, document.body);
   }
   await renderRoute();
   if (pendingAuthError) {

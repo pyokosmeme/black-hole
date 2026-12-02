@@ -26,6 +26,18 @@
             "type": "string",
             "maxLength": 80
           },
+          "avatarData": {
+            "type": "string",
+            "maxLength": 68000
+          },
+          "avatarMime": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "prefs": {
+            "type": "unknown",
+            "description": "Optional forum-only aesthetic preferences."
+          },
           "updatedAt": {
             "type": "string",
             "format": "datetime"

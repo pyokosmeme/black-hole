@@ -184,7 +184,7 @@ export async function handleCommentsRequest(request, env, ctx) {
         subject: r.subject_uri,
         author: r.author_did,
         authorHandle: r.author_handle || r.author_did,
-        authorRole: r.author_did === authorityDid ? 'owner' : (r.forum_role || 'member'),
+        authorRole: r.author_did === authorityDid ? 'owner' : (r.forum_role === 'admin' ? 'admin' : 'member'),
         message: r.message,
         replyTo: r.reply_to || null,
         createdAt: r.created_at,

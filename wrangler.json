@@ -30,6 +30,8 @@
       "/search/*",
       "/profile",
       "/profile/*",
+      "/settings",
+      "/settings/*",
       "/mod",
       "/mod/*",
       "/llms.txt",

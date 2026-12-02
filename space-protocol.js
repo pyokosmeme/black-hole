@@ -123,11 +123,97 @@ function bytesToBase64(bytes) {
   return btoa(s);
 }
 
-function base64ToBytes(str) {
+export function base64ToBytes(str) {
   const bin = atob(str);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
+}
+
+export const DEFAULT_FORUM_PREFS = Object.freeze({
+  theme: 'acidburn',
+  background: 'default',
+  customBg: '',
+  font: 'default',
+  frame: 'default',
+  accent: '',
+  density: 'comfortable',
+  showSignatures: true,
+  showAvatars: true,
+});
+
+const FORUM_THEMES = new Set(['acidburn', 'classic-phpbb', 'clean-dark', 'warm-paper', 'forest-dusk', 'solar-light']);
+const FORUM_BACKGROUNDS = new Set(['default', 'solid', 'subtle-grid', 'dots', 'canvas-dim']);
+const FORUM_FONTS = new Set(['default', 'sans', 'classic', 'serif', 'mono']);
+const FORUM_FRAMES = new Set(['default', 'clean', 'rounded']);
+const FORUM_DENSITIES = new Set(['compact', 'comfortable', 'spacious']);
+const ALLOWED_AVATAR_MIMES = new Set(['image/webp', 'image/jpeg', 'image/png', 'image/gif']);
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+export function sanitizeForumPrefs(raw) {
+  let obj = raw;
+  if (typeof obj === 'string') {
+    try { obj = JSON.parse(obj); } catch { obj = {}; }
+  }
+  if (!obj || typeof obj !== 'object') obj = {};
+  return {
+    theme: FORUM_THEMES.has(obj.theme) ? obj.theme : DEFAULT_FORUM_PREFS.theme,
+    background: FORUM_BACKGROUNDS.has(obj.background) ? obj.background : DEFAULT_FORUM_PREFS.background,
+    customBg: typeof obj.customBg === 'string' && HEX_COLOR_RE.test(obj.customBg.trim()) ? obj.customBg.trim().toLowerCase() : '',
+    font: FORUM_FONTS.has(obj.font) ? obj.font : DEFAULT_FORUM_PREFS.font,
+    frame: FORUM_FRAMES.has(obj.frame) ? obj.frame : DEFAULT_FORUM_PREFS.frame,
+    accent: typeof obj.accent === 'string' && HEX_COLOR_RE.test(obj.accent.trim()) ? obj.accent.trim().toLowerCase() : '',
+    density: FORUM_DENSITIES.has(obj.density) ? obj.density : DEFAULT_FORUM_PREFS.density,
+    showSignatures: obj.showSignatures !== false,
+    showAvatars: obj.showAvatars !== false,
+  };
+}
+
+export function detectRasterMime(bytes) {
+  if (!bytes || bytes.length < 6) return null;
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
+      bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) return 'image/png';
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38 &&
+      (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61) return 'image/gif';
+  if (bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return 'image/webp';
+  return null;
+}
+
+export function validateAvatarPayload(avatarData, avatarMime) {
+  if (avatarData == null || avatarData === '') return { avatarData: null, avatarMime: null };
+  if (typeof avatarData !== 'string') throw new Error('Avatar data must be a base64 image string');
+  let mime = typeof avatarMime === 'string' ? avatarMime.trim().toLowerCase() : '';
+  let b64 = avatarData.trim();
+  const dataUri = b64.match(/^data:([^;,\s]+);base64,(.+)$/s);
+  if (dataUri) {
+    const uriMime = dataUri[1].toLowerCase();
+    if (mime && mime !== uriMime) throw new Error('Avatar MIME mismatch');
+    mime = uriMime;
+    b64 = dataUri[2].replace(/\s+/g, '');
+  } else {
+    b64 = b64.replace(/\s+/g, '');
+  }
+  if (!ALLOWED_AVATAR_MIMES.has(mime)) {
+    throw new Error('Avatar must be WebP, JPEG, PNG, or GIF');
+  }
+  if (!b64 || b64.length > 68000 || b64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) {
+    throw new Error('Avatar exceeds maximum size (48 KB) or is invalid base64');
+  }
+  let bytes;
+  try {
+    bytes = base64ToBytes(b64);
+  } catch {
+    throw new Error('Invalid base64 avatar payload');
+  }
+  if (bytes.byteLength < 8 || bytes.byteLength > 48000) {
+    throw new Error('Avatar exceeds maximum binary size (48 KB)');
+  }
+  if (detectRasterMime(bytes) !== mime) {
+    throw new Error('Avatar image bytes do not match declared image type');
+  }
+  return { avatarData: b64, avatarMime: mime };
 }
 
 export function base58btcDecode(str) {
@@ -841,15 +927,27 @@ export async function projectRecordToDb(env, spaceUri, authorDid, authorHandle, 
 
   if (collection === COLLECTIONS.FORUM_PROFILE) {
     const joinedAt = nowIso;
+    let validAvatar = { avatarData: null, avatarMime: null };
+    if (value.avatarData) {
+      try {
+        validAvatar = validateAvatarPayload(value.avatarData, value.avatarMime);
+      } catch {
+        validAvatar = { avatarData: null, avatarMime: null };
+      }
+    }
+    const prefsJson = value.prefs ? JSON.stringify(sanitizeForumPrefs(value.prefs)) : null;
     await env.DB.prepare(
-      `INSERT INTO forum_profiles (did, space_uri, handle, display_name, title, signature, location, post_count, joined_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+      `INSERT INTO forum_profiles (did, space_uri, handle, display_name, title, signature, location, avatar_data, avatar_mime, prefs_json, post_count, joined_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
        ON CONFLICT(did) DO UPDATE SET
          handle = COALESCE(excluded.handle, forum_profiles.handle),
          display_name = excluded.display_name,
          title = excluded.title,
          signature = excluded.signature,
          location = excluded.location,
+         avatar_data = excluded.avatar_data,
+         avatar_mime = excluded.avatar_mime,
+         prefs_json = excluded.prefs_json,
          updated_at = excluded.updated_at`,
     ).bind(
       authorDid,
@@ -859,6 +957,9 @@ export async function projectRecordToDb(env, spaceUri, authorDid, authorHandle, 
       String(value.title || '').slice(0, 80),
       String(value.signature || '').slice(0, 1000),
       String(value.location || '').slice(0, 80),
+      validAvatar.avatarData,
+      validAvatar.avatarMime,
+      prefsJson,
       joinedAt,
       value.updatedAt || nowIso,
     ).run();

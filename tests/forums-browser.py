@@ -3,12 +3,15 @@
 Requires Python Playwright + Chromium.
 Run: C:\\Python314\\python.exe tests/forums-browser.py
 """
+import base64
 import json
 import mimetypes
 import subprocess
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 from playwright.sync_api import sync_playwright
+
+TINY_PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6z8AAAAASUVORK5CYII=')
 
 ROOT = Path(__file__).resolve().parents[1]
 SHOTS = ROOT / 'attached_files' / 'forums'
@@ -120,10 +123,30 @@ def make_forum_state(role='owner'):
             }
         ],
         'members': [
-            {'did': OWNER_DID, 'handle': 'lastnpcalex.agency', 'role': 'owner', 'display_name': 'Author NPC Alex', 'title': 'Space Authority', 'location': 'Event Horizon', 'post_count': 42, 'joined_at': '2026-06-01T00:00:00.000Z', 'pds_sync_pending': 0},
-            {'did': ADMIN_DID, 'handle': 'mod.example', 'role': 'admin', 'display_name': 'Mod Proxy', 'title': 'Delegated Admin', 'location': 'Relay 2', 'post_count': 9, 'joined_at': '2026-10-01T00:00:00.000Z', 'pds_sync_pending': 0},
-            {'did': ALICE_DID, 'handle': 'alice.example', 'role': 'member', 'display_name': 'Alice Null', 'title': 'Signal Runner', 'location': 'Ya Ke Lagrange', 'post_count': 14, 'joined_at': '2026-09-01T00:00:00.000Z', 'pds_sync_pending': 0},
+            {'did': OWNER_DID, 'handle': 'lastnpcalex.agency', 'role': 'owner', 'display_name': 'Author NPC Alex', 'title': 'Space Authority', 'location': 'Event Horizon', 'post_count': 42, 'joined_at': '2026-06-01T00:00:00.000Z', 'pds_sync_pending': 0, 'avatarUrl': None},
+            {'did': ADMIN_DID, 'handle': 'mod.example', 'role': 'admin', 'display_name': 'Mod Proxy', 'title': 'Delegated Admin', 'location': 'Relay 2', 'post_count': 9, 'joined_at': '2026-10-01T00:00:00.000Z', 'pds_sync_pending': 0, 'avatarUrl': None},
+            {'did': ALICE_DID, 'handle': 'alice.example', 'role': 'member', 'display_name': 'Alice Null', 'title': 'Signal Runner', 'location': 'Ya Ke Lagrange', 'post_count': 14, 'joined_at': '2026-09-01T00:00:00.000Z', 'pds_sync_pending': 0, 'avatarUrl': None},
         ],
+        'profile': {
+            'displayName': 'Author NPC Alex',
+            'title': 'Space Authority',
+            'signature': '[b]TRANSMIT // END[/b]',
+            'location': 'Event Horizon',
+            'avatarUrl': None,
+            'prefs': {
+                'theme': 'acidburn',
+                'background': 'default',
+                'customBg': '',
+                'font': 'default',
+                'frame': 'default',
+                'accent': '',
+                'density': 'comfortable',
+                'showSignatures': True,
+                'showAvatars': True,
+            },
+        },
+        'avatarBytes': None,
+        'avatarMime': None,
         'comments': [
             {
                 'uri': f'{COMMENTS_SPACE}/{ALICE_DID}/agency.lastnpcalex.comment/3mcmt1',
@@ -183,6 +206,8 @@ def make_router(state):
                 'hasSpaceScope': True,
                 'hasManageScope': role == 'owner',
                 'pdsSyncPendingCount': 0,
+                'avatarUrl': state['profile']['avatarUrl'],
+                'prefs': state['profile']['prefs'],
             })
             return
 
@@ -250,15 +275,40 @@ def make_router(state):
             route.fulfill(json={'members': state['members']})
             return
 
+        if path.startswith('/api/forum/avatar/'):
+            if state['avatarBytes']:
+                route.fulfill(body=state['avatarBytes'], content_type=state['avatarMime'] or 'image/png')
+            else:
+                route.fulfill(status=404, body='Avatar not found')
+            return
+
+        if path == '/api/forum/profile/bsky-avatar':
+            route.fulfill(body=TINY_PNG, content_type='image/png')
+            return
+
         if path == '/api/forum/profile':
             if method == 'GET':
                 route.fulfill(json={
                     'did': state['did'], 'handle': state['handle'], 'role': state['role'],
-                    'displayName': 'Author NPC Alex', 'title': 'Space Authority',
-                    'signature': '[b]TRANSMIT // END[/b]', 'location': 'Event Horizon',
+                    'postCount': 42, 'joinedAt': '2026-06-01T00:00:00.000Z',
+                    **state['profile'],
                 })
             else:
-                route.fulfill(json={'ok': True})
+                body = route.request.post_data_json or {}
+                if body.get('clearAvatar'):
+                    state['avatarBytes'] = None
+                    state['avatarMime'] = None
+                    state['profile']['avatarUrl'] = None
+                elif body.get('avatarData'):
+                    state['avatarBytes'] = base64.b64decode(body['avatarData'])
+                    state['avatarMime'] = body.get('avatarMime') or 'image/webp'
+                    state['profile']['avatarUrl'] = f"/api/forum/avatar/{state['did']}?v=1"
+                for k in ('displayName', 'title', 'signature', 'location'):
+                    if k in body:
+                        state['profile'][k] = body[k]
+                if isinstance(body.get('prefs'), dict):
+                    state['profile']['prefs'] = {**state['profile']['prefs'], **body['prefs']}
+                route.fulfill(json={'ok': True, **state['profile']})
             return
 
         if path == '/api/forum/mod/log':
@@ -484,11 +534,49 @@ def run():
         page.locator('.forum-composer-vessel button', has_text='Post Reply').click()
         page.wait_for_function('document.querySelectorAll(".forum-postbit").length === 3')
 
-        # Members, Profile, Mod/Admin (Owner sees Admins tab!)
+        # Members, Settings & Live Appearance Preview, Mod/Admin (Owner sees Admins tab!)
         page.locator('.forum-tab-btn[data-nav="members"]').click()
         page.wait_for_selector('.forum-data-table')
         page.locator('.forum-tab-btn[data-nav="profile"]').click()
         page.wait_for_selector('#profile-h')
+        page.wait_for_selector('#forum-settings-preview .forum-postbit')
+        page.screenshot(path=str(SHOTS / 'forums-settings-1366.png'))
+
+        # Switch to Classic phpBB skin + Clean Sans + Solid background -> verify preview & live page update cleanly
+        page.locator('.forum-skin-card[data-skin="classic-phpbb"]').click()
+        page.locator('select[aria-label="Forum Font"]').select_option('sans')
+        page.locator('select[aria-label="Forum Background Style"]').select_option('solid')
+        settle(page, 250)
+        assert page.evaluate('document.body.getAttribute("data-forum-theme") === "classic-phpbb"')
+        assert page.evaluate('document.getElementById("forum-settings-preview").getAttribute("data-forum-theme") === "classic-phpbb"')
+        assert page.evaluate('document.body.getAttribute("data-forum-canvas") === "off"')
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1')
+        page.screenshot(path=str(SHOTS / 'forums-phpbb-1366.png'))
+
+        # Switch to Midnight Slate, import Bluesky PFP, Save Settings, reload to confirm persistence + 390px mobile layout
+        page.locator('.forum-skin-card[data-skin="clean-dark"]').click()
+        page.locator('select[aria-label="Panel Frame Style"]').select_option('rounded')
+        page.locator('button', has_text='Import Bluesky PFP').click()
+        page.wait_for_selector('.forum-avatar--preview[src^="data:image/"]')
+        page.locator('.forum-save-bar button', has_text='Save Settings').click()
+        page.wait_for_function("document.querySelector('#forum-status').textContent.includes('saved')")
+        page.reload()
+        page.wait_for_selector('#forum-settings-preview .forum-postbit')
+        assert page.evaluate('document.body.getAttribute("data-forum-theme") === "clean-dark"')
+        assert page.evaluate('document.body.getAttribute("data-forum-frame") === "rounded"')
+        page.screenshot(path=str(SHOTS / 'forums-clean-dark-1366.png'))
+
+        page.set_viewport_size({'width': 390, 'height': 844})
+        settle(page, 250)
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'settings overflow at 390x844'
+        page.screenshot(path=str(SHOTS / 'forums-settings-390.png'))
+        page.set_viewport_size({'width': 1366, 'height': 768})
+
+        # Reset back to Acid Burn defaults and save before Mod/BH mode checks
+        page.locator('.forum-save-bar button', has_text='Reset to Acid Burn').click()
+        page.locator('.forum-save-bar button', has_text='Save Settings').click()
+        page.wait_for_function('document.body.getAttribute("data-forum-theme") === "acidburn"')
+
         page.locator('.forum-tab-btn[data-nav="mod"]').click()
         page.wait_for_selector('.forum-admin-tabs')
         assert page.locator('.forum-admin-tabs button', has_text='Admins (Owner Only)').is_visible()
@@ -568,6 +656,7 @@ def run():
         attach_error_listeners(page_cmt, errors_cmt)
         page_cmt.goto('https://site.test/index.html')
         page_cmt.wait_for_selector('body.signal-hub')
+        assert page_cmt.evaluate('!document.body.hasAttribute("data-forum-theme")'), 'forum theme leaked onto main site'
         page_cmt.evaluate(
             '''async()=>{
                 const host = document.createElement('div');

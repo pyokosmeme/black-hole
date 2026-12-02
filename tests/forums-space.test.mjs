@@ -310,3 +310,122 @@ test('Pre-bootstrap OAuth falls back safely and Owner can publish lexicons befor
     globalThis.fetch = origFetch;
   }
 });
+
+test('Member settings store private Space PFP, forum-only preferences, and gate avatar access strictly', async () => {
+  const env = await makeSessionEnv({
+    sessions: {
+      owner: { did: OWNER_DID, handle: 'lastnpcalex.agency', pds: 'https://pds.owner', scope: ownerManageScopes },
+      alice: { did: ALICE_DID, handle: 'alice.example', pds: 'https://pds.alice.example', scope: `atproto ${fScope}` },
+      stranger: { did: STRANGER_DID, handle: 'stranger.example', pds: 'https://pds.stranger', scope: `atproto ${fScope}` },
+    },
+  });
+
+  const log = [];
+  const baseFetch = mockForumPds(log);
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.includes('getDelegationToken') && u.includes('stranger')) {
+      return Response.json({ token: 'stranger-deny' });
+    }
+    if (u.endsWith('/xrpc/com.atproto.space.authorizeSpaceSync') && init.body?.includes('stranger-deny')) {
+      return Response.json({ error: 'SpaceNotFound' }, { status: 404 });
+    }
+    return baseFetch(url, init);
+  };
+
+  const req = (path, method = 'GET', sessionId = null, body = null) => worker.fetch(new Request(`${FORUM_ORIGIN}${path}`, {
+    method,
+    headers: {
+      ...(sessionId ? { Cookie: `session=${sessionId}` } : {}),
+      ...(method !== 'GET' ? { Origin: FORUM_ORIGIN, 'Content-Type': 'application/json' } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  }), env);
+
+  // Valid 1x1 PNG (68 bytes)
+  const tinyPngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6z8AAAAASUVORK5CYII=';
+
+  try {
+    await req('/api/admin/spaces/bootstrap', 'POST', 'owner');
+    await req('/api/forum/admin/members', 'POST', 'owner', { handle: 'alice.example' });
+
+    // Rejects invalid image payloads / SVG XSS vectors
+    const badSvg = await req('/api/forum/profile', 'PUT', 'alice', {
+      avatarData: btoa('<svg xmlns="http://www.w3.org/2000/svg"></svg>'),
+      avatarMime: 'image/svg+xml',
+    });
+    assert.equal(badSvg.status, 400);
+
+    const badMagic = await req('/api/forum/profile', 'PUT', 'alice', {
+      avatarData: btoa('not-really-a-png-file'),
+      avatarMime: 'image/png',
+    });
+    assert.equal(badMagic.status, 400);
+
+    // Alice saves display name, signature, Space PFP, and forum-only styling preferences
+    const saveRes = await req('/api/forum/profile', 'PUT', 'alice', {
+      displayName: 'Alice Null',
+      title: 'Signal Runner',
+      location: 'Orbital-4',
+      signature: '[b]0xCAFE[/b]',
+      avatarData: tinyPngB64,
+      avatarMime: 'image/png',
+      prefs: {
+        theme: 'classic-phpbb',
+        background: 'solid',
+        customBg: '#DDEEFF',
+        font: 'sans',
+        frame: 'rounded',
+        accent: '#1D4E89',
+        density: 'compact',
+        showSignatures: true,
+        showAvatars: true,
+        maliciousExtra: 'ignored',
+      },
+    });
+    assert.equal(saveRes.status, 200);
+    const saved = await saveRes.json();
+    assert.ok(saved.avatarUrl.startsWith(`/api/forum/avatar/${encodeURIComponent(ALICE_DID)}`));
+    assert.equal(saved.prefs.theme, 'classic-phpbb');
+    assert.equal(saved.prefs.customBg, '#ddeeff');
+    assert.equal(saved.prefs.font, 'sans');
+    assert.equal('maliciousExtra' in saved.prefs, false);
+
+    // Updating only displayName preserves existing Space PFP and preferences
+    const partialRes = await req('/api/forum/profile', 'PUT', 'alice', {
+      displayName: 'Alice Updated',
+      title: 'Signal Runner',
+      location: 'Orbital-4',
+      signature: '[b]0xCAFE[/b]',
+    });
+    assert.equal(partialRes.status, 200);
+    const partial = await partialRes.json();
+    assert.ok(partial.avatarUrl);
+    assert.equal(partial.prefs.theme, 'classic-phpbb');
+
+    // Gated private avatar: Owner & Alice can fetch PNG bytes, anon gets 401, stranger gets 403
+    const okAvatar = await req(`/api/forum/avatar/${encodeURIComponent(ALICE_DID)}`, 'GET', 'owner');
+    assert.equal(okAvatar.status, 200);
+    assert.equal(okAvatar.headers.get('content-type'), 'image/png');
+    assert.equal(okAvatar.headers.get('x-content-type-options'), 'nosniff');
+    const avatarBytes = new Uint8Array(await okAvatar.arrayBuffer());
+    assert.equal(avatarBytes[0], 0x89);
+    assert.equal(avatarBytes[1], 0x50);
+
+    assert.equal((await req(`/api/forum/avatar/${encodeURIComponent(ALICE_DID)}`, 'GET', null)).status, 401);
+    assert.equal((await req(`/api/forum/avatar/${encodeURIComponent(ALICE_DID)}`, 'GET', 'stranger')).status, 403);
+
+    // /api/forum/me exposes Alice's own prefs + avatarUrl, while /api/forum/members hides private prefs
+    const aliceMe = await (await req('/api/forum/me', 'GET', 'alice')).json();
+    assert.equal(aliceMe.prefs.theme, 'classic-phpbb');
+    assert.ok(aliceMe.avatarUrl);
+
+    const membersRes = await (await req('/api/forum/members', 'GET', 'owner')).json();
+    const aliceRow = membersRes.members.find(m => m.did === ALICE_DID);
+    assert.ok(aliceRow.avatarUrl);
+    assert.equal('prefs' in aliceRow, false);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

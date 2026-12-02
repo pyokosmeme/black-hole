@@ -4,10 +4,11 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const MIGRATION_SQL = fs.readFileSync(
-  path.join(ROOT, 'migrations', '0001_spaces_and_forums.sql'),
-  'utf8',
-);
+const MIGRATIONS_DIR = path.join(ROOT, 'migrations');
+const MIGRATION_SQL_LIST = fs.readdirSync(MIGRATIONS_DIR)
+  .filter(name => name.endsWith('.sql'))
+  .sort()
+  .map(name => fs.readFileSync(path.join(MIGRATIONS_DIR, name), 'utf8'));
 
 class MemoryD1Statement {
   constructor(db, sql, params = []) {
@@ -51,7 +52,9 @@ class MemoryD1Statement {
 
 export function createMemoryD1({ migrate = true } = {}) {
   const sqlite = new DatabaseSync(':memory:');
-  if (migrate) sqlite.exec(MIGRATION_SQL);
+  if (migrate) {
+    for (const sql of MIGRATION_SQL_LIST) sqlite.exec(sql);
+  }
 
   return {
     _sqlite: sqlite,
