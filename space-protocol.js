@@ -141,6 +141,10 @@ export const DEFAULT_FORUM_PREFS = Object.freeze({
   showSignatures: true,
   showAvatars: true,
   nsfwMode: 'hide',
+  notifyReplies: true,
+  notifyQuotes: true,
+  notifyMentions: true,
+  autoWatchTopics: true,
 });
 
 const FORUM_THEMES = new Set(['acidburn', 'classic-phpbb', 'clean-dark', 'warm-paper', 'forest-dusk', 'solar-light']);
@@ -169,6 +173,10 @@ export function sanitizeForumPrefs(raw) {
     showSignatures: obj.showSignatures !== false,
     showAvatars: obj.showAvatars !== false,
     nsfwMode: FORUM_NSFW_MODES.has(obj.nsfwMode) ? obj.nsfwMode : DEFAULT_FORUM_PREFS.nsfwMode,
+    notifyReplies: obj.notifyReplies !== false,
+    notifyQuotes: obj.notifyQuotes !== false,
+    notifyMentions: obj.notifyMentions !== false,
+    autoWatchTopics: obj.autoWatchTopics !== false,
   };
 }
 
@@ -787,6 +795,195 @@ async function ensureBaselineProfile(env, spaceUri, did, handle, nowIso) {
   }
 }
 
+const VALID_HANDLE_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+
+function stripCodeAndQuotes(rawBody) {
+  let out = String(rawBody || '')
+    .replace(/\[code(?:=[^\]]{1,24})?\][\s\S]*?\[\/code\]/gi, ' ')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`\n]+`/g, ' ');
+  for (let pass = 0; pass < 5; pass++) {
+    const next = out.replace(/\[quote(?:=[^\]]{1,120})?\][\s\S]*?\[\/quote\]/gi, ' ');
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+export function extractMentionHandles(rawBody) {
+  const cleaned = stripCodeAndQuotes(rawBody);
+  const found = [];
+  const seen = new Set();
+  const re = /(?:^|[\s(>\[])@([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)/gi;
+  let m;
+  while ((m = re.exec(cleaned)) !== null) {
+    const h = m[1].toLowerCase();
+    if (VALID_HANDLE_RE.test(h) && !seen.has(h)) {
+      seen.add(h);
+      found.push(h);
+      if (found.length >= 10) break;
+    }
+  }
+  return found;
+}
+
+export function extractQuotedHandles(rawBody) {
+  const withoutCode = String(rawBody || '')
+    .replace(/\[code(?:=[^\]]{1,24})?\][\s\S]*?\[\/code\]/gi, ' ')
+    .replace(/```[\s\S]*?```/g, ' ');
+  const found = [];
+  const seen = new Set();
+  const re = /\[quote=([^\]]{1,120})\]/gi;
+  let m;
+  while ((m = re.exec(withoutCode)) !== null) {
+    const h = m[1].replace(/^["'\s@]+|["'\s]+$/g, '').toLowerCase();
+    if (VALID_HANDLE_RE.test(h) && !seen.has(h)) {
+      seen.add(h);
+      found.push(h);
+      if (found.length >= 10) break;
+    }
+  }
+  return found;
+}
+
+export function makeNotificationExcerpt(rawBody) {
+  const text = stripCodeAndQuotes(rawBody)
+    .replace(/\[nsfw(?:=[^\]]{1,60})?\][\s\S]*?\[\/nsfw\]/gi, ' [18+ NSFW] ')
+    .replace(/\[spoiler(?:=[^\]]{1,60})?\][\s\S]*?\[\/spoiler\]/gi, ' [spoiler] ')
+    .replace(/\|\|[^\n|]+?\|\|/g, ' [spoiler] ')
+    .replace(/\[url=[^\]]+\]([\s\S]*?)\[\/url\]/gi, '$1')
+    .replace(/\[\/?(?:b|i|u|s|url|list|\*|hr)\]/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (text.length <= 140) return text;
+  return `${text.slice(0, 137)}...`;
+}
+
+async function lookupMemberDidsByHandles(env, spaceUri, handles) {
+  if (!handles.length) return [];
+  const placeholders = handles.map(() => '?').join(', ');
+  const rows = (await env.DB.prepare(
+    `SELECT DISTINCT sm.did
+     FROM space_members sm
+     LEFT JOIN forum_profiles fp ON fp.did = sm.did
+     WHERE sm.space_uri = ? AND sm.can_read = 1
+       AND (LOWER(COALESCE(sm.handle, '')) IN (${placeholders}) OR LOWER(COALESCE(fp.handle, '')) IN (${placeholders}))`,
+  ).bind(spaceUri, ...handles, ...handles).all()).results || [];
+  return rows.map(r => r.did).filter(Boolean);
+}
+
+export async function dispatchForumNotifications(env, spaceUri, {
+  kindContext,
+  actorDid,
+  actorHandle,
+  topicUri,
+  topicTitle,
+  boardSlug,
+  postUri = '',
+  postRkey = '',
+  body,
+  quoteUri = null,
+  createdAt,
+}) {
+  if (!env?.DB || !topicUri || !actorDid) return;
+
+  // Auto-watch topic for author when autoWatchTopics is enabled, and mark topic read for actor.
+  const actorProf = await env.DB.prepare('SELECT prefs_json FROM forum_profiles WHERE did = ?').bind(actorDid).first();
+  const actorPrefs = sanitizeForumPrefs(actorProf?.prefs_json);
+  if (actorPrefs.autoWatchTopics) {
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO forum_topic_subscriptions (space_uri, topic_uri, did, created_at)
+       VALUES (?, ?, ?, ?)`,
+    ).bind(spaceUri, topicUri, actorDid, createdAt).run();
+  }
+  await env.DB.prepare(
+    `INSERT INTO forum_topic_reads (space_uri, topic_uri, did, last_read_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(space_uri, topic_uri, did) DO UPDATE SET
+       last_read_at = CASE WHEN excluded.last_read_at > forum_topic_reads.last_read_at THEN excluded.last_read_at ELSE forum_topic_reads.last_read_at END`,
+  ).bind(spaceUri, topicUri, actorDid, createdAt).run();
+
+  const candidates = new Map();
+  const rank = { reply: 1, mention: 2, quote: 3 };
+  const addCandidate = (did, kind) => {
+    if (!did || did === actorDid || !isValidDid(did)) return;
+    const prev = candidates.get(did);
+    if (!prev || rank[kind] > rank[prev]) candidates.set(did, kind);
+  };
+
+  if (kindContext === 'post') {
+    if (quoteUri) {
+      const qPost = await env.DB.prepare('SELECT author_did FROM forum_posts WHERE uri = ? AND deleted = 0').bind(quoteUri).first();
+      const qTopic = qPost ? null : await env.DB.prepare('SELECT author_did FROM forum_topics WHERE uri = ? AND deleted = 0').bind(quoteUri).first();
+      addCandidate(qPost?.author_did || qTopic?.author_did, 'quote');
+    }
+    const quotedHandles = extractQuotedHandles(body);
+    for (const qDid of await lookupMemberDidsByHandles(env, spaceUri, quotedHandles)) {
+      addCandidate(qDid, 'quote');
+    }
+  }
+
+  const mentionHandles = extractMentionHandles(body);
+  for (const mDid of await lookupMemberDidsByHandles(env, spaceUri, mentionHandles)) {
+    addCandidate(mDid, 'mention');
+  }
+
+  let effectiveTitle = topicTitle;
+  if (kindContext === 'post') {
+    const topicRow = await env.DB.prepare('SELECT author_did, title FROM forum_topics WHERE uri = ? AND deleted = 0').bind(topicUri).first();
+    if (topicRow?.title) effectiveTitle = topicRow.title;
+    addCandidate(topicRow?.author_did, 'reply');
+    const subs = (await env.DB.prepare(
+      'SELECT did FROM forum_topic_subscriptions WHERE space_uri = ? AND topic_uri = ?',
+    ).bind(spaceUri, topicUri).all()).results || [];
+    for (const s of subs) addCandidate(s.did, 'reply');
+  }
+
+  if (candidates.size === 0) return;
+
+  const didList = [...candidates.keys()];
+  const placeholders = didList.map(() => '?').join(', ');
+  const activeRows = (await env.DB.prepare(
+    `SELECT sm.did, fp.prefs_json
+     FROM space_members sm
+     LEFT JOIN forum_profiles fp ON fp.did = sm.did
+     WHERE sm.space_uri = ? AND sm.can_read = 1 AND sm.did IN (${placeholders})`,
+  ).bind(spaceUri, ...didList).all()).results || [];
+
+  const excerpt = makeNotificationExcerpt(body);
+  const safeTitle = String(effectiveTitle || 'Topic').slice(0, 200);
+  const safeActorHandle = actorHandle || actorDid;
+
+  for (const row of activeRows) {
+    const kind = candidates.get(row.did);
+    if (!kind) continue;
+    const prefs = sanitizeForumPrefs(row.prefs_json);
+    if (kind === 'quote' && prefs.notifyQuotes === false) continue;
+    if (kind === 'mention' && prefs.notifyMentions === false) continue;
+    if (kind === 'reply' && prefs.notifyReplies === false) continue;
+
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO forum_notifications (
+         space_uri, recipient_did, actor_did, actor_handle, kind,
+         topic_uri, topic_title, board_slug, post_uri, post_rkey, excerpt, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(
+      spaceUri,
+      row.did,
+      actorDid,
+      safeActorHandle,
+      kind,
+      topicUri,
+      safeTitle,
+      boardSlug,
+      postUri || '',
+      postRkey || '',
+      excerpt,
+      createdAt,
+    ).run();
+  }
+}
+
 /**
  * Project a single ATProto Space record into Cloudflare D1 tables.
  * Enforces strict authority validation for roles, memberships, boards, mod actions, and takedowns.
@@ -987,6 +1184,7 @@ export async function projectRecordToDb(env, spaceUri, authorDid, authorHandle, 
   if (collection === COLLECTIONS.FORUM_TOPIC) {
     if (typeof value.boardSlug !== 'string' || typeof value.title !== 'string' || typeof value.body !== 'string') return;
     const createdAt = value.createdAt || nowIso;
+    const existingTopic = await env.DB.prepare('SELECT 1 AS ok FROM forum_topics WHERE uri = ?').bind(recordUri).first();
     await ensureBaselineProfile(env, spaceUri, authorDid, handle, createdAt);
     await env.DB.prepare(
       `INSERT INTO forum_topics (
@@ -1017,12 +1215,25 @@ export async function projectRecordToDb(env, spaceUri, authorDid, authorHandle, 
     ).run();
     await recalcTopicStats(env, recordUri);
     await recalcAuthorPostCount(env, spaceUri, authorDid);
+    if (!existingTopic) {
+      await dispatchForumNotifications(env, spaceUri, {
+        kindContext: 'topic',
+        actorDid: authorDid,
+        actorHandle: handle,
+        topicUri: recordUri,
+        topicTitle: value.title.slice(0, 200),
+        boardSlug: value.boardSlug,
+        body: value.body,
+        createdAt,
+      });
+    }
     return;
   }
 
   if (collection === COLLECTIONS.FORUM_POST) {
     if (typeof value.topicUri !== 'string' || typeof value.boardSlug !== 'string' || typeof value.body !== 'string') return;
     const createdAt = value.createdAt || nowIso;
+    const existingPost = await env.DB.prepare('SELECT 1 AS ok FROM forum_posts WHERE uri = ?').bind(recordUri).first();
     await ensureBaselineProfile(env, spaceUri, authorDid, handle, createdAt);
     await env.DB.prepare(
       `INSERT INTO forum_posts (
@@ -1047,6 +1258,21 @@ export async function projectRecordToDb(env, spaceUri, authorDid, authorHandle, 
     ).run();
     await recalcTopicStats(env, value.topicUri);
     await recalcAuthorPostCount(env, spaceUri, authorDid);
+    if (!existingPost) {
+      await dispatchForumNotifications(env, spaceUri, {
+        kindContext: 'post',
+        actorDid: authorDid,
+        actorHandle: handle,
+        topicUri: value.topicUri,
+        topicTitle: '',
+        boardSlug: value.boardSlug,
+        postUri: recordUri,
+        postRkey: rkey,
+        body: value.body,
+        quoteUri: value.quoteUri || null,
+        createdAt,
+      });
+    }
     return;
   }
 

@@ -260,6 +260,7 @@ function formatBoardRow(b) {
     sortOrder: Number(b.sort_order || 0),
     locked: Boolean(b.locked),
     nsfw: Boolean(b.nsfw),
+    hasUnread: Boolean(b.has_unread),
     topicCount: Number(b.topic_count || 0),
     postCount: Number(b.post_count || 0),
     lastTopic: b.last_topic_uri ? {
@@ -308,8 +309,22 @@ function redactTagsForSearchSnippet(text, nsfwMode) {
   return out;
 }
 
+async function countUnreadNotifications(env, fSpace, did, nsfwMode) {
+  const nsfwClause = nsfwMode === 'hide'
+    ? ' AND COALESCE(b.nsfw, 0) = 0 AND COALESCE(pb.nsfw, 0) = 0'
+    : '';
+  const row = await env.DB.prepare(
+    `SELECT COUNT(*) AS cnt
+     FROM forum_notifications n
+     LEFT JOIN forum_boards b ON b.slug = n.board_slug AND b.space_uri = n.space_uri
+     LEFT JOIN forum_boards pb ON pb.slug = b.parent_slug AND pb.space_uri = n.space_uri
+     WHERE n.space_uri = ? AND n.recipient_did = ? AND n.read_at IS NULL${nsfwClause}`,
+  ).bind(fSpace, did).first();
+  return Number(row?.cnt || 0);
+}
+
 /** Query boards with topic counts, post counts, and latest topic metadata. */
-async function queryBoardListWithStats(env, fSpace, isAdmin, whereSql = 'b.space_uri = ?', params = [fSpace]) {
+async function queryBoardListWithStats(env, fSpace, isAdmin, whereSql = 'b.space_uri = ?', params = [fSpace], viewerDid = null) {
   const tVis = isAdmin ? 't.deleted = 0' : 't.deleted = 0 AND t.hidden = 0';
   const rows = (await env.DB.prepare(
     `SELECT
@@ -320,11 +335,17 @@ async function queryBoardListWithStats(env, fSpace, isAdmin, whereSql = 'b.space
        (SELECT t.title FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis} ORDER BY t.last_post_at DESC LIMIT 1) AS last_topic_title,
        (SELECT t.last_post_at FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis} ORDER BY t.last_post_at DESC LIMIT 1) AS last_topic_at,
        (SELECT t.last_post_author_did FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis} ORDER BY t.last_post_at DESC LIMIT 1) AS last_topic_author_did,
-       (SELECT t.last_post_author_handle FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis} ORDER BY t.last_post_at DESC LIMIT 1) AS last_topic_author_handle
+       (SELECT t.last_post_author_handle FROM forum_topics t WHERE t.board_slug = b.slug AND ${tVis} ORDER BY t.last_post_at DESC LIMIT 1) AS last_topic_author_handle,
+       CASE WHEN ? IS NOT NULL AND EXISTS (
+         SELECT 1 FROM forum_topics t
+         LEFT JOIN forum_topic_reads tr ON tr.space_uri = t.space_uri AND tr.topic_uri = t.uri AND tr.did = ?
+         WHERE t.board_slug = b.slug AND t.space_uri = b.space_uri AND ${tVis}
+           AND (tr.last_read_at IS NULL OR t.last_post_at > tr.last_read_at)
+       ) THEN 1 ELSE 0 END AS has_unread
      FROM forum_boards b
      WHERE ${whereSql}
      ORDER BY b.sort_order ASC, b.title ASC`,
-  ).bind(...params).all()).results || [];
+  ).bind(viewerDid, viewerDid, ...params).all()).results || [];
   return rows.map(formatBoardRow);
 }
 
@@ -354,6 +375,8 @@ function formatTopicRow(t) {
     announcement: Boolean(t.announcement),
     locked: Boolean(t.locked),
     hidden: Boolean(t.hidden),
+    unread: Boolean(t.is_unread),
+    watching: Boolean(t.is_watching),
     replyCount: Number(t.reply_count || 0),
     createdAt: t.created_at,
     updatedAt: t.updated_at || null,
@@ -694,6 +717,8 @@ export async function handleForumRequest(request, env, ctx) {
     const viewerProf = await env.DB.prepare(
       'SELECT pronouns, is_bot, bot_label, avatar_mime, updated_at, prefs_json FROM forum_profiles WHERE did = ?',
     ).bind(session.did).first();
+    const viewerPrefs = parseProfilePrefs(viewerProf?.prefs_json);
+    const unreadNotifications = await countUnreadNotifications(env, fSpace, session.did, viewerPrefs.nsfwMode);
     return jsonResponse({
       authenticated: true,
       did: session.did,
@@ -708,11 +733,12 @@ export async function handleForumRequest(request, env, ctx) {
       hasSpaceScope: hasScope,
       hasManageScope: hasManage,
       pdsSyncPendingCount,
+      unreadNotifications,
       pronouns: viewerProf?.pronouns || '',
       isBot: Boolean(viewerProf?.is_bot),
       botLabel: viewerProf?.is_bot ? (viewerProf?.bot_label || '') : '',
       avatarUrl: buildAvatarUrl(session.did, viewerProf?.avatar_mime, viewerProf?.updated_at),
-      prefs: parseProfilePrefs(viewerProf?.prefs_json),
+      prefs: viewerPrefs,
     }, 200, request);
   }
 
@@ -759,7 +785,8 @@ export async function handleForumRequest(request, env, ctx) {
     const adminIncludeAll = isAdmin && url.searchParams.get('includeNsfw') === '1';
     const hideNsfw = !adminIncludeAll && viewerPrefs.nsfwMode === 'hide';
 
-    const allBoards = await queryBoardListWithStats(env, fSpace, isAdmin);
+    const allBoards = await queryBoardListWithStats(env, fSpace, isAdmin, 'b.space_uri = ?', [fSpace], session.did);
+    const unreadNotifications = await countUnreadNotifications(env, fSpace, session.did, viewerPrefs.nsfwMode);
     const nsfwParents = new Set(allBoards.filter(b => b.nsfw).map(b => b.slug));
     const taggedBoards = allBoards.map(b => ({
       ...b,
@@ -810,6 +837,7 @@ export async function handleForumRequest(request, env, ctx) {
         bot_label: m.is_bot ? (m.bot_label || '') : '',
         avatarUrl: buildAvatarUrl(m.did, m.avatar_mime, m.profile_updated_at),
       })),
+      unreadNotifications,
       viewer: { did: session.did, handle: session.handle, role, isOwner, isAdmin },
     }, 200, request);
   }
@@ -834,7 +862,14 @@ export async function handleForumRequest(request, env, ctx) {
       }, 403, request);
     }
 
-    const rawSubforums = await queryBoardListWithStats(env, fSpace, isAdmin, 'b.parent_slug = ? AND b.space_uri = ?', [slug, fSpace]);
+    const rawSubforums = await queryBoardListWithStats(
+      env,
+      fSpace,
+      isAdmin,
+      'b.parent_slug = ? AND b.space_uri = ?',
+      [slug, fSpace],
+      session.did,
+    );
     const taggedSubs = rawSubforums.map(s => ({ ...s, nsfw: Boolean(s.nsfw || effectiveNsfw) }));
     const subforums = viewerPrefs.nsfwMode === 'hide'
       ? taggedSubs.filter(s => !s.nsfw)
@@ -853,14 +888,18 @@ export async function handleForumRequest(request, env, ctx) {
     const totalPages = Math.max(1, Math.ceil(totalTopics / PAGE_SIZE));
 
     const topicsRaw = (await env.DB.prepare(
-      `SELECT t.*, fp.display_name, fp.pronouns, fp.is_bot, fp.bot_label, fp.title AS profile_title, fp.signature, fp.location, fp.avatar_mime, fp.updated_at AS profile_updated_at, fp.post_count, fp.joined_at, sm.role AS member_role
+      `SELECT t.*, fp.display_name, fp.pronouns, fp.is_bot, fp.bot_label, fp.title AS profile_title, fp.signature, fp.location, fp.avatar_mime, fp.updated_at AS profile_updated_at, fp.post_count, fp.joined_at, sm.role AS member_role,
+              CASE WHEN tr.last_read_at IS NULL OR t.last_post_at > tr.last_read_at THEN 1 ELSE 0 END AS is_unread,
+              CASE WHEN ts.did IS NOT NULL THEN 1 ELSE 0 END AS is_watching
        FROM forum_topics t
        LEFT JOIN forum_profiles fp ON fp.did = t.author_did
        LEFT JOIN space_members sm ON sm.space_uri = t.space_uri AND sm.did = t.author_did
+       LEFT JOIN forum_topic_reads tr ON tr.space_uri = t.space_uri AND tr.topic_uri = t.uri AND tr.did = ?
+       LEFT JOIN forum_topic_subscriptions ts ON ts.space_uri = t.space_uri AND ts.topic_uri = t.uri AND ts.did = ?
        WHERE t.board_slug = ? AND t.space_uri = ? AND ${visibilityClause}
        ORDER BY t.announcement DESC, t.pinned DESC, t.last_post_at DESC
        LIMIT ? OFFSET ?`,
-    ).bind(slug, fSpace, PAGE_SIZE, offset).all()).results || [];
+    ).bind(session.did, session.did, slug, fSpace, PAGE_SIZE, offset).all()).results || [];
 
     return jsonResponse({
       board: { ...formatBoardRow(board), nsfw: effectiveNsfw },
@@ -871,6 +910,171 @@ export async function handleForumRequest(request, env, ctx) {
       totalPages,
       totalTopics,
     }, 200, request);
+  }
+
+  // ── POST / DELETE /api/forum/topics/:authorDid/:rkey/watch ──
+  const watchMatch = pathname.match(/^\/api\/forum\/topics\/([^/]+)\/([^/]+)\/watch$/);
+  if (watchMatch && (request.method === 'POST' || request.method === 'DELETE')) {
+    const authorDid = decodeURIComponent(watchMatch[1]);
+    const rkey = decodeURIComponent(watchMatch[2]);
+    if (!isValidDid(authorDid) || !rkey || rkey === '.' || rkey === '..') {
+      return jsonResponse({ error: 'Invalid topic identifier' }, 400, request);
+    }
+    const topicUri = makeSpaceRecordUri(fSpace, authorDid, COLLECTIONS.FORUM_TOPIC, rkey);
+    const topicRow = await env.DB.prepare(
+      'SELECT uri, board_slug, hidden, deleted FROM forum_topics WHERE uri = ? AND space_uri = ?',
+    ).bind(topicUri, fSpace).first();
+    if (!topicRow || topicRow.deleted === 1 || (!isAdmin && topicRow.hidden === 1)) {
+      return jsonResponse({ error: 'Topic not found' }, 404, request);
+    }
+    const board = await env.DB.prepare('SELECT * FROM forum_boards WHERE slug = ? AND space_uri = ?')
+      .bind(topicRow.board_slug, fSpace).first();
+    if (await isBoardEffectivelyNsfw(env, fSpace, board)) {
+      const viewerPrefs = await getViewerPrefs(env, session.did);
+      if (viewerPrefs.nsfwMode === 'hide') {
+        return jsonResponse({ error: 'NSFW content is hidden by your profile settings.', nsfwFiltered: true }, 403, request);
+      }
+    }
+    if (request.method === 'POST') {
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO forum_topic_subscriptions (space_uri, topic_uri, did, created_at)
+         VALUES (?, ?, ?, ?)`,
+      ).bind(fSpace, topicUri, session.did, new Date().toISOString()).run();
+      return jsonResponse({ ok: true, watching: true }, 200, request);
+    }
+    await env.DB.prepare(
+      'DELETE FROM forum_topic_subscriptions WHERE space_uri = ? AND topic_uri = ? AND did = ?',
+    ).bind(fSpace, topicUri, session.did).run();
+    return jsonResponse({ ok: true, watching: false }, 200, request);
+  }
+
+  // ── GET /api/forum/notifications & POST /api/forum/notifications/read & POST /api/forum/mark-read ──
+  if (pathname === '/api/forum/notifications' && request.method === 'GET') {
+    const viewerPrefs = await getViewerPrefs(env, session.did);
+    const hideNsfw = viewerPrefs.nsfwMode === 'hide';
+    const warnNsfw = viewerPrefs.nsfwMode === 'warn';
+    const nsfwClause = hideNsfw ? ' AND COALESCE(b.nsfw, 0) = 0 AND COALESCE(pb.nsfw, 0) = 0' : '';
+
+    const rows = (await env.DB.prepare(
+      `SELECT n.*,
+              COALESCE(b.title, n.board_slug) AS board_title,
+              CASE WHEN COALESCE(b.nsfw, 0) = 1 OR COALESCE(pb.nsfw, 0) = 1 THEN 1 ELSE 0 END AS is_nsfw
+       FROM forum_notifications n
+       LEFT JOIN forum_boards b ON b.slug = n.board_slug AND b.space_uri = n.space_uri
+       LEFT JOIN forum_boards pb ON pb.slug = b.parent_slug AND pb.space_uri = n.space_uri
+       WHERE n.space_uri = ? AND n.recipient_did = ?${nsfwClause}
+       ORDER BY (n.read_at IS NULL) DESC, n.created_at DESC
+       LIMIT 50`,
+    ).bind(fSpace, session.did).all()).results || [];
+
+    const notifications = rows.map(r => {
+      const parsedTopic = parseSpaceRecordUri(r.topic_uri);
+      const nsfw = Boolean(r.is_nsfw);
+      return {
+        id: Number(r.id),
+        kind: r.kind,
+        actorDid: r.actor_did,
+        actorHandle: r.actor_handle,
+        topicUri: r.topic_uri,
+        topicAuthorDid: parsedTopic?.authorDid || null,
+        topicRkey: parsedTopic?.rkey || null,
+        topicTitle: warnNsfw && nsfw ? `[18+] ${r.topic_title}` : r.topic_title,
+        boardSlug: r.board_slug,
+        boardTitle: r.board_title,
+        postUri: r.post_uri || '',
+        postRkey: r.post_rkey || '',
+        excerpt: warnNsfw && nsfw ? '18+ content (open thread to view)' : r.excerpt,
+        nsfw,
+        createdAt: r.created_at,
+        readAt: r.read_at || null,
+      };
+    });
+
+    const tVis = isAdmin ? 't.deleted = 0' : 't.deleted = 0 AND t.hidden = 0';
+    const watchedRows = (await env.DB.prepare(
+      `SELECT t.uri, t.board_slug, t.author_did, t.rkey, t.title, t.last_post_at, t.last_post_author_handle, t.reply_count,
+              COALESCE(b.title, t.board_slug) AS board_title,
+              CASE WHEN COALESCE(b.nsfw, 0) = 1 OR COALESCE(pb.nsfw, 0) = 1 THEN 1 ELSE 0 END AS is_nsfw,
+              CASE WHEN tr.last_read_at IS NULL OR t.last_post_at > tr.last_read_at THEN 1 ELSE 0 END AS is_unread
+       FROM forum_topic_subscriptions s
+       INNER JOIN forum_topics t ON t.uri = s.topic_uri AND t.space_uri = s.space_uri
+       LEFT JOIN forum_boards b ON b.slug = t.board_slug AND b.space_uri = t.space_uri
+       LEFT JOIN forum_boards pb ON pb.slug = b.parent_slug AND pb.space_uri = t.space_uri
+       LEFT JOIN forum_topic_reads tr ON tr.space_uri = t.space_uri AND tr.topic_uri = t.uri AND tr.did = s.did
+       WHERE s.space_uri = ? AND s.did = ? AND ${tVis}${nsfwClause}
+       ORDER BY t.last_post_at DESC
+       LIMIT 50`,
+    ).bind(fSpace, session.did).all()).results || [];
+
+    const watchedTopics = watchedRows.map(w => {
+      const nsfw = Boolean(w.is_nsfw);
+      return {
+        uri: w.uri,
+        boardSlug: w.board_slug,
+        boardTitle: w.board_title,
+        authorDid: w.author_did,
+        rkey: w.rkey,
+        title: warnNsfw && nsfw ? `[18+] ${w.title}` : w.title,
+        replyCount: Number(w.reply_count || 0),
+        lastPostAt: w.last_post_at,
+        lastPostAuthorHandle: w.last_post_author_handle || '',
+        nsfw,
+        unread: Boolean(w.is_unread),
+      };
+    });
+
+    const unreadCount = await countUnreadNotifications(env, fSpace, session.did, viewerPrefs.nsfwMode);
+    return jsonResponse({ notifications, unreadCount, watchedTopics }, 200, request);
+  }
+
+  if (pathname === '/api/forum/notifications/read' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const nowIso = new Date().toISOString();
+    if (body?.id != null) {
+      const id = Number(body.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return jsonResponse({ error: 'Valid notification id required' }, 400, request);
+      }
+      await env.DB.prepare(
+        'UPDATE forum_notifications SET read_at = ? WHERE id = ? AND space_uri = ? AND recipient_did = ? AND read_at IS NULL',
+      ).bind(nowIso, id, fSpace, session.did).run();
+    } else if (typeof body?.topicUri === 'string' && body.topicUri.trim()) {
+      await env.DB.prepare(
+        'UPDATE forum_notifications SET read_at = ? WHERE space_uri = ? AND recipient_did = ? AND topic_uri = ? AND read_at IS NULL',
+      ).bind(nowIso, fSpace, session.did, body.topicUri.trim()).run();
+    } else if (body?.all === true) {
+      await env.DB.prepare(
+        'UPDATE forum_notifications SET read_at = ? WHERE space_uri = ? AND recipient_did = ? AND read_at IS NULL',
+      ).bind(nowIso, fSpace, session.did).run();
+    } else {
+      return jsonResponse({ error: 'Specify id, topicUri, or all: true' }, 400, request);
+    }
+    const viewerPrefs = await getViewerPrefs(env, session.did);
+    const unreadNotifications = await countUnreadNotifications(env, fSpace, session.did, viewerPrefs.nsfwMode);
+    return jsonResponse({ ok: true, unreadNotifications }, 200, request);
+  }
+
+  if (pathname === '/api/forum/mark-read' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const boardSlug = typeof body?.boardSlug === 'string' ? body.boardSlug.trim().toLowerCase() : '';
+    const nowIso = new Date().toISOString();
+    const tVis = isAdmin ? 'deleted = 0' : 'deleted = 0 AND hidden = 0';
+    if (boardSlug) {
+      await env.DB.prepare(
+        `INSERT INTO forum_topic_reads (space_uri, topic_uri, did, last_read_at)
+         SELECT space_uri, uri, ?, ? FROM forum_topics
+         WHERE space_uri = ? AND board_slug = ? AND ${tVis}
+         ON CONFLICT(space_uri, topic_uri, did) DO UPDATE SET last_read_at = excluded.last_read_at`,
+      ).bind(session.did, nowIso, fSpace, boardSlug).run();
+    } else {
+      await env.DB.prepare(
+        `INSERT INTO forum_topic_reads (space_uri, topic_uri, did, last_read_at)
+         SELECT space_uri, uri, ?, ? FROM forum_topics
+         WHERE space_uri = ? AND ${tVis}
+         ON CONFLICT(space_uri, topic_uri, did) DO UPDATE SET last_read_at = excluded.last_read_at`,
+      ).bind(session.did, nowIso, fSpace).run();
+    }
+    return jsonResponse({ ok: true }, 200, request);
   }
 
   // ── GET/PUT/DELETE /api/forum/topics/:authorDid/:rkey ──
@@ -940,12 +1144,30 @@ export async function handleForumRequest(request, env, ctx) {
         nsfw: Boolean(Number(b.nsfw) === 1 || (b.parent_slug && nsfwParentSlugs.has(b.parent_slug))),
       }));
 
+      const nowIso = new Date().toISOString();
+      const readTs = nowIso >= (topicRow.last_post_at || '') ? nowIso : topicRow.last_post_at;
+      await env.DB.prepare(
+        `INSERT INTO forum_topic_reads (space_uri, topic_uri, did, last_read_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(space_uri, topic_uri, did) DO UPDATE SET
+           last_read_at = CASE WHEN excluded.last_read_at > forum_topic_reads.last_read_at THEN excluded.last_read_at ELSE forum_topic_reads.last_read_at END`,
+      ).bind(fSpace, topicUri, session.did, readTs).run();
+      await env.DB.prepare(
+        'UPDATE forum_notifications SET read_at = ? WHERE space_uri = ? AND recipient_did = ? AND topic_uri = ? AND read_at IS NULL',
+      ).bind(nowIso, fSpace, session.did, topicUri).run();
+      const watchRow = await env.DB.prepare(
+        'SELECT 1 AS ok FROM forum_topic_subscriptions WHERE space_uri = ? AND topic_uri = ? AND did = ?',
+      ).bind(fSpace, topicUri, session.did).first();
+      const unreadNotifications = await countUnreadNotifications(env, fSpace, session.did, viewerPrefs.nsfwMode);
+
       return jsonResponse({
         board: board ? { ...formatBoardRow(board), nsfw: effectiveNsfw } : null,
         parentBoard: parentBoard ? { slug: parentBoard.slug, title: parentBoard.title, nsfw: Boolean(parentBoard.nsfw) } : null,
-        topic: formatTopicRow(topicRow),
+        topic: { ...formatTopicRow(topicRow), unread: false, watching: Boolean(watchRow?.ok) },
         posts: postsRaw.map(formatPostRow),
         boards,
+        watching: Boolean(watchRow?.ok),
+        unreadNotifications,
         page,
         totalPages,
         totalPosts,

@@ -895,3 +895,160 @@ test('Voluntary bot labels persist across profile, member roster, boards, and th
     globalThis.fetch = origFetch;
   }
 });
+
+test('In-app notifications, watched topics, @mentions, quotes, unread NEW state, and notification prefs work end-to-end', async () => {
+  const env = await makeSessionEnv({
+    sessions: {
+      owner: { did: OWNER_DID, handle: 'lastnpcalex.agency', pds: 'https://pds.owner', scope: ownerManageScopes },
+      admin: { did: ADMIN_DID, handle: 'admin.example', pds: 'https://pds.admin.example', scope: `atproto ${fScope}` },
+      alice: { did: ALICE_DID, handle: 'alice.example', pds: 'https://pds.alice.example', scope: `atproto ${fScope}` },
+    },
+  });
+
+  const log = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = mockForumPds(log);
+
+  const req = (path, method = 'GET', sessionId = null, body = null) => worker.fetch(new Request(`${FORUM_ORIGIN}${path}`, {
+    method,
+    headers: {
+      ...(sessionId ? { Cookie: `session=${sessionId}` } : {}),
+      ...(method !== 'GET' ? { Origin: FORUM_ORIGIN, 'Content-Type': 'application/json' } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  }), env);
+
+  try {
+    await req('/api/admin/spaces/bootstrap', 'POST', 'owner');
+    await req('/api/forum/admin/members', 'POST', 'owner', { handle: 'alice.example' });
+    await req('/api/forum/owner/admins', 'POST', 'owner', { handle: 'admin.example' });
+
+    // Owner creates topic mentioning @alice.example (with @admin.example inside [code], which must NOT trigger mention)
+    const tRes = await req('/api/forum/topics', 'POST', 'owner', {
+      boardSlug: 'general',
+      title: 'Notification Signal Check',
+      body: 'Paging @alice.example for review.\n[code=txt]@admin.example inside code should be ignored[/code]',
+    });
+    assert.equal(tRes.status, 201);
+    const topic = await tRes.json();
+
+    // Alice has 1 unread mention notification & sees `general` as unread; Admin has 0
+    const aliceMe1 = await (await req('/api/forum/me', 'GET', 'alice')).json();
+    assert.equal(aliceMe1.unreadNotifications, 1);
+    const adminMe1 = await (await req('/api/forum/me', 'GET', 'admin')).json();
+    assert.equal(adminMe1.unreadNotifications, 0);
+
+    const aliceIdx1 = await (await req('/api/forum/index', 'GET', 'alice')).json();
+    assert.equal(aliceIdx1.boards.find(b => b.slug === 'general').hasUnread, true);
+    assert.equal(aliceIdx1.unreadNotifications, 1);
+
+    const aliceNotifs1 = await (await req('/api/forum/notifications', 'GET', 'alice')).json();
+    assert.equal(aliceNotifs1.unreadCount, 1);
+    assert.equal(aliceNotifs1.notifications[0].kind, 'mention');
+    assert.equal(aliceNotifs1.notifications[0].actorHandle, 'lastnpcalex.agency');
+    assert.equal(aliceNotifs1.notifications[0].topicRkey, topic.rkey);
+
+    // Alice replies quoting Owner AND mentioning @lastnpcalex.agency -> Owner gets 1 deduplicated 'quote' notification (not 3!)
+    const replyRes = await req('/api/forum/posts', 'POST', 'alice', {
+      topicUri: topic.uri,
+      quoteUri: topic.uri,
+      body: '[quote=lastnpcalex.agency]Notification Signal Check[/quote]\nThanks @lastnpcalex.agency, checking [b]quote[/b] priority.',
+    });
+    assert.equal(replyRes.status, 201);
+    const aliceReply = await replyRes.json();
+
+    const ownerNotifs = await (await req('/api/forum/notifications', 'GET', 'owner')).json();
+    assert.equal(ownerNotifs.unreadCount, 1);
+    assert.equal(ownerNotifs.notifications.length, 1);
+    assert.equal(ownerNotifs.notifications[0].kind, 'quote');
+    assert.equal(ownerNotifs.notifications[0].postRkey, aliceReply.rkey);
+    assert.doesNotMatch(ownerNotifs.notifications[0].excerpt, /\[b\]/);
+    assert.match(ownerNotifs.notifications[0].excerpt, /Thanks @lastnpcalex\.agency, checking quote priority\./);
+
+    // Alice was auto-watched when she replied; Owner replying notifies Alice ('reply') and produces 0 self-notifications for Owner
+    const ownerReplyRes = await req('/api/forum/posts', 'POST', 'owner', {
+      topicUri: topic.uri,
+      body: 'Self follow-up reply for watchers.',
+    });
+    assert.equal(ownerReplyRes.status, 201);
+
+    const ownerNotifsAfterSelf = await (await req('/api/forum/notifications', 'GET', 'owner')).json();
+    assert.equal(ownerNotifsAfterSelf.notifications.length, 1);
+
+    const aliceNotifs2 = await (await req('/api/forum/notifications', 'GET', 'alice')).json();
+    assert.equal(aliceNotifs2.unreadCount, 2);
+    assert.equal(aliceNotifs2.notifications.some(n => n.kind === 'reply'), true);
+    assert.equal(aliceNotifs2.watchedTopics.some(w => w.rkey === topic.rkey), true);
+
+    // Opening the topic marks both topic_reads and topic notifications read for Owner
+    const ownerTopicView = await (await req(`/api/forum/topics/${encodeURIComponent(OWNER_DID)}/${topic.rkey}`, 'GET', 'owner')).json();
+    assert.equal(ownerTopicView.watching, true);
+    assert.equal(ownerTopicView.unreadNotifications, 0);
+
+    // Watch toggle DELETE/POST + Mark All Read
+    assert.equal((await (await req(`/api/forum/topics/${encodeURIComponent(OWNER_DID)}/${topic.rkey}/watch`, 'DELETE', 'alice')).json()).watching, false);
+    assert.equal((await (await req(`/api/forum/topics/${encodeURIComponent(OWNER_DID)}/${topic.rkey}/watch`, 'POST', 'alice')).json()).watching, true);
+
+    const singleRead = await (await req('/api/forum/notifications/read', 'POST', 'alice', {
+      id: aliceNotifs2.notifications[0].id,
+    })).json();
+    assert.equal(singleRead.unreadNotifications, 1);
+
+    const allRead = await (await req('/api/forum/notifications/read', 'POST', 'alice', { all: true })).json();
+    assert.equal(allRead.unreadNotifications, 0);
+
+    assert.equal((await req('/api/forum/mark-read', 'POST', 'alice', { boardSlug: 'general' })).status, 200);
+    const aliceIdxAfterMark = await (await req('/api/forum/index', 'GET', 'alice')).json();
+    assert.equal(aliceIdxAfterMark.boards.find(b => b.slug === 'general').hasUnread, false);
+
+    // NSFW isolation: NSFW board mention hidden under nsfwMode='hide', masked under 'warn'
+    await req('/api/forum/admin/boards', 'POST', 'owner', {
+      slug: 'nsfw-slop',
+      category: 'SLOP',
+      title: 'NSFW Slop',
+      description: '18+ board',
+      sortOrder: 90,
+      nsfw: true,
+    });
+    await req('/api/forum/profile', 'PUT', 'owner', { displayName: 'Owner', prefs: { nsfwMode: 'show' } });
+    await req('/api/forum/topics', 'POST', 'owner', {
+      boardSlug: 'nsfw-slop',
+      title: 'Adult Ping Thread',
+      body: 'Secret adult ping @alice.example',
+    });
+
+    const aliceHideNotifs = await (await req('/api/forum/notifications', 'GET', 'alice')).json();
+    assert.equal(aliceHideNotifs.unreadCount, 0);
+    assert.equal(aliceHideNotifs.notifications.some(n => n.boardSlug === 'nsfw-slop'), false);
+
+    await req('/api/forum/profile', 'PUT', 'alice', {
+      displayName: 'Alice',
+      prefs: { nsfwMode: 'warn', notifyMentions: false, notifyReplies: false, autoWatchTopics: false },
+    });
+    const aliceWarnNotifs = await (await req('/api/forum/notifications', 'GET', 'alice')).json();
+    assert.equal(aliceWarnNotifs.unreadCount, 1);
+    const maskedHit = aliceWarnNotifs.notifications.find(n => n.boardSlug === 'nsfw-slop');
+    assert.equal(maskedHit.topicTitle, '[18+] Adult Ping Thread');
+    assert.equal(maskedHit.excerpt, '18+ content (open thread to view)');
+
+    // Disabled notifyMentions + notifyReplies + autoWatchTopics suppresses future alerts & auto-watch
+    await req('/api/forum/notifications/read', 'POST', 'alice', { all: true });
+    const t2Res = await req('/api/forum/topics', 'POST', 'owner', {
+      boardSlug: 'general',
+      title: 'Quiet Ping',
+      body: 'Hello @alice.example with mentions disabled.',
+    });
+    const t2 = await t2Res.json();
+    assert.equal((await (await req('/api/forum/me', 'GET', 'alice')).json()).unreadNotifications, 0);
+
+    // Alice replies to t2 with autoWatchTopics: false -> does NOT add t2 to watchedTopics
+    await req('/api/forum/posts', 'POST', 'alice', {
+      topicUri: t2.uri,
+      body: 'Replying without auto-watch.',
+    });
+    const aliceAfterNoAuto = await (await req('/api/forum/notifications', 'GET', 'alice')).json();
+    assert.equal(aliceAfterNoAuto.watchedTopics.some(w => w.rkey === t2.rkey), false);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

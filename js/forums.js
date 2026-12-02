@@ -3,7 +3,7 @@
  */
 
 import * as Auth from './bsky-auth.js';
-import { escapeHtml, renderForumMarkup } from './bbcode.js?v=20261202c';
+import { escapeHtml, renderForumMarkup } from './bbcode.js?v=20261202d';
 import { attachHandleTypeahead } from './bsky-typeahead.js';
 
 const BASE = window.location.hostname.toLowerCase() === 'forums.lastnpcalex.agency'
@@ -28,6 +28,8 @@ const viewerBadgeEl = document.getElementById('forum-viewer-badge');
 const viewerBotEl = document.getElementById('forum-viewer-bot');
 const viewerPronounsEl = document.getElementById('forum-viewer-pronouns');
 const viewerNsfwBtn = document.getElementById('forum-nsfw-pill');
+const notifsTabEl = document.getElementById('forum-tab-notifs');
+const notifsCountEl = document.getElementById('forum-notifs-count');
 const modTabEl = document.getElementById('forum-tab-mod');
 const logoutBtn = document.getElementById('forum-logout-btn');
 
@@ -70,6 +72,7 @@ function parseRoute() {
   }
   if (p === '/members') return { view: 'members' };
   if (p === '/search') return { view: 'search', q: search.get('q') || '' };
+  if (p === '/notifications' || p === '/alerts') return { view: 'notifications' };
   if (p === '/profile' || p === '/settings') return { view: 'profile' };
   if (p === '/mod') return { view: 'mod', tab: search.get('tab') || lastModTab };
   return { view: 'index' };
@@ -77,7 +80,7 @@ function parseRoute() {
 
 function navigate(sub) {
   const dest = routePath(sub);
-  if (window.location.pathname + window.location.search !== dest) {
+  if (window.location.pathname + window.location.search + window.location.hash !== dest) {
     history.pushState(null, '', dest);
   }
   renderRoute();
@@ -236,6 +239,10 @@ const DEFAULT_PREFS = {
   showSignatures: true,
   showAvatars: true,
   nsfwMode: 'hide',
+  notifyReplies: true,
+  notifyQuotes: true,
+  notifyMentions: true,
+  autoWatchTopics: true,
 };
 
 const SKIN_PRESETS = [
@@ -287,6 +294,10 @@ function normalizePrefs(raw) {
     showSignatures: obj.showSignatures !== false,
     showAvatars: obj.showAvatars !== false,
     nsfwMode: VALID_NSFW_MODES.has(obj.nsfwMode) ? obj.nsfwMode : DEFAULT_PREFS.nsfwMode,
+    notifyReplies: obj.notifyReplies !== false,
+    notifyQuotes: obj.notifyQuotes !== false,
+    notifyMentions: obj.notifyMentions !== false,
+    autoWatchTopics: obj.autoWatchTopics !== false,
   };
 }
 
@@ -432,7 +443,20 @@ function renderAvatarEl(avatarUrl, label, extraClass = '') {
   return img;
 }
 
+function syncNotifBadge(count) {
+  const n = Math.max(0, Number(count) || 0);
+  if (me) me.unreadNotifications = n;
+  if (notifsCountEl) {
+    notifsCountEl.textContent = n > 99 ? '99+' : String(n);
+    notifsCountEl.hidden = n <= 0;
+  }
+  if (notifsTabEl) {
+    notifsTabEl.classList.toggle('forum-tab-btn--has-unread', n > 0);
+  }
+}
+
 function syncViewerStrip() {
+  syncNotifBadge(me?.unreadNotifications || 0);
   if (viewerBotEl) {
     const isBot = Boolean(me?.isBot);
     const note = isBot ? String(me?.botLabel || '').trim() : '';
@@ -694,9 +718,11 @@ function buildBoardRow(b, subforums = []) {
             e.stopPropagation();
             navigate(`/board/${sub.slug}`);
           },
-        }, `${sub.locked ? '✖' : '◈'} ${sub.title}${sub.nsfw ? ' (18+)' : ''}`)),
+        }, `${sub.locked ? '✖' : '◈'} ${sub.title}${sub.nsfw ? ' (18+)' : ''}${sub.hasUnread ? ' · NEW' : ''}`)),
       )
     : null;
+
+  const boardHasUnread = Boolean(b.hasUnread || subforums.some(s => s.hasUnread));
 
   return el('div', {
     class: 'forum-board-row forum-board-row--clickable',
@@ -713,6 +739,7 @@ function buildBoardRow(b, subforums = []) {
           href: routePath(`/board/${b.slug}`),
           onclick: e => { e.preventDefault(); navigate(`/board/${b.slug}`); },
         }, b.title),
+        boardHasUnread ? el('span', { class: 'forum-tag forum-tag--new', style: 'margin-left:8px' }, 'NEW') : null,
         b.nsfw ? el('span', { class: 'forum-tag forum-tag--nsfw', style: 'margin-left:8px' }, '18+ NSFW') : null,
         b.locked ? el('span', { class: 'forum-tag forum-tag--lock', style: 'margin-left:8px' }, 'LOCKED') : null,
         el('p', { class: 'forum-board-desc' }, b.description),
@@ -731,6 +758,7 @@ async function renderIndex() {
   setBreadcrumbs([{ label: 'Board Index' }]);
   viewEl.innerHTML = '<div class="vessel forum-panel-vessel">Loading boards…</div>';
   const data = await api('/api/forum/index');
+  if (typeof data.unreadNotifications === 'number') syncNotifBadge(data.unreadNotifications);
   viewEl.innerHTML = '';
 
   const { topLevel, childrenByParent } = orderBoardsHierarchically(data.boards || []);
@@ -802,6 +830,14 @@ async function renderIndex() {
         }, 'Filter Settings'),
       ),
       el('span', {}, 'Space: ', me.spaceUri),
+      el('button', {
+        type: 'button',
+        class: 'forum-btn forum-btn--sm',
+        onclick: async () => {
+          await api('/api/forum/mark-read', { method: 'POST', body: '{}' });
+          await renderIndex();
+        },
+      }, 'Mark All Read'),
     ),
   );
   viewEl.appendChild(statsSec);
@@ -882,6 +918,14 @@ async function renderBoard(slug, page, compose = false) {
     el('div', { class: 'forum-toolbar' },
       el('div', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap' },
         newTopicBtn || el('span', { class: 'forum-tag forum-tag--lock' }, 'Board Locked'),
+        el('button', {
+          type: 'button',
+          class: 'forum-btn forum-btn--sm',
+          onclick: async () => {
+            await api('/api/forum/mark-read', { method: 'POST', body: JSON.stringify({ boardSlug: slug }) });
+            await renderBoard(slug, page, false);
+          },
+        }, 'Mark Board Read'),
         board.nsfw ? el('span', { class: 'forum-tag forum-tag--nsfw' }, '18+ NSFW') : null,
       ),
       el('span', { class: 'forum-topic-sub' }, `Page ${data.page} of ${totalPages} (${data.totalTopics} topics)`),
@@ -945,6 +989,8 @@ async function renderBoard(slug, page, compose = false) {
   } else {
     for (const t of topics) {
       const tags = el('span', { class: 'forum-topic-tags' });
+      if (t.unread) tags.appendChild(el('span', { class: 'forum-tag forum-tag--new' }, 'NEW'));
+      if (t.watching) tags.appendChild(el('span', { class: 'forum-tag forum-tag--watch' }, 'WATCHING'));
       if (t.announcement) tags.appendChild(el('span', { class: 'forum-tag forum-tag--ann' }, 'ANN'));
       if (t.pinned) tags.appendChild(el('span', { class: 'forum-tag forum-tag--pin' }, 'PIN'));
       if (t.locked) tags.appendChild(el('span', { class: 'forum-tag forum-tag--lock' }, 'LOCK'));
@@ -1151,6 +1197,7 @@ async function renderTopic(authorDid, rkey, page) {
     throw err;
   }
   const { board, topic, posts, boards, totalPages } = data;
+  if (typeof data.unreadNotifications === 'number') syncNotifBadge(data.unreadNotifications);
   const crumbs = [{ label: 'Board Index', sub: '/' }];
   if (data.parentBoard) {
     crumbs.push({ label: data.parentBoard.title, sub: `/board/${data.parentBoard.slug}` });
@@ -1164,6 +1211,30 @@ async function renderTopic(authorDid, rkey, page) {
   }
   viewEl.innerHTML = '';
 
+  let isWatching = Boolean(data.watching ?? topic.watching);
+  const watchBtn = el('button', {
+    type: 'button',
+    id: 'forum-watch-btn',
+    class: `forum-btn forum-btn--sm${isWatching ? ' forum-btn--primary' : ''}`,
+    'aria-pressed': isWatching ? 'true' : 'false',
+    onclick: async () => {
+      watchBtn.disabled = true;
+      try {
+        const res = await api(`/api/forum/topics/${encodeURIComponent(authorDid)}/${encodeURIComponent(rkey)}/watch`, {
+          method: isWatching ? 'DELETE' : 'POST',
+        });
+        isWatching = Boolean(res.watching);
+        watchBtn.textContent = isWatching ? 'Watching ✓' : 'Watch';
+        watchBtn.className = `forum-btn forum-btn--sm${isWatching ? ' forum-btn--primary' : ''}`;
+        watchBtn.setAttribute('aria-pressed', isWatching ? 'true' : 'false');
+      } catch (err) {
+        setBanner(err.message, 'error');
+      } finally {
+        watchBtn.disabled = false;
+      }
+    },
+  }, isWatching ? 'Watching ✓' : 'Watch');
+
   const headSec = el('section', { class: 'vessel forum-thread-head', 'aria-labelledby': 'topic-head-title' },
     el('div', { class: 'forum-topic-tags', style: 'margin-bottom:8px' },
       board?.nsfw ? el('span', { class: 'forum-tag forum-tag--nsfw' }, '18+ NSFW') : null,
@@ -1172,7 +1243,10 @@ async function renderTopic(authorDid, rkey, page) {
       topic.locked ? el('span', { class: 'forum-tag forum-tag--lock' }, 'LOCKED') : null,
       topic.hidden ? el('span', { class: 'forum-tag forum-tag--ann' }, 'HIDDEN') : null,
     ),
-    el('h1', { id: 'topic-head-title', class: 'forum-thread-title' }, topic.title),
+    el('div', { class: 'forum-thread-title-row' },
+      el('h1', { id: 'topic-head-title', class: 'forum-thread-title' }, topic.title),
+      watchBtn,
+    ),
   );
 
   const reloadThread = () => renderTopic(authorDid, rkey, page);
@@ -1268,6 +1342,15 @@ async function renderTopic(authorDid, rkey, page) {
       onRefresh: reloadThread,
     }));
   });
+
+  if (window.location.hash && window.location.hash.startsWith('#post-')) {
+    const targetPost = document.getElementById(window.location.hash.slice(1));
+    if (targetPost) {
+      targetPost.classList.add('forum-postbit--highlight');
+      targetPost.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setTimeout(() => targetPost.classList.remove('forum-postbit--highlight'), 2400);
+    }
+  }
 
   if (totalPages > 1) {
     const pager = el('div', { class: 'forum-pager', style: 'margin-bottom:16px' });
@@ -1449,6 +1532,160 @@ async function renderSearch(initialQuery = '') {
   if (initialQuery && initialQuery.trim().length >= 2) runSearch(initialQuery);
 }
 
+/* ── View: In-App Notifications & Watched Topics ── */
+async function renderNotifications() {
+  updateSubnav('notifications');
+  setBreadcrumbs([{ label: 'Board Index', sub: '/' }, { label: 'Alerts' }]);
+  viewEl.innerHTML = '<div class="vessel forum-panel-vessel">Loading alerts…</div>';
+  const data = await api('/api/forum/notifications');
+  syncNotifBadge(data.unreadCount);
+  viewEl.innerHTML = '';
+
+  const notifs = Array.isArray(data.notifications) ? data.notifications : [];
+  const watched = Array.isArray(data.watchedTopics) ? data.watchedTopics : [];
+  const unreadCount = Number(data.unreadCount || 0);
+
+  const markAllBtn = el('button', {
+    type: 'button',
+    class: 'forum-btn forum-btn--sm forum-btn--primary',
+    disabled: unreadCount === 0,
+    onclick: async () => {
+      markAllBtn.disabled = true;
+      try {
+        const res = await api('/api/forum/notifications/read', {
+          method: 'POST',
+          body: JSON.stringify({ all: true }),
+        });
+        syncNotifBadge(res.unreadNotifications);
+        await renderNotifications();
+      } catch (err) {
+        setBanner(err.message, 'error');
+        markAllBtn.disabled = false;
+      }
+    },
+  }, 'Mark All Read');
+
+  const alertSec = el('section', { class: 'vessel forum-panel-vessel', 'aria-labelledby': 'alerts-h' },
+    el('div', { class: 'section-header forum-cat-header' },
+      el('h2', { id: 'alerts-h' }, '// ALERTS & NOTIFICATIONS'),
+      el('div', { class: 'section-line' }),
+    ),
+    el('div', { class: 'forum-toolbar' },
+      el('span', { class: 'forum-topic-sub', style: 'margin-top:0' },
+        unreadCount > 0 ? `${unreadCount} unread alert${unreadCount === 1 ? '' : 's'}` : 'All alerts caught up.',
+      ),
+      el('div', { class: 'forum-postbit-actions' },
+        markAllBtn,
+        el('button', {
+          type: 'button',
+          class: 'forum-btn forum-btn--sm',
+          onclick: () => navigate('/profile'),
+        }, 'Alert Settings'),
+      ),
+    ),
+  );
+
+  if (!notifs.length) {
+    alertSec.appendChild(el('p', { class: 'forum-gate-copy', style: 'margin:6px 0 0' },
+      'No alerts yet. Replies to your threads, quotes, and @mentions will appear here.',
+    ));
+  } else {
+    const list = el('div', { class: 'forum-notif-list' });
+    for (const n of notifs) {
+      const isUnread = !n.readAt;
+      const kindLabel = n.kind === 'quote' ? 'QUOTE' : (n.kind === 'mention' ? 'MENTION' : 'REPLY');
+      const kindVerb = n.kind === 'quote'
+        ? 'quoted you in'
+        : (n.kind === 'mention' ? 'mentioned you in' : 'replied to');
+      const href = n.topicAuthorDid && n.topicRkey
+        ? `/topic/${encodeURIComponent(n.topicAuthorDid)}/${encodeURIComponent(n.topicRkey)}${n.postRkey ? `#post-${encodeURIComponent(n.postRkey)}` : ''}`
+        : null;
+      const openAlert = async () => {
+        if (isUnread) {
+          try {
+            const res = await api('/api/forum/notifications/read', {
+              method: 'POST',
+              body: JSON.stringify({ id: n.id }),
+            });
+            syncNotifBadge(res.unreadNotifications);
+          } catch { /* navigation proceeds */ }
+        }
+        if (href) navigate(href);
+      };
+      list.appendChild(el('div', {
+        class: `forum-notif-item${isUnread ? ' forum-notif-item--unread' : ''}`,
+        onclick: e => {
+          if (e.target.closest('a, button')) return;
+          openAlert();
+        },
+      },
+        el('div', { class: 'forum-notif-head' },
+          el('span', { class: `forum-notif-kind forum-notif-kind--${n.kind}` }, kindLabel),
+          el('span', { class: 'forum-notif-actor' }, `@${n.actorHandle}`),
+          el('span', {}, kindVerb),
+          href
+            ? el('a', {
+                class: 'forum-topic-link',
+                href: routePath(href),
+                onclick: e => { e.preventDefault(); openAlert(); },
+              }, n.topicTitle)
+            : el('strong', {}, n.topicTitle),
+          n.nsfw ? el('span', { class: 'forum-tag forum-tag--nsfw' }, '18+ NSFW') : null,
+        ),
+        n.excerpt ? el('div', { class: 'forum-notif-excerpt' }, n.excerpt) : null,
+        el('div', { class: 'forum-topic-sub' }, `in #${n.boardTitle || n.boardSlug} · ${fmtDate(n.createdAt)}${isUnread ? ' · UNREAD' : ''}`),
+      ));
+    }
+    alertSec.appendChild(list);
+  }
+  viewEl.appendChild(alertSec);
+
+  const watchSec = el('section', { class: 'vessel forum-panel-vessel', style: 'margin-top:16px', 'aria-labelledby': 'watched-h' },
+    el('div', { class: 'section-header forum-cat-header' },
+      el('h2', { id: 'watched-h' }, `// WATCHED TOPICS (${watched.length})`),
+      el('div', { class: 'section-line' }),
+    ),
+  );
+  if (!watched.length) {
+    watchSec.appendChild(el('p', { class: 'forum-gate-copy', style: 'margin:6px 0 0' },
+      'You are not watching any topics yet. Open any thread and click Watch to get notified of new replies.',
+    ));
+  } else {
+    const tbody = el('tbody');
+    for (const w of watched) {
+      const href = `/topic/${encodeURIComponent(w.authorDid)}/${encodeURIComponent(w.rkey)}`;
+      tbody.appendChild(el('tr', {},
+        el('td', {},
+          w.unread ? el('span', { class: 'forum-tag forum-tag--new', style: 'margin-right:6px' }, 'NEW') : null,
+          w.nsfw ? el('span', { class: 'forum-tag forum-tag--nsfw', style: 'margin-right:6px' }, '18+ NSFW') : null,
+          el('a', {
+            class: 'forum-topic-link',
+            href: routePath(href),
+            onclick: e => { e.preventDefault(); navigate(href); },
+          }, w.title),
+        ),
+        el('td', {}, `#${w.boardTitle || w.boardSlug}`),
+        el('td', {}, `${w.lastPostAuthorHandle ? '@' + w.lastPostAuthorHandle + ' · ' : ''}${fmtDate(w.lastPostAt)}`),
+        el('td', {}, el('button', {
+          type: 'button',
+          class: 'forum-btn forum-btn--sm',
+          onclick: async () => {
+            await api(`/api/forum/topics/${encodeURIComponent(w.authorDid)}/${encodeURIComponent(w.rkey)}/watch`, { method: 'DELETE' });
+            await renderNotifications();
+          },
+        }, 'Unwatch')),
+      ));
+    }
+    watchSec.appendChild(el('div', { class: 'forum-table-scroll' },
+      el('table', { class: 'forum-data-table' },
+        el('thead', {}, el('tr', {}, el('th', {}, 'Topic'), el('th', {}, 'Board'), el('th', {}, 'Last Post'), el('th', {}, 'Action'))),
+        tbody,
+      ),
+    ));
+  }
+  viewEl.appendChild(watchSec);
+}
+
 /* ── View: Member Settings, Space PFP, Signature & Forum-Only Appearance ── */
 async function renderProfile() {
   updateSubnav('profile');
@@ -1558,6 +1795,10 @@ async function renderProfile() {
   const showAvatarsChk = el('input', { type: 'checkbox' });
   const livePreviewChk = el('input', { type: 'checkbox' });
   livePreviewChk.checked = true;
+  const notifyRepliesChk = el('input', { type: 'checkbox', name: 'notifyReplies' });
+  const notifyQuotesChk = el('input', { type: 'checkbox', name: 'notifyQuotes' });
+  const notifyMentionsChk = el('input', { type: 'checkbox', name: 'notifyMentions' });
+  const autoWatchTopicsChk = el('input', { type: 'checkbox', name: 'autoWatchTopics' });
   const nsfwOptions = [
     ['hide', 'Hide NSFW (Default): Hide 18+ boards, topics, [nsfw] tags, and search hits'],
     ['warn', 'Warn before viewing: Gate 18+ boards and collapse [nsfw] tags behind click'],
@@ -1608,6 +1849,10 @@ async function renderProfile() {
     showSigsChk.checked = draftPrefs.showSignatures;
     showAvatarsChk.checked = draftPrefs.showAvatars;
     nsfwSelect.value = draftPrefs.nsfwMode;
+    notifyRepliesChk.checked = draftPrefs.notifyReplies !== false;
+    notifyQuotesChk.checked = draftPrefs.notifyQuotes !== false;
+    notifyMentionsChk.checked = draftPrefs.notifyMentions !== false;
+    autoWatchTopicsChk.checked = draftPrefs.autoWatchTopics !== false;
     botLabelWrap.hidden = !isBotChk.checked;
     customBgInput.value = draftPrefs.customBg || '#18202c';
     customBgWrap.hidden = !['solid', 'subtle-grid', 'dots'].includes(draftPrefs.background);
@@ -1778,6 +2023,10 @@ async function renderProfile() {
   showSigsChk.addEventListener('change', () => { draftPrefs.showSignatures = showSigsChk.checked; updateDraft(true); });
   showAvatarsChk.addEventListener('change', () => { draftPrefs.showAvatars = showAvatarsChk.checked; updateDraft(true); });
   nsfwSelect.addEventListener('change', () => { draftPrefs.nsfwMode = nsfwSelect.value; updateDraft(true); });
+  notifyRepliesChk.addEventListener('change', () => { draftPrefs.notifyReplies = notifyRepliesChk.checked; updateDraft(true); });
+  notifyQuotesChk.addEventListener('change', () => { draftPrefs.notifyQuotes = notifyQuotesChk.checked; updateDraft(true); });
+  notifyMentionsChk.addEventListener('change', () => { draftPrefs.notifyMentions = notifyMentionsChk.checked; updateDraft(true); });
+  autoWatchTopicsChk.addEventListener('change', () => { draftPrefs.autoWatchTopics = autoWatchTopicsChk.checked; updateDraft(true); });
   livePreviewChk.addEventListener('change', () => { livePagePreview = livePreviewChk.checked; renderLivePreview(); });
 
   revertBtn.addEventListener('click', () => {
@@ -1798,7 +2047,14 @@ async function renderProfile() {
   });
 
   resetDefaultBtn.addEventListener('click', () => {
-    draftPrefs = { ...DEFAULT_PREFS, nsfwMode: draftPrefs.nsfwMode };
+    draftPrefs = {
+      ...DEFAULT_PREFS,
+      nsfwMode: draftPrefs.nsfwMode,
+      notifyReplies: draftPrefs.notifyReplies,
+      notifyQuotes: draftPrefs.notifyQuotes,
+      notifyMentions: draftPrefs.notifyMentions,
+      autoWatchTopics: draftPrefs.autoWatchTopics,
+    };
     updateDraft(true);
     setBanner('Loaded Acid Burn defaults in preview. Click Save Settings to keep them.');
   });
@@ -1953,6 +2209,22 @@ async function renderProfile() {
     ),
   );
 
+  const notifCard = el('section', { class: 'vessel forum-panel-vessel', 'aria-labelledby': 'notif-prefs-h' },
+    el('div', { class: 'section-header forum-cat-header' },
+      el('h2', { id: 'notif-prefs-h' }, '// IN-APP NOTIFICATIONS'),
+      el('div', { class: 'section-line' }),
+    ),
+    el('p', { class: 'forum-settings-subtitle' },
+      'Choose which in-app Alerts appear in the forum (no email or external push).',
+    ),
+    el('div', { class: 'forum-form-stack', style: 'gap:4px' },
+      el('label', { class: 'forum-check-label' }, notifyRepliesChk, 'Notify on replies to my topics & watched threads'),
+      el('label', { class: 'forum-check-label' }, notifyQuotesChk, 'Notify when someone quotes my post'),
+      el('label', { class: 'forum-check-label' }, notifyMentionsChk, 'Notify when someone @mentions my handle'),
+      el('label', { class: 'forum-check-label' }, autoWatchTopicsChk, 'Auto-watch topics I create or reply in'),
+    ),
+  );
+
   const appearanceCard = el('section', { class: 'vessel forum-panel-vessel', 'aria-labelledby': 'appearance-h' },
     el('div', { class: 'section-header forum-cat-header' },
       el('h2', { id: 'appearance-h' }, '// FORUM APPEARANCE (FORUMS ONLY)'),
@@ -1994,7 +2266,7 @@ async function renderProfile() {
 
   viewEl.appendChild(
     el('div', { class: 'forum-settings-layout' },
-      el('div', { class: 'forum-settings-col' }, contentFilterCard, profileCard, appearanceCard, saveBar),
+      el('div', { class: 'forum-settings-col' }, contentFilterCard, notifCard, profileCard, appearanceCard, saveBar),
       el('div', { class: 'forum-settings-col' }, previewCard),
     ),
   );
@@ -2387,6 +2659,7 @@ async function renderRoute() {
     else if (r.view === 'topic') await renderTopic(r.authorDid, r.rkey, r.page);
     else if (r.view === 'members') await renderMembers();
     else if (r.view === 'search') await renderSearch(r.q);
+    else if (r.view === 'notifications') await renderNotifications();
     else if (r.view === 'profile') await renderProfile();
     else if (r.view === 'mod') await renderModPanel(r.tab);
     else await renderIndex();
@@ -2453,6 +2726,18 @@ document.querySelectorAll('.forum-tab-btn[data-nav]').forEach(a => {
 });
 
 window.addEventListener('popstate', renderRoute);
+
+let lastAlertCheckAt = 0;
+window.addEventListener('focus', async () => {
+  if (!me?.access) return;
+  const now = Date.now();
+  if (now - lastAlertCheckAt < 45000) return;
+  lastAlertCheckAt = now;
+  try {
+    const fresh = await api('/api/forum/me');
+    if (typeof fresh.unreadNotifications === 'number') syncNotifBadge(fresh.unreadNotifications);
+  } catch { /* ignore background focus refresh failure */ }
+});
 
 async function boot() {
   const url = new URL(location.href);

@@ -43,6 +43,7 @@ def make_forum_state(role='owner'):
                 'description': 'Official announcements, protocol releases, and security advisories.',
                 'sortOrder': 10,
                 'locked': False,
+                'hasUnread': True,
                 'topicCount': 1,
                 'postCount': 2,
                 'lastTopic': {
@@ -61,6 +62,7 @@ def make_forum_state(role='owner'):
                 'description': 'Open discussion for cleared members of the private space.',
                 'sortOrder': 20,
                 'locked': False,
+                'hasUnread': True,
                 'topicCount': 1,
                 'postCount': 3,
                 'lastTopic': {
@@ -103,6 +105,7 @@ def make_forum_state(role='owner'):
                 'description': 'Drafts, craft, worldbuilding, and works in progress.',
                 'sortOrder': 10,
                 'locked': False,
+                'hasUnread': True,
                 'topicCount': 1,
                 'postCount': 1,
                 'lastTopic': {
@@ -233,6 +236,8 @@ def make_forum_state(role='owner'):
             'announcement': False,
             'locked': False,
             'hidden': False,
+            'unread': True,
+            'watching': True,
             'replyCount': 1,
             'createdAt': '2026-12-02T00:40:00.000Z',
             'updatedAt': None,
@@ -304,8 +309,51 @@ def make_forum_state(role='owner'):
                 'showSignatures': True,
                 'showAvatars': True,
                 'nsfwMode': 'hide',
+                'notifyReplies': True,
+                'notifyQuotes': True,
+                'notifyMentions': True,
+                'autoWatchTopics': True,
             },
         },
+        'notifications': [
+            {
+                'id': 1,
+                'kind': 'quote',
+                'actorDid': ALICE_DID,
+                'actorHandle': 'alice.example',
+                'topicUri': f'{FORUM_SPACE}/{ALICE_DID}/agency.lastnpcalex.forum.topic/3mtop2',
+                'topicAuthorDid': ALICE_DID,
+                'topicRkey': '3mtop2',
+                'topicTitle': 'Classic Postbit BBCode & Space Sync Check',
+                'boardSlug': 'general',
+                'boardTitle': 'Void Terminal',
+                'postUri': f'{FORUM_SPACE}/{ALICE_DID}/agency.lastnpcalex.forum.post/3mpst_q1',
+                'postRkey': '3mpst1',
+                'excerpt': 'Testing classic BBCode rendering inside the private ATProto Space.',
+                'nsfw': False,
+                'createdAt': '2026-12-02T00:46:00.000Z',
+                'readAt': None,
+            },
+            {
+                'id': 2,
+                'kind': 'mention',
+                'actorDid': ADMIN_DID,
+                'actorHandle': 'mod.example',
+                'topicUri': f'{FORUM_SPACE}/{ALICE_DID}/agency.lastnpcalex.forum.topic/3mtop_w1',
+                'topicAuthorDid': ALICE_DID,
+                'topicRkey': '3mtop_w1',
+                'topicTitle': 'Chapter One Draft Notes',
+                'boardSlug': 'writers',
+                'boardTitle': 'Writers',
+                'postUri': '',
+                'postRkey': '',
+                'excerpt': 'Paging @lastnpcalex.agency for chapter pacing notes.',
+                'nsfw': False,
+                'createdAt': '2026-12-02T00:53:00.000Z',
+                'readAt': None,
+            },
+        ],
+        'watched_uris': {f'{FORUM_SPACE}/{ALICE_DID}/agency.lastnpcalex.forum.topic/3mtop2'},
         'avatarBytes': None,
         'avatarMime': None,
         'comments': [
@@ -379,6 +427,7 @@ def make_router(state):
                 'hasSpaceScope': True,
                 'hasManageScope': role == 'owner',
                 'pdsSyncPendingCount': 0,
+                'unreadNotifications': sum(1 for n in state['notifications'] if not n['readAt']),
                 'pronouns': state['profile']['pronouns'],
                 'isBot': state['profile'].get('isBot', False),
                 'botLabel': state['profile'].get('botLabel', '') if state['profile'].get('isBot') else '',
@@ -405,6 +454,7 @@ def make_router(state):
                 'boards': boards_out,
                 'stats': {'topics': 2, 'posts': 5, 'members': len(state['members'])},
                 'recentMembers': state['members'],
+                'unreadNotifications': sum(1 for n in state['notifications'] if not n['readAt']),
             })
             return
 
@@ -492,6 +542,68 @@ def make_router(state):
             route.fulfill(status=201, json={'uri': new_topic['uri'], 'rkey': rkey})
             return
 
+        if path == '/api/forum/notifications':
+            watched = []
+            for t in [state['topic'], *state['extra_topics'].values()]:
+                if t['uri'] in state['watched_uris']:
+                    watched.append({
+                        'uri': t['uri'],
+                        'boardSlug': t['boardSlug'],
+                        'boardTitle': t['boardSlug'],
+                        'authorDid': t['authorDid'],
+                        'rkey': t['rkey'],
+                        'title': t['title'],
+                        'replyCount': t['replyCount'],
+                        'lastPostAt': t['lastPostAt'],
+                        'lastPostAuthorHandle': t['lastPostAuthorHandle'],
+                        'nsfw': False,
+                        'unread': bool(t.get('unread')),
+                    })
+            unread_cnt = sum(1 for n in state['notifications'] if not n['readAt'])
+            route.fulfill(json={
+                'notifications': state['notifications'],
+                'unreadCount': unread_cnt,
+                'watchedTopics': watched,
+            })
+            return
+
+        if path == '/api/forum/notifications/read' and method == 'POST':
+            body = route.request.post_data_json or {}
+            now_iso = '2026-12-02T01:10:00.000Z'
+            for n in state['notifications']:
+                if body.get('all') or (body.get('id') is not None and n['id'] == body.get('id')) or (body.get('topicUri') and n['topicUri'] == body.get('topicUri')):
+                    if not n['readAt']:
+                        n['readAt'] = now_iso
+            route.fulfill(json={
+                'ok': True,
+                'unreadNotifications': sum(1 for n in state['notifications'] if not n['readAt']),
+            })
+            return
+
+        if path == '/api/forum/mark-read' and method == 'POST':
+            body = route.request.post_data_json or {}
+            bslug = body.get('boardSlug')
+            for b in state['boards']:
+                if not bslug or b['slug'] == bslug:
+                    b['hasUnread'] = False
+            if not bslug or bslug == state['topic']['boardSlug']:
+                state['topic']['unread'] = False
+            route.fulfill(json={'ok': True})
+            return
+
+        if path.startswith('/api/forum/topics/') and path.endswith('/watch') and method in ('POST', 'DELETE'):
+            segs = [s for s in path.split('/') if s]
+            rkey = unquote(segs[-2]) if len(segs) >= 6 else ''
+            topic = state['extra_topics'].get(rkey, state['topic'])
+            if method == 'POST':
+                state['watched_uris'].add(topic['uri'])
+                topic['watching'] = True
+            else:
+                state['watched_uris'].discard(topic['uri'])
+                topic['watching'] = False
+            route.fulfill(json={'ok': True, 'watching': topic['watching']})
+            return
+
         if path.startswith('/api/forum/topics/') and method == 'GET':
             segs = [s for s in path.split('/') if s]
             author_did = unquote(segs[-2]) if len(segs) >= 5 else ''
@@ -500,6 +612,10 @@ def make_router(state):
                 route.fulfill(status=400, json={'error': 'Invalid topic identifier'})
                 return
             topic = state['extra_topics'].get(rkey, state['topic'])
+            topic['unread'] = False
+            for n in state['notifications']:
+                if n['topicUri'] == topic['uri'] and not n['readAt']:
+                    n['readAt'] = '2026-12-02T01:10:00.000Z'
             board = next((b for b in state['boards'] if b['slug'] == topic['boardSlug']), state['boards'][1])
             parent_slug = board.get('parentSlug')
             parent_board = (
@@ -508,12 +624,16 @@ def make_router(state):
                 else None
             )
             posts = [] if rkey in state['extra_topics'] else state['posts']
+            watching = topic['uri'] in state['watched_uris']
+            unread_cnt = sum(1 for n in state['notifications'] if not n['readAt'])
             route.fulfill(json={
                 'board': board,
                 'parentBoard': parent_board,
-                'topic': topic,
+                'topic': {**topic, 'watching': watching},
                 'posts': posts,
                 'boards': state['boards'],
+                'watching': watching,
+                'unreadNotifications': unread_cnt,
                 'page': 1,
                 'totalPages': 1,
                 'totalPosts': len(posts),
@@ -827,7 +947,10 @@ def run():
         settle(page, 250)
         page.screenshot(path=str(SHOTS / 'forums-index-dark-1366.png'))
 
-        # Verify top-bar NSFW pill, subforum chips, and default NSFW filtering (hide mode)
+        # Verify top-bar Alerts badge, NEW board badge, NSFW pill, subforum chips, and default NSFW filtering (hide mode)
+        assert page.locator('#forum-notifs-count').is_visible()
+        assert page.locator('#forum-notifs-count').inner_text().strip() == '2'
+        assert page.locator('.forum-board-row .forum-tag--new').count() >= 1
         assert 'NSFW: Hidden' in (page.locator('#forum-nsfw-pill').text_content() or '')
         assert page.locator('.forum-board-row', has_text='SFW Slop').is_visible()
         assert page.locator('.forum-board-row', has_text='NSFW Slop').count() == 0, 'NSFW board must be hidden by default'
@@ -837,6 +960,34 @@ def run():
         owner_state['expect_nsfw_403'] = False
         assert '18+ CONTENT HIDDEN' in page.locator('#nsfw-gate-h').inner_text()
         page.locator('.forum-nsfw-gate button', has_text='Back to Board Index').click()
+        page.wait_for_selector('.forum-board-row')
+
+        # Alerts inbox, Watch toggle & Mark All Read (checked before opening topics clears unread state)
+        page.locator('.forum-tab-btn[data-nav="notifications"]').click()
+        page.wait_for_selector('#alerts-h')
+        assert page.locator('.forum-notif-item--unread').count() == 2
+        assert page.locator('#watched-h').is_visible()
+        page.screenshot(path=str(SHOTS / 'forums-alerts-1366.png'))
+        page.set_viewport_size({'width': 390, 'height': 844})
+        settle(page, 200)
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'alerts overflow at 390x844'
+        page.set_viewport_size({'width': 1366, 'height': 768})
+
+        # Clicking QUOTE alert opens topic and drops unread count to 1; Watch button toggles cleanly
+        page.locator('.forum-notif-item .forum-topic-link').first.click()
+        page.wait_for_selector('#forum-watch-btn')
+        assert page.locator('#forum-notifs-count').inner_text().strip() == '1'
+        assert 'WATCHING' in page.locator('#forum-watch-btn').inner_text().upper()
+        page.locator('#forum-watch-btn').click()
+        page.wait_for_function("document.querySelector('#forum-watch-btn').textContent.trim() === 'Watch'")
+        page.locator('#forum-watch-btn').click()
+        page.wait_for_function("document.querySelector('#forum-watch-btn').textContent.includes('Watching')")
+
+        page.locator('.forum-tab-btn[data-nav="notifications"]').click()
+        page.wait_for_selector('#alerts-h')
+        page.locator('#forum-view button', has_text='Mark All Read').click()
+        page.wait_for_function("document.querySelector('#forum-notifs-count').hidden === true")
+        page.locator('.forum-tab-btn[data-nav="index"]').click()
         page.wait_for_selector('.forum-board-row')
 
         wr_row = page.locator('.forum-board-row', has_text='Writers & Readers Corner')
@@ -936,6 +1087,11 @@ def run():
         page.locator('#forum-nsfw-pill').click()
         page.wait_for_selector('#content-filter-h')
         page.wait_for_selector('#forum-settings-preview .forum-postbit')
+        assert page.locator('input[name="notifyReplies"]').is_checked()
+        assert page.locator('input[name="notifyQuotes"]').is_checked()
+        assert page.locator('input[name="notifyMentions"]').is_checked()
+        assert page.locator('input[name="autoWatchTopics"]').is_checked()
+        page.locator('input[name="notifyMentions"]').uncheck()
         filter_box = page.locator('#content-filter-h').bounding_box()
         assert filter_box and filter_box['y'] < 450, f'NSFW filter card not above the fold: {filter_box}'
         page.locator('input[name="pronouns"]').fill('fae/faer')
@@ -977,6 +1133,7 @@ def run():
         assert page.locator('#forum-viewer-pronouns').inner_text() == 'fae/faer'
         assert page.locator('#forum-viewer-bot').is_visible()
         assert page.locator('#forum-viewer-bot').inner_text().strip() == 'BOT'
+        assert not page.locator('input[name="notifyMentions"]').is_checked()
         page.screenshot(path=str(SHOTS / 'forums-clean-dark-1366.png'))
 
         page.set_viewport_size({'width': 390, 'height': 844})

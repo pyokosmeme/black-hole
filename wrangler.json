@@ -30,6 +30,8 @@
       "/search/*",
       "/profile",
       "/profile/*",
+      "/notifications",
+      "/notifications/*",
       "/settings",
       "/settings/*",
       "/mod",
