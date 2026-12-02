@@ -966,6 +966,9 @@ def run():
         page_anon.wait_for_selector('#forum-gate:not([hidden])')
         assert page_anon.locator('#forum-shell').is_hidden()
         assert page_anon.locator('#forum-login-btn').is_visible()
+        assert '/img/social/forums-v1.jpg' in (page_anon.locator('meta[property="og:image"]').get_attribute('content') or '')
+        assert 'FORUMS' in (page_anon.locator('meta[property="og:title"]').get_attribute('content') or '')
+        assert page_anon.locator('meta[name="twitter:card"]').get_attribute('content') == 'summary_large_image'
         page_anon.screenshot(path=str(SHOTS / 'forums-gate-1366.png'))
 
         # Handle typeahead check on login gate input
