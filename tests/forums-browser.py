@@ -1246,11 +1246,14 @@ def run():
         page.wait_for_function("document.querySelector('.forum-composer-vessel textarea').value.includes('[video=tour.mp4 alt=\"Walkthrough of Acid Burn settings\"]')")
         composer.locator('.forum-media-file-input').set_input_files({'name': 'shot.png', 'mimeType': 'image/png', 'buffer': TINY_PNG})
         page.wait_for_function("document.querySelector('.forum-composer-vessel textarea').value.includes('[img=shot.png]')")
-        shot_row = composer.locator('.forum-media-item', has_text='shot.png')
+        shot_row = composer.locator('.forum-media-draft-list .forum-media-item', has_text='shot.png')
+        assert composer.locator('.forum-media-draft-list .forum-media-item').count() == 2
         shot_row.locator('button', has_text='Add Alt').click()
         shot_row.locator('.forum-media-alt-edit-input').fill('Neon grid test image')
         shot_row.locator('button', has_text='Save Alt').click()
         page.wait_for_function("document.querySelector('.forum-composer-vessel textarea').value.includes('[img=shot.png alt=\"Neon grid test image\"]')")
+        assert composer.locator('.forum-media-draft-list .forum-media-item').count() == 2
+        assert composer.locator('details.forum-media-library').count() == 0
         page.screenshot(path=str(SHOTS / 'forums-media-composer-1366.png'))
         ta_val = composer.locator('textarea').input_value()
         assert '[quote=alice.example]' in ta_val
@@ -1273,11 +1276,19 @@ def run():
         settle(page, 180)
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'media post overflow at 390x844'
         page.set_viewport_size({'width': 1366, 'height': 768})
-        # Verify frozen 9.00 GB banner & disabled input in composer
+        # Verify frozen 9.00 GB banner, disabled input, and empty draft list + collapsed Previous uploads library
         owner_state['media_base_used'] = 9_000_000_000
         composer.locator('.forum-bb-btn--media').click()
         composer.locator('.forum-media-warning--frozen').wait_for(state='visible')
         assert composer.locator('.forum-media-file-input').is_disabled()
+        assert composer.locator('.forum-media-draft-list .forum-media-item').count() == 0, 'fresh post must not show prior uploads as attached'
+        lib_det = composer.locator('details.forum-media-library')
+        assert lib_det.is_visible()
+        assert lib_det.get_attribute('open') is None
+        assert 'Previous uploads (2)' in lib_det.locator('summary').inner_text()
+        lib_det.locator('summary').click()
+        assert lib_det.locator('.forum-media-library-list .forum-media-item').count() == 2
+        assert lib_det.locator('button', has_text='Delete from R2').count() == 2
         owner_state['media_base_used'] = 0
 
         # Members, Settings & Live Appearance Preview, Mod/Admin (Owner sees Admins tab!)

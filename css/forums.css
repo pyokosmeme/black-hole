@@ -1285,6 +1285,41 @@
   gap: 6px;
 }
 
+.forum-media-section-label {
+  font-family: var(--font-signal-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.forum-media-library {
+  border: 1px dashed var(--stroke-subtle);
+  background: var(--vessel-bg);
+  padding: 8px 10px;
+}
+
+.forum-media-library-summary {
+  font-family: var(--font-signal-mono);
+  font-size: 0.76rem;
+  color: var(--text-soft);
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+}
+
+.forum-media-library-summary:hover {
+  color: var(--accent);
+}
+
+.forum-media-library-note {
+  margin: 8px 0;
+  font-size: 0.74rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
 .forum-media-item {
   display: flex;
   flex-direction: column;

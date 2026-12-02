@@ -635,6 +635,27 @@ function replaceMediaTagInTextarea(textarea, mediaId, nextBbcode) {
   return true;
 }
 
+function extractMediaIdsFromTextarea(text) {
+  const ids = new Set();
+  const re = /\/api\/forum\/media\/([a-z0-9]{8,40})/gi;
+  let m;
+  while ((m = re.exec(String(text || ''))) !== null) {
+    ids.add(m[1]);
+  }
+  return ids;
+}
+
+function removeMediaTagFromTextarea(textarea, mediaId) {
+  if (!textarea || !mediaId) return false;
+  const escapedId = String(mediaId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`\\[(video|img|audio)(?:(?:=|\\s+)[^\\]]*)?\\]\\/api\\/forum\\/media\\/${escapedId}\\[\\/\\1\\]`, 'gi');
+  const val = String(textarea.value || '');
+  const updated = val.replace(re, '').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\n+$/g, '');
+  if (updated === val) return false;
+  textarea.value = updated;
+  return true;
+}
+
 function buildStorageQuotaWidget(quota) {
   const pct = Math.min(100, Math.max(0, Number(quota?.percentUsed || 0)));
   const cap = Number(quota?.hardCapBytes || 9_000_000_000);
@@ -697,6 +718,7 @@ function buildBbcodeBar(textarea, { allowMedia = false } = {}) {
   if (!allowMedia) return bar;
 
   const drawer = el('div', { class: 'forum-media-drawer', hidden: true });
+  const sessionUploadedIds = new Set();
   let loadedOnce = false;
   let uploading = false;
 
@@ -785,6 +807,7 @@ function buildBbcodeBar(textarea, { allowMedia = false } = {}) {
         });
         const payload = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(payload.error || `Upload failed (${res.status})`);
+        sessionUploadedIds.add(payload.media.id);
         insertTextAtCursor(textarea, payload.media.bbcode);
         altInput.value = '';
         uploading = false;
@@ -806,116 +829,146 @@ function buildBbcodeBar(textarea, { allowMedia = false } = {}) {
       noteEl,
     ));
 
-    if (items.length) {
-      const list = el('div', { class: 'forum-media-list' });
-      for (const item of items.slice(0, 6)) {
-        const altPreview = item.altText
-          ? (item.altText.length > 48 ? `${item.altText.slice(0, 45)}…` : item.altText)
-          : '';
-        let editRow = null;
-        let editBtn = null;
-        if (item.canDelete) {
-          const editInput = el('input', {
-            type: 'text',
-            class: 'forum-input forum-media-alt-edit-input',
-            maxlength: '1000',
-            value: item.altText || '',
-            placeholder: 'Describe this image, video, or audio clip…',
-            'aria-label': `Alt text for ${item.filename}`,
-          });
-          const saveAltBtn = el('button', {
-            type: 'button',
-            class: 'forum-btn forum-btn--sm forum-btn--primary',
-          }, 'Save Alt');
-          const cancelAltBtn = el('button', {
-            type: 'button',
-            class: 'forum-btn forum-btn--sm',
-            onclick: () => {
-              editRow.hidden = true;
-              if (editBtn) editBtn.setAttribute('aria-expanded', 'false');
-            },
-          }, 'Cancel');
-          const saveAlt = async () => {
-            saveAltBtn.disabled = true;
-            cancelAltBtn.disabled = true;
-            editInput.disabled = true;
-            try {
-              const updated = await api(`/api/forum/media/${encodeURIComponent(item.id)}`, {
-                method: 'PATCH',
-                body: JSON.stringify({ altText: editInput.value.trim() }),
-              });
-              const synced = replaceMediaTagInTextarea(textarea, item.id, updated.media.bbcode);
-              await refreshDrawer(
-                `Saved alt text for ${item.filename}${synced ? ' and updated composer tag' : ''}.`,
-                false,
-              );
-            } catch (err) {
-              saveAltBtn.disabled = false;
-              cancelAltBtn.disabled = false;
-              editInput.disabled = false;
-              noteEl.className = 'forum-media-upload-note forum-media-upload-note--err';
-              noteEl.textContent = err.message || 'Failed to update alt text.';
-            }
-          };
-          saveAltBtn.addEventListener('click', saveAlt);
-          editInput.addEventListener('keydown', e => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              saveAlt();
-            } else if (e.key === 'Escape') {
-              e.preventDefault();
-              editRow.hidden = true;
-              if (editBtn) editBtn.setAttribute('aria-expanded', 'false');
-            }
-          });
-          editRow = el('div', { class: 'forum-media-alt-edit', hidden: true },
-            editInput,
-            saveAltBtn,
-            cancelAltBtn,
-          );
-          editBtn = el('button', {
-            type: 'button',
-            class: 'forum-btn forum-btn--sm',
-            'aria-expanded': 'false',
-            onclick: () => {
-              const opening = editRow.hidden;
-              editRow.hidden = !opening;
-              editBtn.setAttribute('aria-expanded', opening ? 'true' : 'false');
-              if (opening) editInput.focus();
-            },
-          }, item.altText ? 'Edit Alt' : 'Add Alt');
-        }
+    const draftIds = new Set([...sessionUploadedIds, ...extractMediaIdsFromTextarea(textarea.value)]);
+    const draftItems = items.filter(it => draftIds.has(it.id));
+    const libraryItems = items.filter(it => !draftIds.has(it.id));
 
-        list.appendChild(el('div', { class: 'forum-media-item' },
-          el('div', { class: 'forum-media-item-head' },
-            el('span', { class: 'forum-media-item-meta' },
-              el('span', { class: 'forum-tag forum-tag--media' }, item.kind.toUpperCase()),
-              el('strong', {}, item.filename),
-              el('span', { class: 'forum-topic-sub' }, ` · ${formatBytes(item.sizeBytes)}`),
-              altPreview ? el('span', { class: 'forum-tag forum-tag--alt', title: item.altText }, `ALT: ${altPreview}`) : null,
-            ),
-            el('div', { class: 'forum-postbit-actions' },
-              el('button', {
-                type: 'button',
-                class: 'forum-btn forum-btn--sm',
-                onclick: () => insertTextAtCursor(textarea, item.bbcode),
-              }, 'Insert Tag'),
-              editBtn,
-              item.canDelete ? el('button', {
-                type: 'button',
-                class: 'forum-btn forum-btn--sm forum-btn--danger',
-                onclick: async () => {
-                  if (!await confirmAction('[ DELETE ATTACHMENT ]', `Delete ${item.filename} (${formatBytes(item.sizeBytes)}) from R2 storage? Posts using it will lose playback.`, 'Delete')) return;
-                  await api(`/api/forum/media/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
-                  await refreshDrawer(`Deleted ${item.filename} (${formatBytes(item.sizeBytes)}) — storage freed.`, false);
-                },
-              }, 'Delete') : null,
-            ),
-          ),
-          editRow,
-        ));
+    function renderMediaRow(item, { isLibrary = false } = {}) {
+      const altPreview = item.altText
+        ? (item.altText.length > 48 ? `${item.altText.slice(0, 45)}…` : item.altText)
+        : '';
+      let editRow = null;
+      let editBtn = null;
+      if (item.canDelete) {
+        const editInput = el('input', {
+          type: 'text',
+          class: 'forum-input forum-media-alt-edit-input',
+          maxlength: '1000',
+          value: item.altText || '',
+          placeholder: 'Describe this image, video, or audio clip…',
+          'aria-label': `Alt text for ${item.filename}`,
+        });
+        const saveAltBtn = el('button', {
+          type: 'button',
+          class: 'forum-btn forum-btn--sm forum-btn--primary',
+        }, 'Save Alt');
+        const cancelAltBtn = el('button', {
+          type: 'button',
+          class: 'forum-btn forum-btn--sm',
+          onclick: () => {
+            editRow.hidden = true;
+            if (editBtn) editBtn.setAttribute('aria-expanded', 'false');
+          },
+        }, 'Cancel');
+        const saveAlt = async () => {
+          saveAltBtn.disabled = true;
+          cancelAltBtn.disabled = true;
+          editInput.disabled = true;
+          try {
+            const updated = await api(`/api/forum/media/${encodeURIComponent(item.id)}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ altText: editInput.value.trim() }),
+            });
+            const synced = replaceMediaTagInTextarea(textarea, item.id, updated.media.bbcode);
+            await refreshDrawer(
+              `Saved alt text for ${item.filename}${synced ? ' and updated composer tag' : ''}.`,
+              false,
+            );
+          } catch (err) {
+            saveAltBtn.disabled = false;
+            cancelAltBtn.disabled = false;
+            editInput.disabled = false;
+            noteEl.className = 'forum-media-upload-note forum-media-upload-note--err';
+            noteEl.textContent = err.message || 'Failed to update alt text.';
+          }
+        };
+        saveAltBtn.addEventListener('click', saveAlt);
+        editInput.addEventListener('keydown', e => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            saveAlt();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            editRow.hidden = true;
+            if (editBtn) editBtn.setAttribute('aria-expanded', 'false');
+          }
+        });
+        editRow = el('div', { class: 'forum-media-alt-edit', hidden: true },
+          editInput,
+          saveAltBtn,
+          cancelAltBtn,
+        );
+        editBtn = el('button', {
+          type: 'button',
+          class: 'forum-btn forum-btn--sm',
+          'aria-expanded': 'false',
+          onclick: () => {
+            const opening = editRow.hidden;
+            editRow.hidden = !opening;
+            editBtn.setAttribute('aria-expanded', opening ? 'true' : 'false');
+            if (opening) editInput.focus();
+          },
+        }, item.altText ? 'Edit Alt' : 'Add Alt');
       }
-      drawer.appendChild(list);
+
+      const deleteMsg = isLibrary
+        ? `Permanently delete ${item.filename} (${formatBytes(item.sizeBytes)}) from R2 storage? This file is from an earlier post — deleting it will break playback/images wherever it is embedded.`
+        : `Delete ${item.filename} (${formatBytes(item.sizeBytes)}) from R2 storage? Any post using it will lose playback.`;
+
+      return el('div', { class: 'forum-media-item' },
+        el('div', { class: 'forum-media-item-head' },
+          el('span', { class: 'forum-media-item-meta' },
+            el('span', { class: 'forum-tag forum-tag--media' }, item.kind.toUpperCase()),
+            el('strong', {}, item.filename),
+            el('span', { class: 'forum-topic-sub' }, ` · ${formatBytes(item.sizeBytes)}`),
+            altPreview ? el('span', { class: 'forum-tag forum-tag--alt', title: item.altText }, `ALT: ${altPreview}`) : null,
+          ),
+          el('div', { class: 'forum-postbit-actions' },
+            el('button', {
+              type: 'button',
+              class: 'forum-btn forum-btn--sm',
+              onclick: async () => {
+                sessionUploadedIds.add(item.id);
+                insertTextAtCursor(textarea, item.bbcode);
+                if (isLibrary) {
+                  await refreshDrawer(`Inserted ${item.filename} into this post.`, false);
+                }
+              },
+            }, 'Insert Tag'),
+            editBtn,
+            item.canDelete ? el('button', {
+              type: 'button',
+              class: 'forum-btn forum-btn--sm forum-btn--danger',
+              onclick: async () => {
+                const heading = isLibrary ? '[ DELETE FROM R2 STORAGE ]' : '[ DELETE ATTACHMENT ]';
+                if (!await confirmAction(heading, deleteMsg, 'Delete')) return;
+                await api(`/api/forum/media/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+                sessionUploadedIds.delete(item.id);
+                removeMediaTagFromTextarea(textarea, item.id);
+                await refreshDrawer(`Deleted ${item.filename} (${formatBytes(item.sizeBytes)}) — storage freed.`, false);
+              },
+            }, isLibrary ? 'Delete from R2' : 'Delete') : null,
+          ),
+        ),
+        editRow,
+      );
+    }
+
+    if (draftItems.length) {
+      drawer.appendChild(el('div', { class: 'forum-media-section-label' }, `Attached to this post (${draftItems.length})`));
+      const draftList = el('div', { class: 'forum-media-list forum-media-draft-list' });
+      for (const item of draftItems) draftList.appendChild(renderMediaRow(item, { isLibrary: false }));
+      drawer.appendChild(draftList);
+    }
+
+    if (libraryItems.length) {
+      const libList = el('div', { class: 'forum-media-list forum-media-library-list' });
+      for (const item of libraryItems.slice(0, 12)) libList.appendChild(renderMediaRow(item, { isLibrary: true }));
+      drawer.appendChild(el('details', { class: 'forum-media-library' },
+        el('summary', { class: 'forum-media-library-summary' }, `Previous uploads (${libraryItems.length}) — not attached to this post`),
+        el('p', { class: 'forum-media-library-note' }, 'Files below are from earlier posts and are NOT attached unless you click Insert Tag. Deleting a file here permanently removes it from R2 and breaks older posts that use it.'),
+        libList,
+      ));
     }
   }
 
