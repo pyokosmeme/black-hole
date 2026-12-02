@@ -31,6 +31,14 @@ const logoutBtn = document.getElementById('forum-logout-btn');
 let me = null;
 let lastModTab = 'boards';
 
+function parseSpaceRecordRef(uri) {
+  const parts = String(uri || '').split('/');
+  if (parts.length < 7) return null;
+  const authorDid = parts[parts.length - 3];
+  const rkey = parts[parts.length - 1];
+  return authorDid && rkey ? { authorDid, rkey } : null;
+}
+
 function routePath(sub = '/') {
   if (sub === '/') return BASE || '/';
   return `${BASE}${sub.startsWith('/') ? sub : '/' + sub}`;
@@ -550,17 +558,20 @@ async function renderIndex() {
     for (const b of boards) {
       const lastCell = el('div', { class: 'forum-last-cell' });
       if (b.lastTopic) {
-        const parts = b.lastTopic.uri.split('/');
-        const tRkey = parts.pop();
-        const tAuthor = parts[parts.length - 3];
-        lastCell.appendChild(el('a', {
-          class: 'forum-last-link',
-          href: routePath(`/topic/${encodeURIComponent(tAuthor)}/${encodeURIComponent(tRkey)}`),
-          onclick: e => {
-            e.preventDefault();
-            navigate(`/topic/${encodeURIComponent(tAuthor)}/${encodeURIComponent(tRkey)}`);
-          },
-        }, b.lastTopic.title));
+        const ref = parseSpaceRecordRef(b.lastTopic.uri);
+        if (ref) {
+          const href = `/topic/${encodeURIComponent(ref.authorDid)}/${encodeURIComponent(ref.rkey)}`;
+          lastCell.appendChild(el('a', {
+            class: 'forum-last-link',
+            href: routePath(href),
+            onclick: e => {
+              e.preventDefault();
+              navigate(href);
+            },
+          }, b.lastTopic.title));
+        } else {
+          lastCell.appendChild(el('div', { class: 'forum-last-link' }, b.lastTopic.title));
+        }
         lastCell.appendChild(el('div', {}, `by @${b.lastTopic.authorHandle} · ${fmtDate(b.lastTopic.lastPostAt)}`));
       } else {
         lastCell.appendChild(el('div', { class: 'forum-last-empty' }, 'No topics yet'));
@@ -732,7 +743,13 @@ async function renderBoard(slug, page, compose = false) {
       if (t.hidden) tags.appendChild(el('span', { class: 'forum-tag forum-tag--ann' }, 'HIDDEN'));
 
       const href = `/topic/${encodeURIComponent(t.authorDid)}/${encodeURIComponent(t.rkey)}`;
-      panel.appendChild(el('div', { class: `forum-topic-row${t.hidden ? ' forum-topic-row--hidden' : ''}` },
+      panel.appendChild(el('div', {
+        class: `forum-topic-row forum-topic-row--clickable${t.hidden ? ' forum-topic-row--hidden' : ''}`,
+        onclick: e => {
+          if (e.target.closest('a, button')) return;
+          navigate(href);
+        },
+      },
         el('div', { class: 'forum-topic-main' },
           tags,
           el('a', {
@@ -1145,12 +1162,12 @@ async function renderSearch(initialQuery = '') {
       resultsBox.appendChild(el('h3', { style: 'margin:18px 0 8px;font-family:var(--forum-font-display, Orbitron, sans-serif);font-size:0.9rem;color:var(--accent)' }, `Replies (${data.posts.length})`));
       if (!data.posts.length) resultsBox.appendChild(el('p', { class: 'forum-topic-sub' }, 'No matching replies.'));
       for (const p of data.posts) {
-        const parts = p.topic_uri.split('/');
-        const tRkey = parts.pop();
-        const tAuthor = parts[parts.length - 3];
-        const href = `/topic/${encodeURIComponent(tAuthor)}/${encodeURIComponent(tRkey)}`;
+        const ref = parseSpaceRecordRef(p.topic_uri);
+        const href = ref ? `/topic/${encodeURIComponent(ref.authorDid)}/${encodeURIComponent(ref.rkey)}` : null;
         resultsBox.appendChild(el('div', { style: 'padding:8px 0;border-bottom:1px solid var(--stroke-subtle)' },
-          el('a', { class: 'forum-topic-link', href: routePath(href), onclick: e => { e.preventDefault(); navigate(href); } }, p.topic_title),
+          href
+            ? el('a', { class: 'forum-topic-link', href: routePath(href), onclick: e => { e.preventDefault(); navigate(href); } }, p.topic_title)
+            : el('div', { class: 'forum-topic-link' }, p.topic_title),
           el('div', { class: 'forum-topic-sub' }, `by @${p.author_handle} · ${fmtDate(p.created_at)}`),
           el('div', { class: 'forum-board-desc' }, p.body.slice(0, 220) + (p.body.length > 220 ? '…' : '')),
         ));

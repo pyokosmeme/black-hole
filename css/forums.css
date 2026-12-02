@@ -470,6 +470,10 @@
   background: var(--vessel-hover);
 }
 
+.forum-topic-row--clickable {
+  cursor: pointer;
+}
+
 .forum-topic-row--hidden {
   opacity: 0.55;
 }
@@ -516,13 +520,13 @@
   font-family: var(--font-signal-mono);
   font-size: 0.94rem;
   font-weight: 600;
-  color: var(--text-heading);
+  color: var(--accent);
   text-decoration: none;
   overflow-wrap: anywhere;
 }
 
 .forum-topic-link:hover {
-  color: var(--accent);
+  color: var(--text-heading);
   text-decoration: underline;
 }
 

@@ -308,7 +308,12 @@ def make_router(state):
             return
 
         if path.startswith('/api/forum/topics/') and method == 'GET':
-            rkey = path.rsplit('/', 1)[-1]
+            segs = [s for s in path.split('/') if s]
+            author_did = unquote(segs[-2]) if len(segs) >= 5 else ''
+            rkey = unquote(segs[-1]) if len(segs) >= 5 else ''
+            if not author_did.startswith('did:') or not rkey:
+                route.fulfill(status=400, json={'error': 'Invalid topic identifier'})
+                return
             topic = state['extra_topics'].get(rkey, state['topic'])
             board = next((b for b in state['boards'] if b['slug'] == topic['boardSlug']), state['boards'][1])
             posts = [] if rkey in state['extra_topics'] else state['posts']
@@ -617,6 +622,13 @@ def run():
         settle(page, 250)
         page.screenshot(path=str(SHOTS / 'forums-index-dark-1366.png'))
 
+        # Verify clicking "Last Post" topic link directly on Board Index opens the valid /topic/did:... URL
+        page.locator('.forum-board-row', has_text='Void Terminal').locator('.forum-last-link').click()
+        page.wait_for_selector('#topic-head-title')
+        assert '/topic/did' in page.url, f'expected /topic/did:... in URL, got {page.url}'
+        page.locator('#forum-breadcrumbs a', has_text='Board Index').click()
+        page.wait_for_selector('.forum-board-row')
+
         # Verify empty board direct "+ New Topic" CTA opens composer & creates a topic
         intro_row = page.locator('.forum-board-row', has_text='Introductions')
         intro_row.locator('button', has_text='+ New Topic').click()
@@ -628,12 +640,12 @@ def run():
         page.wait_for_selector('#topic-head-title')
         assert 'First Hello from Introductions' in page.locator('#topic-head-title').inner_text()
 
-        # Navigate back to Board Index via breadcrumb, then click board row description (full-row clickable)
+        # Navigate back to Board Index via breadcrumb, click board row description, then click topic row subtext (full-row clickable)
         page.locator('#forum-breadcrumbs a', has_text='Board Index').click()
         page.wait_for_selector('.forum-board-row')
         page.locator('.forum-board-row', has_text='Void Terminal').locator('.forum-board-desc').click()
-        page.wait_for_selector('.forum-topic-link')
-        page.locator('.forum-topic-link').first.click()
+        page.wait_for_selector('.forum-topic-row')
+        page.locator('.forum-topic-row .forum-topic-sub').first.click()
         page.wait_for_selector('.forum-postbit')
         assert page.locator('.forum-quote').count() >= 2
         assert page.locator('.forum-code').count() >= 1
