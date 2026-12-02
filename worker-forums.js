@@ -259,6 +259,7 @@ function formatBoardRow(b) {
     description: b.description || '',
     sortOrder: Number(b.sort_order || 0),
     locked: Boolean(b.locked),
+    nsfw: Boolean(b.nsfw),
     topicCount: Number(b.topic_count || 0),
     postCount: Number(b.post_count || 0),
     lastTopic: b.last_topic_uri ? {
@@ -268,6 +269,32 @@ function formatBoardRow(b) {
       authorDid: b.last_topic_author_did,
       authorHandle: b.last_topic_author_handle || b.last_topic_author_did,
     } : null,
+  };
+}
+
+async function getViewerPrefs(env, did) {
+  const row = await env.DB.prepare('SELECT prefs_json FROM forum_profiles WHERE did = ?').bind(did).first();
+  return parseProfilePrefs(row?.prefs_json);
+}
+
+async function isBoardEffectivelyNsfw(env, fSpace, board) {
+  if (!board) return false;
+  if (Number(board.nsfw) === 1) return true;
+  if (!board.parent_slug) return false;
+  const parent = await env.DB.prepare('SELECT nsfw FROM forum_boards WHERE slug = ? AND space_uri = ?')
+    .bind(board.parent_slug, fSpace).first();
+  return Number(parent?.nsfw) === 1;
+}
+
+function redactNsfwLastTopic(board) {
+  if (!board?.nsfw || !board.lastTopic) return board;
+  return {
+    ...board,
+    lastTopic: {
+      ...board.lastTopic,
+      title: '18+ / NSFW topic (open board to view)',
+      redacted: true,
+    },
   };
 }
 
@@ -712,10 +739,33 @@ export async function handleForumRequest(request, env, ctx) {
   // ── GET /api/forum/index ──
   if (pathname === '/api/forum/index' && request.method === 'GET') {
     const tVis = isAdmin ? 't.deleted = 0' : 't.deleted = 0 AND t.hidden = 0';
-    const boards = await queryBoardListWithStats(env, fSpace, isAdmin);
-    const topicTotals = await env.DB.prepare(
-      `SELECT COUNT(*) AS topics, COALESCE(SUM(1 + reply_count), 0) AS posts FROM forum_topics t WHERE t.space_uri = ? AND ${tVis}`,
-    ).bind(fSpace).first();
+    const viewerPrefs = await getViewerPrefs(env, session.did);
+    const adminIncludeAll = isAdmin && url.searchParams.get('includeNsfw') === '1';
+    const hideNsfw = !adminIncludeAll && viewerPrefs.nsfwMode === 'hide';
+
+    const allBoards = await queryBoardListWithStats(env, fSpace, isAdmin);
+    const nsfwParents = new Set(allBoards.filter(b => b.nsfw).map(b => b.slug));
+    const taggedBoards = allBoards.map(b => ({
+      ...b,
+      nsfw: Boolean(b.nsfw || (b.parentSlug && nsfwParents.has(b.parentSlug))),
+    }));
+    const boards = hideNsfw
+      ? taggedBoards.filter(b => !b.nsfw)
+      : (!adminIncludeAll && viewerPrefs.nsfwMode === 'warn'
+          ? taggedBoards.map(b => (b.nsfw ? redactNsfwLastTopic(b) : b))
+          : taggedBoards);
+
+    const topicTotals = hideNsfw
+      ? await env.DB.prepare(
+          `SELECT COUNT(*) AS topics, COALESCE(SUM(1 + t.reply_count), 0) AS posts
+           FROM forum_topics t
+           LEFT JOIN forum_boards b ON b.slug = t.board_slug
+           LEFT JOIN forum_boards pb ON pb.slug = b.parent_slug
+           WHERE t.space_uri = ? AND ${tVis} AND COALESCE(b.nsfw, 0) = 0 AND COALESCE(pb.nsfw, 0) = 0`,
+        ).bind(fSpace).first()
+      : await env.DB.prepare(
+          `SELECT COUNT(*) AS topics, COALESCE(SUM(1 + reply_count), 0) AS posts FROM forum_topics t WHERE t.space_uri = ? AND ${tVis}`,
+        ).bind(fSpace).first();
     const memberTotals = await env.DB.prepare(
       'SELECT COUNT(*) AS cnt FROM space_members WHERE space_uri = ? AND can_read = 1',
     ).bind(fSpace).first();
@@ -753,10 +803,26 @@ export async function handleForumRequest(request, env, ctx) {
     const board = await env.DB.prepare('SELECT * FROM forum_boards WHERE slug = ? AND space_uri = ?').bind(slug, fSpace).first();
     if (!board) return jsonResponse({ error: 'Board not found' }, 404, request);
 
+    const viewerPrefs = await getViewerPrefs(env, session.did);
     const parentBoard = board.parent_slug
-      ? await env.DB.prepare('SELECT slug, title FROM forum_boards WHERE slug = ? AND space_uri = ?').bind(board.parent_slug, fSpace).first()
+      ? await env.DB.prepare('SELECT slug, title, nsfw FROM forum_boards WHERE slug = ? AND space_uri = ?').bind(board.parent_slug, fSpace).first()
       : null;
-    const subforums = await queryBoardListWithStats(env, fSpace, isAdmin, 'b.parent_slug = ? AND b.space_uri = ?', [slug, fSpace]);
+    const effectiveNsfw = Boolean(Number(board.nsfw) === 1 || Number(parentBoard?.nsfw) === 1);
+    if (effectiveNsfw && viewerPrefs.nsfwMode === 'hide') {
+      return jsonResponse({
+        error: 'NSFW content is hidden by your profile settings.',
+        nsfwFiltered: true,
+        boardTitle: board.title,
+      }, 403, request);
+    }
+
+    const rawSubforums = await queryBoardListWithStats(env, fSpace, isAdmin, 'b.parent_slug = ? AND b.space_uri = ?', [slug, fSpace]);
+    const taggedSubs = rawSubforums.map(s => ({ ...s, nsfw: Boolean(s.nsfw || effectiveNsfw) }));
+    const subforums = viewerPrefs.nsfwMode === 'hide'
+      ? taggedSubs.filter(s => !s.nsfw)
+      : (viewerPrefs.nsfwMode === 'warn'
+          ? taggedSubs.map(s => (s.nsfw ? redactNsfwLastTopic(s) : s))
+          : taggedSubs);
 
     const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10) || 1);
     const offset = (page - 1) * PAGE_SIZE;
@@ -779,8 +845,8 @@ export async function handleForumRequest(request, env, ctx) {
     ).bind(slug, fSpace, PAGE_SIZE, offset).all()).results || [];
 
     return jsonResponse({
-      board: formatBoardRow(board),
-      parentBoard: parentBoard ? { slug: parentBoard.slug, title: parentBoard.title } : null,
+      board: { ...formatBoardRow(board), nsfw: effectiveNsfw },
+      parentBoard: parentBoard ? { slug: parentBoard.slug, title: parentBoard.title, nsfw: Boolean(parentBoard.nsfw) } : null,
       subforums,
       topics: topicsRaw.map(formatTopicRow),
       page,
@@ -810,10 +876,20 @@ export async function handleForumRequest(request, env, ctx) {
       if (!topicRow || topicRow.deleted === 1 || (!isAdmin && topicRow.hidden === 1)) {
         return jsonResponse({ error: 'Topic not found' }, 404, request);
       }
+      const viewerPrefs = await getViewerPrefs(env, session.did);
       const board = await env.DB.prepare('SELECT * FROM forum_boards WHERE slug = ?').bind(topicRow.board_slug).first();
       const parentBoard = board?.parent_slug
-        ? await env.DB.prepare('SELECT slug, title FROM forum_boards WHERE slug = ? AND space_uri = ?').bind(board.parent_slug, fSpace).first()
+        ? await env.DB.prepare('SELECT slug, title, nsfw FROM forum_boards WHERE slug = ? AND space_uri = ?').bind(board.parent_slug, fSpace).first()
         : null;
+      const effectiveNsfw = Boolean(Number(board?.nsfw) === 1 || Number(parentBoard?.nsfw) === 1);
+      if (effectiveNsfw && viewerPrefs.nsfwMode === 'hide') {
+        return jsonResponse({
+          error: 'NSFW content is hidden by your profile settings.',
+          nsfwFiltered: true,
+          boardTitle: board?.title || topicRow.board_slug,
+        }, 403, request);
+      }
+
       const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10) || 1);
       const offset = (page - 1) * PAGE_SIZE;
       const postVis = isAdmin ? 'p.deleted = 0' : 'p.deleted = 0 AND p.hidden = 0';
@@ -835,18 +911,20 @@ export async function handleForumRequest(request, env, ctx) {
       ).bind(topicUri, PAGE_SIZE, offset).all()).results || [];
 
       const boardsRaw = (await env.DB.prepare(
-        'SELECT slug, title, category, parent_slug FROM forum_boards WHERE space_uri = ? ORDER BY sort_order ASC, title ASC',
+        'SELECT slug, title, category, parent_slug, nsfw FROM forum_boards WHERE space_uri = ? ORDER BY sort_order ASC, title ASC',
       ).bind(fSpace).all()).results || [];
+      const nsfwParentSlugs = new Set(boardsRaw.filter(b => Number(b.nsfw) === 1).map(b => b.slug));
       const boards = boardsRaw.map(b => ({
         slug: b.slug,
         title: b.title,
         category: b.category,
         parentSlug: b.parent_slug || null,
+        nsfw: Boolean(Number(b.nsfw) === 1 || (b.parent_slug && nsfwParentSlugs.has(b.parent_slug))),
       }));
 
       return jsonResponse({
-        board: board ? formatBoardRow(board) : null,
-        parentBoard: parentBoard ? { slug: parentBoard.slug, title: parentBoard.title } : null,
+        board: board ? { ...formatBoardRow(board), nsfw: effectiveNsfw } : null,
+        parentBoard: parentBoard ? { slug: parentBoard.slug, title: parentBoard.title, nsfw: Boolean(parentBoard.nsfw) } : null,
         topic: formatTopicRow(topicRow),
         posts: postsRaw.map(formatPostRow),
         boards,
@@ -927,6 +1005,12 @@ export async function handleForumRequest(request, env, ctx) {
     const board = await env.DB.prepare('SELECT * FROM forum_boards WHERE slug = ? AND space_uri = ?').bind(boardSlug, fSpace).first();
     if (!board) return jsonResponse({ error: 'Board not found' }, 404, request);
     if (board.locked === 1 && !isAdmin) return jsonResponse({ error: 'This board is locked.' }, 403, request);
+    if (await isBoardEffectivelyNsfw(env, fSpace, board)) {
+      const viewerPrefs = await getViewerPrefs(env, session.did);
+      if (viewerPrefs.nsfwMode === 'hide') {
+        return jsonResponse({ error: 'Enable NSFW content in Member Settings to post in NSFW boards.', nsfwFiltered: true }, 403, request);
+      }
+    }
 
     const nowIso = new Date().toISOString();
     const record = { $type: COLLECTIONS.FORUM_TOPIC, boardSlug, title, body: text, createdAt: nowIso };
@@ -964,6 +1048,12 @@ export async function handleForumRequest(request, env, ctx) {
     const board = await env.DB.prepare('SELECT * FROM forum_boards WHERE slug = ?').bind(topic.board_slug).first();
     if ((topic.locked === 1 || board?.locked === 1) && !isAdmin) {
       return jsonResponse({ error: 'This topic is locked.' }, 403, request);
+    }
+    if (await isBoardEffectivelyNsfw(env, fSpace, board)) {
+      const viewerPrefs = await getViewerPrefs(env, session.did);
+      if (viewerPrefs.nsfwMode === 'hide') {
+        return jsonResponse({ error: 'Enable NSFW content in Member Settings to post in NSFW boards.', nsfwFiltered: true }, 403, request);
+      }
     }
     if (quoteUri && !parseSpaceRecordUri(quoteUri)) {
       return jsonResponse({ error: 'Invalid quoteUri' }, 400, request);
@@ -1229,26 +1319,67 @@ export async function handleForumRequest(request, env, ctx) {
     if (raw.length < 2 || raw.length > 100) {
       return jsonResponse({ error: 'Search query must be 2–100 characters' }, 400, request);
     }
+    const viewerPrefs = await getViewerPrefs(env, session.did);
+    const hideNsfw = viewerPrefs.nsfwMode === 'hide';
+    const warnNsfw = viewerPrefs.nsfwMode === 'warn';
+    const nsfwClause = hideNsfw ? ' AND COALESCE(b.nsfw, 0) = 0 AND COALESCE(pb.nsfw, 0) = 0' : '';
+
     const pattern = `%${escapeLike(raw)}%`;
-    const tVis = isAdmin ? 'deleted = 0' : 'deleted = 0 AND hidden = 0';
+    const tVis = isAdmin ? 't.deleted = 0' : 't.deleted = 0 AND t.hidden = 0';
     const postVis = isAdmin
       ? 'p.deleted = 0 AND t.deleted = 0'
       : 'p.deleted = 0 AND p.hidden = 0 AND t.deleted = 0 AND t.hidden = 0';
 
-    const topicHits = (await env.DB.prepare(
-      `SELECT uri, board_slug, author_did, author_handle, rkey, title, body, created_at
-       FROM forum_topics
-       WHERE space_uri = ? AND ${tVis} AND (title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\')
-       ORDER BY last_post_at DESC LIMIT 25`,
+    const topicRows = (await env.DB.prepare(
+      `SELECT t.uri, t.board_slug, t.author_did, t.author_handle, t.rkey, t.title, t.body, t.created_at,
+              CASE WHEN COALESCE(b.nsfw, 0) = 1 OR COALESCE(pb.nsfw, 0) = 1 THEN 1 ELSE 0 END AS is_nsfw
+       FROM forum_topics t
+       LEFT JOIN forum_boards b ON b.slug = t.board_slug
+       LEFT JOIN forum_boards pb ON pb.slug = b.parent_slug
+       WHERE t.space_uri = ? AND ${tVis}${nsfwClause} AND (t.title LIKE ? ESCAPE '\\' OR t.body LIKE ? ESCAPE '\\')
+       ORDER BY t.last_post_at DESC LIMIT 25`,
     ).bind(fSpace, pattern, pattern).all()).results || [];
 
-    const postHits = (await env.DB.prepare(
-      `SELECT p.uri, p.topic_uri, p.board_slug, p.author_did, p.author_handle, p.body, p.created_at, t.title AS topic_title
+    const postRows = (await env.DB.prepare(
+      `SELECT p.uri, p.topic_uri, p.board_slug, p.author_did, p.author_handle, p.body, p.created_at, t.title AS topic_title,
+              CASE WHEN COALESCE(b.nsfw, 0) = 1 OR COALESCE(pb.nsfw, 0) = 1 THEN 1 ELSE 0 END AS is_nsfw
        FROM forum_posts p
        INNER JOIN forum_topics t ON t.uri = p.topic_uri
-       WHERE p.space_uri = ? AND ${postVis} AND (p.body LIKE ? ESCAPE '\\')
+       LEFT JOIN forum_boards b ON b.slug = t.board_slug
+       LEFT JOIN forum_boards pb ON pb.slug = b.parent_slug
+       WHERE p.space_uri = ? AND ${postVis}${nsfwClause} AND (p.body LIKE ? ESCAPE '\\')
        ORDER BY p.created_at DESC LIMIT 25`,
     ).bind(fSpace, pattern).all()).results || [];
+
+    const topicHits = topicRows.map(t => {
+      const nsfw = Boolean(t.is_nsfw);
+      return {
+        uri: t.uri,
+        board_slug: t.board_slug,
+        author_did: t.author_did,
+        author_handle: t.author_handle,
+        rkey: t.rkey,
+        title: warnNsfw && nsfw ? `[18+] ${t.title}` : t.title,
+        body: warnNsfw && nsfw ? '18+ content hidden until opened' : t.body,
+        created_at: t.created_at,
+        nsfw,
+      };
+    });
+
+    const postHits = postRows.map(p => {
+      const nsfw = Boolean(p.is_nsfw);
+      return {
+        uri: p.uri,
+        topic_uri: p.topic_uri,
+        board_slug: p.board_slug,
+        author_did: p.author_did,
+        author_handle: p.author_handle,
+        body: warnNsfw && nsfw ? '18+ reply hidden until opened' : p.body,
+        created_at: p.created_at,
+        topic_title: warnNsfw && nsfw ? `[18+] ${p.topic_title}` : p.topic_title,
+        nsfw,
+      };
+    });
 
     return jsonResponse({ query: raw, topics: topicHits, posts: postHits }, 200, request);
   }
@@ -1265,6 +1396,7 @@ export async function handleForumRequest(request, env, ctx) {
     const description = String(body?.description || '').trim().slice(0, 400);
     const sortOrder = Number.isFinite(Number(body?.sortOrder)) ? Math.max(0, Math.floor(Number(body.sortOrder))) : 50;
     const locked = Boolean(body?.locked);
+    const nsfw = Boolean(body?.nsfw);
     if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(slug) || !title) {
       return jsonResponse({ error: 'Valid slug (a-z, 0-9, -) and title required' }, 400, request);
     }
@@ -1290,6 +1422,7 @@ export async function handleForumRequest(request, env, ctx) {
       description,
       sortOrder,
       locked,
+      ...(nsfw ? { nsfw: true } : {}),
       createdAt: nowIso,
       updatedAt: nowIso,
     };
@@ -1303,7 +1436,7 @@ export async function handleForumRequest(request, env, ctx) {
       });
     }
     await projectRecordToDb(env, fSpace, session.did, session.handle, COLLECTIONS.FORUM_BOARD, slug, record);
-    return jsonResponse({ ok: true, slug, parentSlug }, 201, request);
+    return jsonResponse({ ok: true, slug, parentSlug, nsfw }, 201, request);
   }
 
   const boardAdminMatch = pathname.match(/^\/api\/forum\/admin\/boards\/([a-z0-9-]+)$/);
@@ -1341,6 +1474,7 @@ export async function handleForumRequest(request, env, ctx) {
       const description = body?.description !== undefined ? String(body.description).trim().slice(0, 400) : existing.description;
       const sortOrder = body?.sortOrder !== undefined ? Math.max(0, Math.floor(Number(body.sortOrder) || 0)) : existing.sort_order;
       const locked = body?.locked !== undefined ? Boolean(body.locked) : Boolean(existing.locked);
+      const nsfw = body?.nsfw !== undefined ? Boolean(body.nsfw) : Boolean(existing.nsfw);
       if (!title) return jsonResponse({ error: 'Board title cannot be empty' }, 400, request);
       const nowIso = new Date().toISOString();
       const record = {
@@ -1352,6 +1486,7 @@ export async function handleForumRequest(request, env, ctx) {
         description,
         sortOrder,
         locked,
+        ...(nsfw ? { nsfw: true } : {}),
         createdAt: existing.created_at,
         updatedAt: nowIso,
       };
@@ -1365,10 +1500,10 @@ export async function handleForumRequest(request, env, ctx) {
         });
       }
       await env.DB.prepare(
-        `UPDATE forum_boards SET parent_slug = ?, category = ?, title = ?, description = ?, sort_order = ?, locked = ?, updated_at = ?
+        `UPDATE forum_boards SET parent_slug = ?, category = ?, title = ?, description = ?, sort_order = ?, locked = ?, nsfw = ?, updated_at = ?
          WHERE slug = ?`,
-      ).bind(parentSlug, category, title, description, sortOrder, locked ? 1 : 0, nowIso, slug).run();
-      return jsonResponse({ ok: true, slug, parentSlug }, 200, request);
+      ).bind(parentSlug, category, title, description, sortOrder, locked ? 1 : 0, nsfw ? 1 : 0, nowIso, slug).run();
+      return jsonResponse({ ok: true, slug, parentSlug, nsfw }, 200, request);
     }
 
     if (request.method === 'DELETE') {

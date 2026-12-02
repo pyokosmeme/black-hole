@@ -608,6 +608,26 @@
   color: var(--text-muted);
 }
 
+.forum-tag--nsfw {
+  border-color: var(--pink);
+  background: rgba(255, 0, 153, 0.11);
+  color: var(--pink);
+  font-weight: 700;
+}
+
+.forum-subforum-chip--nsfw {
+  border-color: var(--pink);
+  color: var(--pink);
+}
+
+.forum-nsfw-gate {
+  max-width: 720px;
+}
+
+.forum-nsfw-gate-actions {
+  margin-top: 14px;
+}
+
 .forum-topic-link {
   font-family: var(--font-signal-mono);
   font-size: 0.94rem;
@@ -1031,9 +1051,21 @@ body[data-theme="space-light"] .forum-status-banner--error,
 body[data-theme="light"] .forum-status-banner--error,
 body.light-mode .forum-tag--ann,
 body[data-theme="space-light"] .forum-tag--ann,
-body[data-theme="light"] .forum-tag--ann {
+body[data-theme="light"] .forum-tag--ann,
+body.light-mode .forum-tag--nsfw,
+body[data-theme="space-light"] .forum-tag--nsfw,
+body[data-theme="light"] .forum-tag--nsfw,
+body.light-mode .forum-subforum-chip--nsfw,
+body[data-theme="space-light"] .forum-subforum-chip--nsfw,
+body[data-theme="light"] .forum-subforum-chip--nsfw {
   border-color: #b91c1c;
   color: #b91c1c;
+}
+
+body.light-mode .forum-tag--nsfw,
+body[data-theme="space-light"] .forum-tag--nsfw,
+body[data-theme="light"] .forum-tag--nsfw {
+  background: rgba(185, 28, 28, 0.08);
 }
 
 body.light-mode .forum-tag--pin,

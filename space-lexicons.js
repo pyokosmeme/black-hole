@@ -125,6 +125,7 @@ export const SPACE_LEXICONS = [
             description: { type: 'string', maxLength: 400 },
             sortOrder: { type: 'integer', minimum: 0 },
             locked: { type: 'boolean' },
+            nsfw: { type: 'boolean' },
             createdAt: { type: 'string', format: 'datetime' },
             updatedAt: { type: 'string', format: 'datetime' },
           },

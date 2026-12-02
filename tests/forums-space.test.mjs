@@ -546,11 +546,11 @@ test('Subforums persist in D1 and ATProto records, expose hierarchical API views
     assert.equal(parentView.subforums[0].lastTopic.title, 'Opening scene pacing');
 
     const childView = await (await req('/api/forum/boards/writers', 'GET', 'alice')).json();
-    assert.deepEqual(childView.parentBoard, { slug: 'writers-readers', title: 'Writers & Readers Corner' });
+    assert.deepEqual(childView.parentBoard, { slug: 'writers-readers', title: 'Writers & Readers Corner', nsfw: false });
     assert.deepEqual(childView.subforums, []);
 
     const topicView = await (await req(`/api/forum/topics/${encodeURIComponent(ALICE_DID)}/${rkey}`, 'GET', 'alice')).json();
-    assert.deepEqual(topicView.parentBoard, { slug: 'writers-readers', title: 'Writers & Readers Corner' });
+    assert.deepEqual(topicView.parentBoard, { slug: 'writers-readers', title: 'Writers & Readers Corner', nsfw: false });
     assert.equal(topicView.boards.find(b => b.slug === 'writers').parentSlug, 'writers-readers');
 
     // Stale PDS board replay (older updatedAt without parentSlug) must NOT clobber newer D1 parent_slug / sort_order
@@ -592,6 +592,153 @@ test('Subforums persist in D1 and ATProto records, expose hierarchical API views
     });
     const afterFresh = await (await req('/api/forum/index', 'GET', 'alice')).json();
     assert.equal(afterFresh.boards.find(b => b.slug === 'writers').title, 'Writers Updated');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('NSFW board flags and profile nsfwMode (hide / warn / show) enforce filtering across index, boards, threads, posting, and search', async () => {
+  const env = await makeSessionEnv({
+    sessions: {
+      owner: { did: OWNER_DID, handle: 'lastnpcalex.agency', pds: 'https://pds.owner', scope: ownerManageScopes },
+      alice: { did: ALICE_DID, handle: 'alice.example', pds: 'https://pds.alice.example', scope: `atproto ${fScope}` },
+    },
+  });
+
+  const log = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = mockForumPds(log);
+
+  const req = (path, method = 'GET', sessionId = null, body = null) => worker.fetch(new Request(`${FORUM_ORIGIN}${path}`, {
+    method,
+    headers: {
+      ...(sessionId ? { Cookie: `session=${sessionId}` } : {}),
+      ...(method !== 'GET' ? { Origin: FORUM_ORIGIN, 'Content-Type': 'application/json' } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  }), env);
+
+  try {
+    await req('/api/admin/spaces/bootstrap', 'POST', 'owner');
+    await req('/api/forum/admin/members', 'POST', 'owner', { handle: 'alice.example' });
+
+    const mkSfw = await req('/api/forum/admin/boards', 'POST', 'owner', {
+      slug: 'sfw-slop',
+      category: 'SLOP',
+      title: 'SFW Slop',
+      description: 'Safe slop experiments.',
+      sortOrder: 90,
+      nsfw: false,
+    });
+    assert.equal(mkSfw.status, 201);
+    assert.equal((await mkSfw.json()).nsfw, false);
+
+    const mkNsfw = await req('/api/forum/admin/boards', 'POST', 'owner', {
+      slug: 'nsfw-slop',
+      category: 'SLOP',
+      title: 'NSFW Slop',
+      description: '18+ slop experiments.',
+      sortOrder: 100,
+      nsfw: true,
+    });
+    assert.equal(mkNsfw.status, 201);
+    assert.equal((await mkNsfw.json()).nsfw, true);
+
+    // Owner enables nsfwMode='show' first so Owner can seed a test topic inside nsfw-slop, then tests toggle back
+    assert.equal((await req('/api/forum/profile', 'PUT', 'owner', {
+      displayName: 'Owner',
+      prefs: { nsfwMode: 'show' },
+    })).status, 200);
+
+    const sfwTopicRes = await req('/api/forum/topics', 'POST', 'alice', {
+      boardSlug: 'sfw-slop',
+      title: 'Synthwave Cat Slop',
+      body: 'Safe slopfinder keyword match.',
+    });
+    assert.equal(sfwTopicRes.status, 201);
+
+    const nsfwTopicRes = await req('/api/forum/topics', 'POST', 'owner', {
+      boardSlug: 'nsfw-slop',
+      title: 'Late Night Mature Slop',
+      body: 'Adult slopfinder keyword match.',
+    });
+    assert.equal(nsfwTopicRes.status, 201);
+    const nsfwTopic = await nsfwTopicRes.json();
+
+    assert.equal((await req('/api/forum/posts', 'POST', 'owner', {
+      topicUri: nsfwTopic.uri,
+      body: 'Reply with slopfinder keyword in NSFW thread.',
+    })).status, 201);
+
+    // 1. Alice has default nsfwMode='hide': nsfw-slop is excluded everywhere, and ?includeNsfw=1 is ignored for non-admins
+    const aliceIdx = await (await req('/api/forum/index?includeNsfw=1', 'GET', 'alice')).json();
+    assert.ok(aliceIdx.boards.some(b => b.slug === 'sfw-slop'));
+    assert.equal(aliceIdx.boards.some(b => b.slug === 'nsfw-slop'), false);
+    assert.equal(aliceIdx.stats.topics, 1);
+
+    // Admin with ?includeNsfw=1 still sees all boards for management even if their own pref is 'hide'
+    await req('/api/forum/profile', 'PUT', 'owner', { displayName: 'Owner', prefs: { nsfwMode: 'hide' } });
+    const adminManageIdx = await (await req('/api/forum/index?includeNsfw=1', 'GET', 'owner')).json();
+    assert.equal(adminManageIdx.boards.some(b => b.slug === 'nsfw-slop'), true);
+
+    const aliceBoardDeny = await req('/api/forum/boards/nsfw-slop', 'GET', 'alice');
+    assert.equal(aliceBoardDeny.status, 403);
+    assert.equal((await aliceBoardDeny.json()).nsfwFiltered, true);
+
+    const aliceTopicDeny = await req(`/api/forum/topics/${encodeURIComponent(OWNER_DID)}/${nsfwTopic.rkey}`, 'GET', 'alice');
+    assert.equal(aliceTopicDeny.status, 403);
+    assert.equal((await aliceTopicDeny.json()).nsfwFiltered, true);
+
+    const alicePostDeny = await req('/api/forum/topics', 'POST', 'alice', {
+      boardSlug: 'nsfw-slop',
+      title: 'Blocked post',
+      body: 'Should fail under hide mode.',
+    });
+    assert.equal(alicePostDeny.status, 403);
+    assert.equal((await alicePostDeny.json()).nsfwFiltered, true);
+
+    const hideSearch = await (await req('/api/forum/search?q=slopfinder', 'GET', 'alice')).json();
+    assert.equal(hideSearch.topics.length, 1);
+    assert.equal(hideSearch.topics[0].board_slug, 'sfw-slop');
+    assert.equal(hideSearch.posts.length, 0);
+
+    // 2. Alice switches to nsfwMode='warn': board appears flagged, lastTopic & search snippets are redacted, board returns 200
+    assert.equal((await req('/api/forum/profile', 'PUT', 'alice', {
+      displayName: 'Alice',
+      prefs: { nsfwMode: 'warn' },
+    })).status, 200);
+    const warnIdx = await (await req('/api/forum/index', 'GET', 'alice')).json();
+    const warnNsfwBoard = warnIdx.boards.find(b => b.slug === 'nsfw-slop');
+    assert.ok(warnNsfwBoard);
+    assert.equal(warnNsfwBoard.nsfw, true);
+    assert.equal(warnNsfwBoard.lastTopic.redacted, true);
+    assert.equal(warnNsfwBoard.lastTopic.title, '18+ / NSFW topic (open board to view)');
+    assert.equal((await req('/api/forum/boards/nsfw-slop', 'GET', 'alice')).status, 200);
+
+    const warnSearch = await (await req('/api/forum/search?q=slopfinder', 'GET', 'alice')).json();
+    const warnHit = warnSearch.topics.find(t => t.board_slug === 'nsfw-slop');
+    assert.equal(warnHit.nsfw, true);
+    assert.match(warnHit.title, /^\[18\+\]/);
+    assert.equal(warnSearch.posts[0].body, '18+ reply hidden until opened');
+
+    // 3. Alice switches to nsfwMode='show': full unmasked title and search results are visible
+    assert.equal((await req('/api/forum/profile', 'PUT', 'alice', {
+      displayName: 'Alice',
+      prefs: { nsfwMode: 'show' },
+    })).status, 200);
+    const showIdx = await (await req('/api/forum/index', 'GET', 'alice')).json();
+    const showNsfwBoard = showIdx.boards.find(b => b.slug === 'nsfw-slop');
+    assert.equal(showNsfwBoard.lastTopic.title, 'Late Night Mature Slop');
+    assert.equal(Boolean(showNsfwBoard.lastTopic.redacted), false);
+
+    const showSearch = await (await req('/api/forum/search?q=slopfinder', 'GET', 'alice')).json();
+    assert.equal(showSearch.topics.find(t => t.board_slug === 'nsfw-slop').title, 'Late Night Mature Slop');
+    assert.match(showSearch.posts[0].body, /Reply with slopfinder keyword/);
+
+    // 4. Admin can toggle NSFW flag via PUT /api/forum/admin/boards/:slug
+    const flipRes = await req('/api/forum/admin/boards/sfw-slop', 'PUT', 'owner', { nsfw: true });
+    assert.equal(flipRes.status, 200);
+    assert.equal((await flipRes.json()).nsfw, true);
   } finally {
     globalThis.fetch = origFetch;
   }

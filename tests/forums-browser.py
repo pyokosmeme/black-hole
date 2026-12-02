@@ -121,9 +121,42 @@ def make_forum_state(role='owner'):
                 'description': 'Book discussions, recommendations, and current reads.',
                 'sortOrder': 20,
                 'locked': False,
+                'nsfw': False,
                 'topicCount': 0,
                 'postCount': 0,
                 'lastTopic': None,
+            },
+            {
+                'slug': 'sfw-slop',
+                'parentSlug': None,
+                'category': 'SLOP',
+                'title': 'SFW Slop',
+                'description': 'All kinds of SFW slop — AI art, text, music, video, memes, and weird experiments.',
+                'sortOrder': 90,
+                'locked': False,
+                'nsfw': False,
+                'topicCount': 0,
+                'postCount': 0,
+                'lastTopic': None,
+            },
+            {
+                'slug': 'nsfw-slop',
+                'parentSlug': None,
+                'category': 'SLOP',
+                'title': 'NSFW Slop',
+                'description': '18+ slop of all kinds — mature AI generations, writing, images, and unfiltered experiments.',
+                'sortOrder': 100,
+                'locked': False,
+                'nsfw': True,
+                'topicCount': 1,
+                'postCount': 1,
+                'lastTopic': {
+                    'uri': f'{FORUM_SPACE}/{OWNER_DID}/agency.lastnpcalex.forum.topic/3mtop_nsfw1',
+                    'title': 'Late Night Mature Generation Thread',
+                    'lastPostAt': '2026-12-02T00:55:00.000Z',
+                    'authorDid': OWNER_DID,
+                    'authorHandle': 'lastnpcalex.agency',
+                },
             },
         ],
         'extra_topics': {
@@ -154,6 +187,35 @@ def make_forum_state(role='owner'):
                     'postCount': 15,
                     'joinedAt': '2026-09-01T00:00:00.000Z',
                     'role': 'member',
+                },
+            },
+            '3mtop_nsfw1': {
+                'uri': f'{FORUM_SPACE}/{OWNER_DID}/agency.lastnpcalex.forum.topic/3mtop_nsfw1',
+                'boardSlug': 'nsfw-slop',
+                'authorDid': OWNER_DID,
+                'authorHandle': 'lastnpcalex.agency',
+                'rkey': '3mtop_nsfw1',
+                'title': 'Late Night Mature Generation Thread',
+                'body': 'Testing 18+ gated thread display.',
+                'pinned': False,
+                'announcement': False,
+                'locked': False,
+                'hidden': False,
+                'replyCount': 0,
+                'createdAt': '2026-12-02T00:55:00.000Z',
+                'updatedAt': None,
+                'lastPostAt': '2026-12-02T00:55:00.000Z',
+                'lastPostAuthorDid': OWNER_DID,
+                'lastPostAuthorHandle': 'lastnpcalex.agency',
+                'authorProfile': {
+                    'displayName': 'Author NPC Alex',
+                    'pronouns': 'he/they',
+                    'title': 'Space Authority',
+                    'signature': '[b]TRANSMIT // END[/b]',
+                    'location': 'Event Horizon',
+                    'postCount': 42,
+                    'joinedAt': '2026-06-01T00:00:00.000Z',
+                    'role': 'owner',
                 },
             },
         },
@@ -233,6 +295,7 @@ def make_forum_state(role='owner'):
                 'density': 'comfortable',
                 'showSignatures': True,
                 'showAvatars': True,
+                'nsfwMode': 'hide',
             },
         },
         'avatarBytes': None,
@@ -315,8 +378,21 @@ def make_router(state):
             return
 
         if path == '/api/forum/index':
+            nsfw_mode = state['profile']['prefs'].get('nsfwMode', 'hide')
+            include_all = state['role'] in ('owner', 'admin') and parse_qs(url.query).get('includeNsfw') == ['1']
+            hide_nsfw = (not include_all) and nsfw_mode == 'hide'
+            boards_out = []
+            for b in state['boards']:
+                is_nsfw = bool(b.get('nsfw'))
+                if hide_nsfw and is_nsfw:
+                    continue
+                if (not include_all) and nsfw_mode == 'warn' and is_nsfw and b.get('lastTopic'):
+                    b_copy = {**b, 'lastTopic': {**b['lastTopic'], 'title': '18+ / NSFW topic (open board to view)', 'redacted': True}}
+                    boards_out.append(b_copy)
+                else:
+                    boards_out.append(b)
             route.fulfill(json={
-                'boards': state['boards'],
+                'boards': boards_out,
                 'stats': {'topics': 2, 'posts': 5, 'members': len(state['members'])},
                 'recentMembers': state['members'],
             })
@@ -325,13 +401,21 @@ def make_router(state):
         if path.startswith('/api/forum/boards/'):
             slug = path.rsplit('/', 1)[-1]
             board = next((b for b in state['boards'] if b['slug'] == slug), state['boards'][0])
+            nsfw_mode = state['profile']['prefs'].get('nsfwMode', 'hide')
+            if board.get('nsfw') and nsfw_mode == 'hide':
+                route.fulfill(status=403, json={
+                    'error': 'NSFW content is hidden by your profile settings.',
+                    'nsfwFiltered': True,
+                    'boardTitle': board['title'],
+                })
+                return
             parent_slug = board.get('parentSlug')
             parent_board = (
-                next(({'slug': b['slug'], 'title': b['title']} for b in state['boards'] if b['slug'] == parent_slug), None)
+                next(({'slug': b['slug'], 'title': b['title'], 'nsfw': bool(b.get('nsfw'))} for b in state['boards'] if b['slug'] == parent_slug), None)
                 if parent_slug
                 else None
             )
-            subforums = [b for b in state['boards'] if b.get('parentSlug') == slug]
+            subforums = [b for b in state['boards'] if b.get('parentSlug') == slug and not (b.get('nsfw') and nsfw_mode == 'hide')]
             if slug == 'general':
                 topics = [state['topic'], *[t for t in state['extra_topics'].values() if t['boardSlug'] == 'general']]
             else:
@@ -576,20 +660,24 @@ def settle(page, ms=300):
     page.wait_for_timeout(ms)
 
 
-def attach_error_listeners(page, errors):
+def attach_error_listeners(page, errors, state=None):
+    def on_console(msg):
+        if msg.type != 'error' or 'WebGL unavailable' in msg.text:
+            return
+        if state and state.get('expect_nsfw_403') and '403' in msg.text:
+            return
+        errors.append(f'console.{msg.type}: {msg.text}')
+
+    def on_response(res):
+        if res.status < 400 or urlparse(res.url).hostname != 'site.test':
+            return
+        if state and state.get('expect_nsfw_403') and res.status == 403 and '/api/forum/boards/nsfw-slop' in res.url:
+            return
+        errors.append(f'http {res.status}: {res.url}')
+
     page.on('pageerror', lambda err: errors.append(f'pageerror: {err}'))
-    page.on(
-        'console',
-        lambda msg: errors.append(f'console.{msg.type}: {msg.text}')
-        if msg.type == 'error' and 'WebGL unavailable' not in msg.text
-        else None,
-    )
-    page.on(
-        'response',
-        lambda res: errors.append(f'http {res.status}: {res.url}')
-        if res.status >= 400 and urlparse(res.url).hostname == 'site.test'
-        else None,
-    )
+    page.on('console', on_console)
+    page.on('response', on_response)
 
 
 def run():
@@ -656,7 +744,7 @@ def run():
         ctx.route('**/*', make_router(owner_state))
         page = ctx.new_page()
         errors = []
-        attach_error_listeners(page, errors)
+        attach_error_listeners(page, errors, owner_state)
         page.add_init_script("if(!localStorage.getItem('acidburn-mode'))localStorage.setItem('acidburn-mode','dark')")
         page.goto('https://site.test/forums')
         page.wait_for_selector('#forum-shell:not([hidden]) .forum-board-row')
@@ -719,7 +807,17 @@ def run():
         settle(page, 250)
         page.screenshot(path=str(SHOTS / 'forums-index-dark-1366.png'))
 
-        # Verify subforum chips & rolled-up counters on Board Index, then navigate Parent -> Subforum -> Parent breadcrumb
+        # Verify subforum chips & rolled-up counters on Board Index, and default NSFW filtering (hide mode)
+        assert page.locator('.forum-board-row', has_text='SFW Slop').is_visible()
+        assert page.locator('.forum-board-row', has_text='NSFW Slop').count() == 0, 'NSFW board must be hidden by default'
+        owner_state['expect_nsfw_403'] = True
+        page.goto('https://site.test/forums/board/nsfw-slop')
+        page.wait_for_selector('.forum-nsfw-gate')
+        owner_state['expect_nsfw_403'] = False
+        assert '18+ CONTENT HIDDEN' in page.locator('#nsfw-gate-h').inner_text()
+        page.locator('.forum-nsfw-gate button', has_text='Back to Board Index').click()
+        page.wait_for_selector('.forum-board-row')
+
         wr_row = page.locator('.forum-board-row', has_text='Writers & Readers Corner')
         assert wr_row.locator('.forum-subforum-chip', has_text='Writers').is_visible()
         assert wr_row.locator('.forum-subforum-chip', has_text='Readers').is_visible()
@@ -809,6 +907,7 @@ def run():
         page.wait_for_selector('#forum-settings-preview .forum-postbit')
         page.locator('input[name="pronouns"]').fill('fae/faer')
         assert page.locator('#forum-settings-preview .forum-pronouns-flair').inner_text() == 'fae/faer'
+        page.locator('select[aria-label="NSFW Content Filter"]').select_option('warn')
         page.screenshot(path=str(SHOTS / 'forums-settings-1366.png'))
 
         # Switch to Classic phpBB skin + Clean Sans + Solid background -> verify preview & live page update cleanly
@@ -843,16 +942,34 @@ def run():
         page.screenshot(path=str(SHOTS / 'forums-settings-390.png'))
         page.set_viewport_size({'width': 1366, 'height': 768})
 
-        # Reset back to Acid Burn defaults and save before Mod/BH mode checks
+        # Reset back to Acid Burn defaults and save (keeping nsfwMode='warn' from settings save, verify warn gate on NSFW Slop, then restore hide)
         page.locator('.forum-save-bar button', has_text='Reset to Acid Burn').click()
         page.locator('.forum-save-bar button', has_text='Save Settings').click()
         page.wait_for_function('document.body.getAttribute("data-forum-theme") === "acidburn"')
+        page.locator('.forum-tab-btn[data-nav="index"]').click()
+        nsfw_row = page.locator('.forum-board-row', has_text='NSFW Slop')
+        nsfw_row.wait_for(state='visible')
+        assert nsfw_row.locator('.forum-tag--nsfw').is_visible()
+        assert '18+ / NSFW topic' in nsfw_row.inner_text()
+        nsfw_row.locator('.forum-board-title').click()
+        page.wait_for_selector('.forum-nsfw-gate')
+        assert '18+ / NSFW CONTENT WARNING' in page.locator('#nsfw-gate-h').inner_text()
+        page.screenshot(path=str(SHOTS / 'forums-nsfw-warn-1366.png'))
+        page.locator('.forum-nsfw-gate button', has_text='Continue (18+)').click()
+        page.wait_for_selector('#board-title-h')
+        assert 'NSFW SLOP' in page.locator('#board-title-h').inner_text()
+        page.locator('.forum-tab-btn[data-nav="profile"]').click()
+        page.wait_for_selector('select[aria-label="NSFW Content Filter"]')
+        page.locator('select[aria-label="NSFW Content Filter"]').select_option('hide')
+        page.locator('.forum-save-bar button', has_text='Save Settings').click()
+        page.wait_for_function("document.querySelector('#forum-status').textContent.includes('saved')")
 
         page.locator('.forum-tab-btn[data-nav="mod"]').click()
         page.wait_for_selector('.forum-admin-tabs')
         page.wait_for_selector('.forum-data-table button:has-text("Open")')
         assert page.locator('select[aria-label="Parent Board"] option', has_text='Writers & Readers Corner').count() == 1
         assert page.locator('.forum-admin-parent-tag', has_text='writers-readers').count() == 2
+        assert page.locator('.forum-data-table button', has_text='Mark SFW').count() >= 1
         assert page.locator('.forum-admin-tabs button', has_text='Admins (Owner Only)').is_visible()
         page.locator('.forum-admin-tabs button', has_text='Admins (Owner Only)').click()
         page.wait_for_selector('button:has-text("Grant Admin Role")')

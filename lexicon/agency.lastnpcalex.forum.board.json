@@ -37,6 +37,9 @@
           "locked": {
             "type": "boolean"
           },
+          "nsfw": {
+            "type": "boolean"
+          },
           "createdAt": {
             "type": "string",
             "format": "datetime"

@@ -140,6 +140,7 @@ export const DEFAULT_FORUM_PREFS = Object.freeze({
   density: 'comfortable',
   showSignatures: true,
   showAvatars: true,
+  nsfwMode: 'hide',
 });
 
 const FORUM_THEMES = new Set(['acidburn', 'classic-phpbb', 'clean-dark', 'warm-paper', 'forest-dusk', 'solar-light']);
@@ -147,6 +148,7 @@ const FORUM_BACKGROUNDS = new Set(['default', 'solid', 'subtle-grid', 'dots', 'c
 const FORUM_FONTS = new Set(['default', 'sans', 'classic', 'serif', 'mono']);
 const FORUM_FRAMES = new Set(['default', 'clean', 'rounded']);
 const FORUM_DENSITIES = new Set(['compact', 'comfortable', 'spacious']);
+const FORUM_NSFW_MODES = new Set(['hide', 'warn', 'show']);
 const ALLOWED_AVATAR_MIMES = new Set(['image/webp', 'image/jpeg', 'image/png', 'image/gif']);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
@@ -166,6 +168,7 @@ export function sanitizeForumPrefs(raw) {
     density: FORUM_DENSITIES.has(obj.density) ? obj.density : DEFAULT_FORUM_PREFS.density,
     showSignatures: obj.showSignatures !== false,
     showAvatars: obj.showAvatars !== false,
+    nsfwMode: FORUM_NSFW_MODES.has(obj.nsfwMode) ? obj.nsfwMode : DEFAULT_FORUM_PREFS.nsfwMode,
   };
 }
 
@@ -901,8 +904,8 @@ export async function projectRecordToDb(env, spaceUri, authorDid, authorHandle, 
     const rawParent = typeof value.parentSlug === 'string' ? value.parentSlug.trim().toLowerCase() : '';
     const parentSlug = (/^[a-z0-9][a-z0-9-]{0,62}$/.test(rawParent) && rawParent !== slug) ? rawParent : null;
     await env.DB.prepare(
-      `INSERT INTO forum_boards (slug, parent_slug, space_uri, record_uri, author_did, category, title, description, sort_order, locked, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO forum_boards (slug, parent_slug, space_uri, record_uri, author_did, category, title, description, sort_order, locked, nsfw, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(slug) DO UPDATE SET
          parent_slug = excluded.parent_slug,
          record_uri = excluded.record_uri,
@@ -911,6 +914,7 @@ export async function projectRecordToDb(env, spaceUri, authorDid, authorHandle, 
          description = excluded.description,
          sort_order = excluded.sort_order,
          locked = excluded.locked,
+         nsfw = excluded.nsfw,
          updated_at = excluded.updated_at
        WHERE excluded.updated_at >= forum_boards.updated_at`,
     ).bind(
@@ -924,6 +928,7 @@ export async function projectRecordToDb(env, spaceUri, authorDid, authorHandle, 
       String(value.description || '').slice(0, 400),
       Number.isFinite(Number(value.sortOrder)) ? Number(value.sortOrder) : 0,
       value.locked ? 1 : 0,
+      value.nsfw ? 1 : 0,
       value.createdAt || nowIso,
       value.updatedAt || nowIso,
     ).run();
