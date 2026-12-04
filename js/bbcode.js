@@ -29,7 +29,9 @@ export function sanitizeHttpUrl(raw) {
 }
 
 export function sanitizeForumMediaPath(raw) {
-  const decoded = String(raw || '').replace(/&amp;/g, '&').trim();
+  let decoded = String(raw || '').replace(/&amp;/g, '&').trim();
+  const originMatch = decoded.match(/^https:\/\/(?:forums\.)?lastnpcalex\.agency(\/api\/forum\/media\/[a-z0-9]{8,40})$/i);
+  if (originMatch) decoded = originMatch[1];
   const m = decoded.match(/^(\/api\/forum\/media\/[a-z0-9]{8,40})$/i);
   return m ? escapeHtml(m[1]) : null;
 }

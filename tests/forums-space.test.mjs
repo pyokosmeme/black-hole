@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import worker from '../_worker.js';
+import { FORUM_UI_VERSION } from '../worker-forums.js';
 import { renderForumMarkup } from '../js/bbcode.js';
 import { FORUM_SPACE_TYPE, COMMENTS_SPACE_TYPE, COLLECTIONS, forumSpaceUri, projectRecordToDb } from '../space-protocol.js';
 import { makeSessionEnv } from './helpers/memory-d1.mjs';
@@ -1300,4 +1304,71 @@ test('Owner forum login includes manage scopes after lexicons are published and 
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+test('Forum HTML headers avoid duplicate public caching, advertise FORUM_UI_VERSION, and render meme/origin media tags cleanly', async () => {
+  const rootDir = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const forumsHtml = readFileSync(join(rootDir, 'forums.html'), 'utf8');
+  const forumsJs = readFileSync(join(rootDir, 'js', 'forums.js'), 'utf8');
+
+  assert.match(forumsHtml, new RegExp(`/css/forums\\.css\\?v=${FORUM_UI_VERSION}`));
+  assert.match(forumsHtml, new RegExp(`/js/forums\\.js\\?v=${FORUM_UI_VERSION}`));
+  assert.match(forumsJs, new RegExp(`const FORUM_UI_VERSION = '${FORUM_UI_VERSION}'`));
+  assert.match(forumsJs, new RegExp(`'\\./bbcode\\.js\\?v=${FORUM_UI_VERSION}'`));
+  assert.match(forumsJs, new RegExp(`'\\./bsky-typeahead\\.js\\?v=${FORUM_UI_VERSION}'`));
+
+  const assetHtml = new Response(forumsHtml, {
+    status: 200,
+    headers: {
+      'content-type': 'text/html',
+      'cache-control': 'public, max-age=0, must-revalidate',
+      etag: '"edge-stale-etag"',
+    },
+  });
+  const env = await makeSessionEnv({
+    sessions: {
+      alice: { did: ALICE_DID, handle: 'alice.example', pds: 'https://pds.alice.example', scope: `atproto ${fScope}` },
+    },
+    assets: {
+      '/forums.html': assetHtml,
+    },
+  });
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO space_members (space_uri, did, handle, can_read, can_write, role, granted_by, pds_sync_pending, updated_at)
+     VALUES (?, ?, 'alice.example', 1, 1, 'member', ?, 0, '2026-12-02T18:00:00.000Z')`,
+  ).bind(forumSpaceUri(), ALICE_DID, OWNER_DID).run();
+
+  const htmlGet = await worker.fetch(new Request(`${FORUM_ORIGIN}/topic/${encodeURIComponent(OWNER_DID)}/3n3pxg2fel32j`, { method: 'GET' }), env);
+  assert.equal(htmlGet.status, 200);
+  assert.equal(htmlGet.headers.get('content-type'), 'text/html; charset=utf-8');
+  assert.equal(htmlGet.headers.get('cache-control'), 'no-cache, no-store, must-revalidate');
+  assert.equal(htmlGet.headers.get('etag'), null);
+  assert.match(await htmlGet.text(), /forums\.js\?v=/);
+
+  const htmlHead = await worker.fetch(new Request(`${FORUM_ORIGIN}/`, { method: 'HEAD' }), env);
+  assert.equal(htmlHead.status, 200);
+  assert.equal(htmlHead.headers.get('content-type'), 'text/html; charset=utf-8');
+  assert.equal(htmlHead.headers.get('cache-control'), 'no-cache, no-store, must-revalidate');
+  assert.equal(await htmlHead.text(), '');
+
+  const anonMeRes = await worker.fetch(new Request(`${FORUM_ORIGIN}/api/forum/me`), env);
+  assert.equal(anonMeRes.status, 200);
+  assert.equal(anonMeRes.headers.get('x-forum-ui-version'), FORUM_UI_VERSION);
+  assert.equal((await anonMeRes.json()).uiVersion, FORUM_UI_VERSION);
+
+  const authMeRes = await worker.fetch(new Request(`${FORUM_ORIGIN}/api/forum/me`, {
+    headers: { Cookie: 'session=alice' },
+  }), env);
+  assert.equal(authMeRes.status, 200);
+  assert.equal(authMeRes.headers.get('x-forum-ui-version'), FORUM_UI_VERSION);
+  assert.equal((await authMeRes.json()).uiVersion, FORUM_UI_VERSION);
+
+  // Render exact reported thread meme tags + same-origin absolute URLs, while rejecting third-party URLs
+  const renderedTopic = renderForumMarkup(
+    "post 'em if you got em\n[img=1796139368434.jpg]/api/forum/media/e7a2a1f038417512278b[/img]\n[img=-r4cmfg.jpg]https://forums.lastnpcalex.agency/api/forum/media/c437f0160b3b90dfcc18[/img]\n[img=evil.jpg]https://evil.example/track.png[/img]",
+  );
+  assert.match(renderedTopic, /<img class="forum-media-img" src="\/api\/forum\/media\/e7a2a1f038417512278b" alt="1796139368434\.jpg" loading="lazy">/);
+  assert.match(renderedTopic, /<img class="forum-media-img" src="\/api\/forum\/media\/c437f0160b3b90dfcc18" alt="-r4cmfg\.jpg" loading="lazy">/);
+  assert.doesNotMatch(renderedTopic, /evil\.example\/track\.png"[^>]*>/);
+  assert.match(renderedTopic, /\[img=evil\.jpg\]https:\/\/evil\.example\/track\.png\[\/img\]/);
 });

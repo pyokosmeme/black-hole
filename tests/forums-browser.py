@@ -441,6 +441,10 @@ def make_router(state):
         # Forum API mocks
         if path == '/api/forum/me':
             role = state['role']
+            me_headers = {}
+            ver = state.get('force_ui_version')
+            if ver:
+                me_headers['X-Forum-Ui-Version'] = ver
             route.fulfill(json={
                 'authenticated': role != 'anon',
                 'did': None if role == 'anon' else state['did'],
@@ -461,7 +465,8 @@ def make_router(state):
                 'botLabel': state['profile'].get('botLabel', '') if state['profile'].get('isBot') else '',
                 'avatarUrl': state['profile']['avatarUrl'],
                 'prefs': state['profile']['prefs'],
-            })
+                **({'uiVersion': ver} if ver else {}),
+            }, headers=me_headers)
             return
 
         if path == '/api/forum/index':
@@ -654,6 +659,10 @@ def make_router(state):
             posts = [] if rkey in state['extra_topics'] else state['posts']
             watching = topic['uri'] in state['watched_uris']
             unread_cnt = sum(1 for n in state['notifications'] if not n['readAt'])
+            topic_headers = {}
+            ver = state.pop('next_topic_ui_version', None) or state.get('force_ui_version')
+            if ver:
+                topic_headers['X-Forum-Ui-Version'] = ver
             route.fulfill(json={
                 'board': board,
                 'parentBoard': parent_board,
@@ -665,7 +674,7 @@ def make_router(state):
                 'page': 1,
                 'totalPages': 1,
                 'totalPosts': len(posts),
-            })
+            }, headers=topic_headers)
             return
 
         if path == '/api/forum/posts' and method == 'POST':
@@ -949,12 +958,16 @@ def attach_error_listeners(page, errors, state=None):
             return
         if state and state.get('expect_bsky_400') and '400' in msg.text:
             return
+        if state and state.get('expect_media_404') and '404' in msg.text:
+            return
         errors.append(f'console.{msg.type}: {msg.text}')
 
     def on_response(res):
         if res.status < 400 or urlparse(res.url).hostname != 'site.test':
             return
         if state and state.get('expect_nsfw_403') and res.status == 403 and '/api/forum/boards/nsfw-slop' in res.url:
+            return
+        if state and state.get('expect_media_404') and res.status == 404 and '/api/forum/media/deadbeef1234' in res.url:
             return
         errors.append(f'http {res.status}: {res.url}')
 
@@ -1262,6 +1275,7 @@ def run():
         page.wait_for_function('document.querySelectorAll(".forum-postbit").length === 3')
         assert page.locator('.forum-postbit .forum-media-video').count() == 1
         assert page.locator('.forum-postbit .forum-media-img').count() == 1
+        assert page.locator('.forum-postbit .forum-media-img').evaluate('el => el.complete && el.naturalWidth > 0'), 'uploaded forum image failed to paint'
         assert page.locator('.forum-postbit .forum-media-video').get_attribute('aria-label') == 'Walkthrough of Acid Burn settings'
         assert page.locator('.forum-postbit .forum-media-img').get_attribute('alt') == 'Neon grid test image'
         vid_alt_det = page.locator('.forum-postbit .forum-media-card--video details.forum-media-alt')
@@ -1544,6 +1558,66 @@ def run():
         assert page_nowgl.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1')
         assert not errors_nowgl, f'errors in WebGL fallback pass: {errors_nowgl}'
         ctx_nowgl.close()
+
+        # 4b. Stale open SPA tab auto-recovery, draft preservation & broken-image fallback
+        stale_state = make_forum_state('member')
+        stale_state['expect_media_404'] = True
+        stale_state['next_topic_ui_version'] = '20991231z'
+        stale_state['topic']['body'] = "post 'em if you got em\n[img=1796139368434.jpg]/api/forum/media/e7a2a1f038417512278b[/img]\n[img=broken.jpg]/api/forum/media/deadbeef1234[/img]"
+        stale_state['media'].append({
+            'id': 'e7a2a1f038417512278b',
+            'kind': 'image',
+            'mime': 'image/png',
+            'filename': '1796139368434.jpg',
+            'sizeBytes': len(TINY_PNG),
+            'altText': '',
+            'url': '/api/forum/media/e7a2a1f038417512278b',
+            'bbcode': '[img=1796139368434.jpg]/api/forum/media/e7a2a1f038417512278b[/img]',
+            'createdAt': '2026-12-02T23:53:00.000Z',
+            '_bytes': TINY_PNG,
+        })
+        ctx_stale = browser.new_context(viewport={'width': 1366, 'height': 768}, ignore_https_errors=True)
+        ctx_stale.route('**/*', make_router(stale_state))
+        page_stale = ctx_stale.new_page()
+        errors_stale = []
+        attach_error_listeners(page_stale, errors_stale, stale_state)
+        page_stale.goto('https://site.test/forums')
+        page_stale.wait_for_selector('#forum-shell:not([hidden]) .forum-board-row')
+        # Simulate open SPA tab navigating into topic after a server deploy changed X-Forum-Ui-Version
+        page_stale.locator('.forum-board-row', has_text='Void Terminal').locator('.forum-board-desc').click()
+        page_stale.wait_for_selector('.forum-topic-row')
+        page_stale.locator('.forum-topic-row').first.click()
+        # SPA pushes destination URL and reloads cleanly onto updated bundle; valid image loads and broken image renders retry UI
+        page_stale.wait_for_selector('.forum-postbit .forum-media-img[src="/api/forum/media/e7a2a1f038417512278b"]')
+        page_stale.wait_for_function("(() => { const img = document.querySelector('.forum-media-img[src=\"/api/forum/media/e7a2a1f038417512278b\"]'); return Boolean(img && img.complete && img.naturalWidth > 0); })()")
+        assert 'next_topic_ui_version' not in stale_state, 'topic version mismatch header must trigger reload once'
+        page_stale.locator('.forum-media-card--error .forum-media-error-note').wait_for(state='visible')
+        assert 'Image could not be loaded' in page_stale.locator('.forum-media-card--error .forum-media-error-note').inner_text()
+        # Now heal backend object and click Retry -> image loads without page reload
+        stale_state['expect_media_404'] = False
+        stale_state['media'].append({
+            'id': 'deadbeef1234',
+            'kind': 'image',
+            'mime': 'image/png',
+            'filename': 'broken.jpg',
+            'sizeBytes': len(TINY_PNG),
+            'altText': '',
+            'url': '/api/forum/media/deadbeef1234',
+            'bbcode': '[img=broken.jpg]/api/forum/media/deadbeef1234[/img]',
+            'createdAt': '2026-12-02T23:53:05.000Z',
+            '_bytes': TINY_PNG,
+        })
+        page_stale.locator('.forum-media-card--error button', has_text='Retry').click()
+        page_stale.wait_for_function("document.querySelectorAll('.forum-media-card--error').length === 0")
+        page_stale.wait_for_function("(() => { const imgs = [...document.querySelectorAll('.forum-media-img')]; return imgs.length === 2 && imgs.every(i => i.complete && i.naturalWidth > 0); })()")
+        # Unsaved draft protects composer from losing text when focus detects a newer server UI version
+        page_stale.locator('.forum-composer-vessel textarea').fill('Draft reply waiting before reload')
+        stale_state['force_ui_version'] = '20991231y'
+        page_stale.evaluate("window.dispatchEvent(new Event('focus'))")
+        page_stale.locator('#forum-status button', has_text='Reload Now').wait_for(state='visible')
+        assert page_stale.locator('.forum-composer-vessel textarea').input_value() == 'Draft reply waiting before reload'
+        assert not errors_stale, f'errors in stale-SPA & media fallback pass: {errors_stale}'
+        ctx_stale.close()
 
         # 5. Transmission Comments Space widget browser check
         cmt_state = make_forum_state('owner')

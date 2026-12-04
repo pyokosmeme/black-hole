@@ -60,6 +60,8 @@ import {
 } from './space-protocol.js';
 import { hasSpaceScope } from './worker-comments.js';
 
+export const FORUM_UI_VERSION = '20261204a';
+
 const PAGE_SIZE = 20;
 const LEXICONS_META_URI = 'meta:lexicons';
 const MEDIA_HARD_CAP_BYTES = 9_000_000_000;
@@ -668,7 +670,13 @@ export async function handleForumRequest(request, env, ctx) {
     return null;
   }
 
-  const { getSession, authedDpopFetch, sameOriginMutation, jsonResponse } = ctx;
+  const { getSession, authedDpopFetch, sameOriginMutation, jsonResponse: rawJsonResponse } = ctx;
+  const jsonResponse = (data, status, req = request) => {
+    const res = rawJsonResponse(data, status, req);
+    const headers = new Headers(res.headers);
+    headers.set('X-Forum-Ui-Version', FORUM_UI_VERSION);
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+  };
   if (!env.DB) {
     return jsonResponse({ error: 'Spaces D1 database binding (DB) is not configured.' }, 503, request);
   }
@@ -895,6 +903,7 @@ export async function handleForumRequest(request, env, ctx) {
         lexiconsPublished,
         hasSpaceScope: false,
         hasManageScope: false,
+        uiVersion: FORUM_UI_VERSION,
       }, 200, request);
     }
     const gate = await resolveForumGate(request, env, ctx);
@@ -914,6 +923,7 @@ export async function handleForumRequest(request, env, ctx) {
         lexiconsPublished,
         hasSpaceScope: hasScope,
         hasManageScope: hasManage,
+        uiVersion: FORUM_UI_VERSION,
       }, 200, request);
     }
     let pdsSyncPendingCount = 0;
@@ -948,6 +958,7 @@ export async function handleForumRequest(request, env, ctx) {
       botLabel: viewerProf?.is_bot ? (viewerProf?.bot_label || '') : '',
       avatarUrl: buildAvatarUrl(session.did, viewerProf?.avatar_mime, viewerProf?.updated_at),
       prefs: viewerPrefs,
+      uiVersion: FORUM_UI_VERSION,
     }, 200, request);
   }
 

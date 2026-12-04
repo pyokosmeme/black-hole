@@ -3,8 +3,11 @@
  */
 
 import * as Auth from './bsky-auth.js';
-import { escapeHtml, renderForumMarkup } from './bbcode.js?v=20261202h';
-import { attachHandleTypeahead } from './bsky-typeahead.js?v=20261202f';
+import { escapeHtml, renderForumMarkup } from './bbcode.js?v=20261204a';
+import { attachHandleTypeahead } from './bsky-typeahead.js?v=20261204a';
+
+const FORUM_UI_VERSION = '20261204a';
+const UI_RELOAD_STORAGE_KEY = 'forum_ui_reloaded_v1';
 
 const BASE = window.location.hostname.toLowerCase() === 'forums.lastnpcalex.agency'
   ? ''
@@ -35,6 +38,106 @@ const logoutBtn = document.getElementById('forum-logout-btn');
 
 let me = null;
 let lastModTab = 'boards';
+let staleUiVersion = '';
+
+function reloadForUiUpdate() {
+  try { location.reload(); } catch { /* ignore */ }
+}
+
+function hasUnsavedForumDraft() {
+  const fields = document.querySelectorAll(
+    '#forum-view textarea, .forum-inline-edit input[type="text"], .forum-composer-vessel input[type="text"]:not(.forum-media-alt-input):not(.forum-media-alt-edit-input)',
+  );
+  for (const field of fields) {
+    if (field.offsetParent === null) continue;
+    const val = String(field.value || '').trim();
+    if (!val) continue;
+    if (field.closest('.forum-post-body') !== null || val !== String(field.defaultValue || '').trim()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function tryMarkUiReload(targetVersion) {
+  try {
+    const raw = sessionStorage.getItem(UI_RELOAD_STORAGE_KEY);
+    if (raw) {
+      const prev = JSON.parse(raw);
+      if (prev?.version === targetVersion && Date.now() - Number(prev.at || 0) < 30000) {
+        return false;
+      }
+    }
+    sessionStorage.setItem(UI_RELOAD_STORAGE_KEY, JSON.stringify({ version: targetVersion, at: Date.now() }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function showUiUpdateBanner() {
+  setBanner('A forum update is available (required for new media & formatting).', '', {
+    label: 'Reload Now',
+    onClick: reloadForUiUpdate,
+  }, { uiUpdate: true });
+}
+
+function checkServerUiVersion(serverVer, { method = 'GET', allowAutoReload = false } = {}) {
+  const clean = String(serverVer || '').trim();
+  if (!clean || clean === FORUM_UI_VERSION) return false;
+  staleUiVersion = clean;
+  if (allowAutoReload && String(method).toUpperCase() === 'GET' && !hasUnsavedForumDraft() && tryMarkUiReload(clean)) {
+    reloadForUiUpdate();
+    return true;
+  }
+  if (!statusEl.hidden && statusEl.dataset.uiUpdate === '1') return false;
+  if (statusEl.hidden || !statusEl.classList.contains('forum-status-banner--error')) {
+    showUiUpdateBanner();
+  }
+  return false;
+}
+
+function enhanceMediaElements(root) {
+  if (!root) return;
+  for (const img of root.querySelectorAll('.forum-media-img')) {
+    if (img.dataset.mediaBound === '1') continue;
+    img.dataset.mediaBound = '1';
+    const card = img.closest('.forum-media-card');
+    const link = img.closest('.forum-media-link');
+    const clearLoadError = () => {
+      if (!card) return;
+      card.classList.remove('forum-media-card--error');
+      card.querySelector('.forum-media-error-note')?.remove();
+    };
+    const showLoadError = () => {
+      if (!card || card.querySelector('.forum-media-error-note')) return;
+      card.classList.add('forum-media-card--error');
+      const note = el('div', { class: 'forum-media-error-note' },
+        el('span', {}, 'Image could not be loaded. '),
+        link ? el('a', {
+          class: 'forum-ext-link',
+          href: link.getAttribute('href') || '#',
+          target: '_blank',
+          rel: 'noopener noreferrer',
+        }, 'Open directly') : null,
+        link ? ' · ' : null,
+        el('button', {
+          type: 'button',
+          class: 'forum-btn forum-btn--sm',
+          onclick: () => {
+            clearLoadError();
+            const baseSrc = (img.dataset.baseSrc || img.getAttribute('src') || '').split('?')[0];
+            img.dataset.baseSrc = baseSrc;
+            img.src = `${baseSrc}?retry=${Date.now()}`;
+          },
+        }, 'Retry'),
+      );
+      card.appendChild(note);
+    };
+    img.addEventListener('load', clearLoadError);
+    img.addEventListener('error', showLoadError);
+  }
+}
 
 function parseSpaceRecordRef(uri) {
   const parts = String(uri || '').split('/');
@@ -150,14 +253,17 @@ async function runSpaceSyncFlush({ rerender = null } = {}) {
   return res;
 }
 
-function setBanner(msg = '', kind = '', action = null) {
+function setBanner(msg = '', kind = '', action = null, opts = {}) {
   statusEl.innerHTML = '';
+  delete statusEl.dataset.uiUpdate;
   if (!msg) {
+    if (staleUiVersion && !opts.ignoreUiUpdate) return showUiUpdateBanner();
     statusEl.hidden = true;
     statusEl.className = 'forum-status-banner';
     return;
   }
   statusEl.hidden = false;
+  if (opts.uiUpdate) statusEl.dataset.uiUpdate = '1';
   statusEl.className = `forum-status-banner${kind ? ` forum-status-banner--${kind}` : ''}`;
   statusEl.appendChild(el('span', {}, msg));
   if (action?.label && typeof action.onClick === 'function') {
@@ -170,17 +276,27 @@ function setBanner(msg = '', kind = '', action = null) {
 }
 
 async function api(path, init = {}) {
+  const { noAutoReload = false, ...fetchInit } = init;
+  const method = String(fetchInit.method || 'GET').toUpperCase();
   const res = await fetch(path, {
     credentials: 'same-origin',
     cache: 'no-store',
-    ...init,
+    ...fetchInit,
     headers: {
       Accept: 'application/json',
-      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
-      ...(init.headers || {}),
+      ...(fetchInit.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(fetchInit.headers || {}),
     },
   });
   const payload = await res.json().catch(() => ({}));
+  const serverUiVersion = res.headers.get('X-Forum-Ui-Version') || payload?.uiVersion || '';
+  if (res.ok && serverUiVersion && serverUiVersion !== FORUM_UI_VERSION) {
+    const reloading = checkServerUiVersion(serverUiVersion, {
+      method,
+      allowAutoReload: method === 'GET' && !noAutoReload,
+    });
+    if (reloading) return new Promise(() => {});
+  }
   if (!res.ok) {
     const err = new Error(payload.error || `Request failed (${res.status})`);
     err.status = res.status;
@@ -1515,6 +1631,7 @@ function buildPostbit(item, { isOp, postNumber, board, topic, onQuote, onRefresh
 
   const bodyEl = el('div', { class: 'forum-post-body' });
   bodyEl.innerHTML = renderForumMarkup(item.body, { nsfwMode: activeSavedPrefs.nsfwMode });
+  enhanceMediaElements(bodyEl);
 
   if (isAuthor) {
     actions.appendChild(el('button', {
@@ -1607,6 +1724,7 @@ function buildPostbit(item, { isOp, postNumber, board, topic, onQuote, onRefresh
   if (prof.signature) {
     const sig = el('div', { class: 'forum-signature' });
     sig.innerHTML = renderForumMarkup(prof.signature, { nsfwMode: activeSavedPrefs.nsfwMode });
+    enhanceMediaElements(sig);
     mainCol.appendChild(sig);
   }
 
@@ -2316,6 +2434,7 @@ async function renderProfile() {
       ? (() => {
           const d = el('div', { class: 'forum-signature' });
           d.innerHTML = renderForumMarkup(previewSig, { nsfwMode: draftPrefs.nsfwMode });
+          enhanceMediaElements(d);
           return d;
         })()
       : el('div', { class: 'forum-signature forum-topic-sub' }, '(No signature set: add BBCode text on the left to preview it)');
@@ -2325,6 +2444,7 @@ async function renderProfile() {
       `[quote=lastnpcalex.agency]Welcome to the private forum Space.[/quote]\nPreviewing [b]${draftPrefs.theme}[/b] styling with [code=txt]${draftPrefs.font} font · ${draftPrefs.density}[/code]. Also supports ||inline spoilers||.\n[spoiler=Spoiler Tag]Hidden until clicked.[/spoiler]\n[nsfw=18+ Tag]NSFW block visibility follows your filter.[/nsfw]`,
       { nsfwMode: draftPrefs.nsfwMode },
     );
+    enhanceMediaElements(sampleBody);
 
     previewStage.innerHTML = '';
     previewStage.appendChild(
@@ -3149,6 +3269,8 @@ async function renderRoute() {
         },
       );
     }
+  } else if (staleUiVersion) {
+    setBanner('');
   }
 
   const r = parseRoute();
@@ -3233,7 +3355,7 @@ window.addEventListener('focus', async () => {
   if (now - lastAlertCheckAt < 45000) return;
   lastAlertCheckAt = now;
   try {
-    const fresh = await api('/api/forum/me');
+    const fresh = await api('/api/forum/me', { noAutoReload: true });
     if (typeof fresh.unreadNotifications === 'number') syncNotifBadge(fresh.unreadNotifications);
   } catch { /* ignore background focus refresh failure */ }
 });

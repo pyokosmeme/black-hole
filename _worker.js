@@ -59,7 +59,7 @@ function corsHeaders(request) {
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Cookie',
     'Access-Control-Allow-Credentials': 'true',
-    'Access-Control-Expose-Headers': 'Location',
+    'Access-Control-Expose-Headers': 'Location, X-Forum-Ui-Version',
     'Cache-Control': 'no-store',
     'Vary': 'Origin',
   };
@@ -931,19 +931,19 @@ export default {
     // Subdomain & clean-route HTML mapping for the private classic forum
     const isStaticAsset = /\.(css|js|mjs|json|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|map)$/i.test(path) ||
       path.startsWith('/css/') || path.startsWith('/js/') || path.startsWith('/img/') || path.startsWith('/.well-known/');
-    if (request.method === 'GET' && !isStaticAsset) {
+    if ((request.method === 'GET' || request.method === 'HEAD') && !isStaticAsset) {
       const forumRouteOnApex = path === '/forums' || path === '/forums/' || path.startsWith('/forums/');
       const forumRouteOnSubdomain = isForumHost(request);
       if (forumRouteOnApex || forumRouteOnSubdomain) {
-        const forumAsset = await env.ASSETS.fetch(new Request(new URL('/forums.html', request.url)));
+        const forumAsset = await env.ASSETS.fetch(new Request(new URL('/forums.html', request.url), { method: request.method }));
         if (forumAsset.ok) {
-          return new Response(forumAsset.body, {
+          const headers = new Headers(forumAsset.headers);
+          headers.set('Content-Type', 'text/html; charset=utf-8');
+          headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+          headers.delete('etag');
+          return new Response(request.method === 'HEAD' ? null : forumAsset.body, {
             status: 200,
-            headers: {
-              ...Object.fromEntries(forumAsset.headers.entries()),
-              'Content-Type': 'text/html; charset=utf-8',
-              'Cache-Control': 'no-cache, no-store, must-revalidate',
-            },
+            headers,
           });
         }
       }
@@ -952,13 +952,13 @@ export default {
     const response = await env.ASSETS.fetch(request);
     // Prevent Cloudflare edge caching for CSS/JS
     if (path.endsWith('.css') || path.endsWith('.js')) {
-      return new Response(response.body, {
+      const headers = new Headers(response.headers);
+      headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+      headers.delete('etag');
+      return new Response(request.method === 'HEAD' ? null : response.body, {
         status: response.status,
         statusText: response.statusText,
-        headers: {
-          ...Object.fromEntries(response.headers.entries()),
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-        },
+        headers,
       });
     }
     return response;
